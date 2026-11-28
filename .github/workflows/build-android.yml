@@ -43,8 +43,7 @@ jobs:
           export ANDROID_NDK_HOME="$NDK_DIR"
           echo "Using NDK: $ANDROID_NDK_HOME"
           cd /tmp/sing-box
-          go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.5
-          go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.5
+          make lib_install
           gomobile init
           go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"

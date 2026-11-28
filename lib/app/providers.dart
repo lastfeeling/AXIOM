@@ -1,0 +1,951 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../core/adapter/proxy_core_adapter.dart';
+import '../core/adapter/singbox_adapter.dart';
+import '../core/clash_api/clash_api_client.dart';
+import '../core/clash_api/speed_tester.dart';
+import '../core/compiler/full_clash_compiler.dart';
+import '../core/compiler/singbox_config_compiler.dart';
+import '../core/parser/subscription_parser.dart';
+import '../core/storage/app_repository.dart';
+import '../core/storage/ruleset_manager.dart';
+import '../core/utils/formatters.dart';
+import '../models/app_settings.dart';
+import '../models/proxy_node.dart';
+import '../models/routing_config.dart';
+import '../models/subscription_group.dart';
+import '../models/telemetry.dart';
+
+class AppUiState {
+  const AppUiState({
+    required this.data,
+    this.initialized = false,
+    this.connectionState = VpnConnectionState.disconnected,
+    this.traffic = const TrafficSnapshot(),
+    this.logs = const [],
+    this.connections = const [],
+    this.proxyGroups = const [],
+    this.isTestingLatency = false,
+    this.isUpdatingSubscription = false,
+    this.lastError,
+    this.lastCompiledConfigJson,
+    this.androidLibboxAvailable = false,
+  });
+
+  final AppDataSnapshot data;
+  final bool initialized;
+  final VpnConnectionState connectionState;
+  final TrafficSnapshot traffic;
+  final List<CoreLogEntry> logs;
+  final List<ActiveConnection> connections;
+  final List<ProxyGroupStatus> proxyGroups;
+  final bool isTestingLatency;
+  final bool isUpdatingSubscription;
+  final String? lastError;
+  final String? lastCompiledConfigJson;
+  final bool androidLibboxAvailable;
+
+  SubscriptionGroup get activeGroup {
+    return data.groups.firstWhere(
+      (g) => g.id == data.settings.selectedGroupId,
+      orElse: () => data.groups.first,
+    );
+  }
+
+  List<ProxyNode> nodesForGroup(String groupId) =>
+      data.nodes.where((n) => n.groupId == groupId).toList();
+
+  List<ProxyNode> get activeGroupNodes => nodesForGroup(activeGroup.id);
+
+  ProxyNode? get activeNode {
+    final id = data.settings.selectedNodeId;
+    if (id != null) {
+      for (final n in data.nodes) {
+        if (n.id == id) return n;
+      }
+    }
+    final groupNodes = activeGroupNodes;
+    return groupNodes.isNotEmpty ? groupNodes.first : null;
+  }
+
+  AppUiState copyWith({
+    AppDataSnapshot? data,
+    bool? initialized,
+    VpnConnectionState? connectionState,
+    TrafficSnapshot? traffic,
+    List<CoreLogEntry>? logs,
+    List<ActiveConnection>? connections,
+    List<ProxyGroupStatus>? proxyGroups,
+    bool? isTestingLatency,
+    bool? isUpdatingSubscription,
+    String? lastError,
+    bool clearError = false,
+    String? lastCompiledConfigJson,
+    bool? androidLibboxAvailable,
+  }) {
+    return AppUiState(
+      data: data ?? this.data,
+      initialized: initialized ?? this.initialized,
+      connectionState: connectionState ?? this.connectionState,
+      traffic: traffic ?? this.traffic,
+      logs: logs ?? this.logs,
+      connections: connections ?? this.connections,
+      proxyGroups: proxyGroups ?? this.proxyGroups,
+      isTestingLatency: isTestingLatency ?? this.isTestingLatency,
+      isUpdatingSubscription:
+          isUpdatingSubscription ?? this.isUpdatingSubscription,
+      lastError: clearError ? null : (lastError ?? this.lastError),
+      lastCompiledConfigJson:
+          lastCompiledConfigJson ?? this.lastCompiledConfigJson,
+      androidLibboxAvailable:
+          androidLibboxAvailable ?? this.androidLibboxAvailable,
+    );
+  }
+}
+
+final appStateProvider =
+    NotifierProvider<AppStateNotifier, AppUiState>(AppStateNotifier.new);
+
+class AppStateNotifier extends Notifier<AppUiState> {
+  AppRepository? _repository;
+  RulesetPaths? _rulesetPaths;
+  ProxyCoreAdapter? _coreAdapter;
+  ClashApiClient? _clashApi;
+
+  StreamSubscription<VpnConnectionState>? _stateSub;
+  StreamSubscription<CoreLogEntry>? _bootstrapLogSub;
+  StreamSubscription<(int, int)>? _trafficSub;
+  StreamSubscription<CoreLogEntry>? _coreLogSub;
+  StreamSubscription<({List<ActiveConnection> connections, int totalUp, int totalDown})>?
+      _connSub;
+
+  @override
+  AppUiState build() {
+    ref.onDispose(_cleanup);
+    Future.microtask(initialize);
+    return AppUiState(data: AppDataSnapshot.initial());
+  }
+
+  Future<void> initialize() async {
+    if (state.initialized) return;
+    final supportDir = await getApplicationSupportDirectory();
+    _repository = AppRepository(storageDir: supportDir);
+    final loaded = await _repository!.load();
+    _rulesetPaths = await RulesetManager.ensureExtracted();
+
+    _coreAdapter = _createCoreAdapter(loaded.settings.activeCore);
+    _attachCoreStreams();
+
+    final libboxOk = await SingBoxCoreAdapter.isAndroidLibboxAvailable();
+    final initialVpnState = await _coreAdapter!.queryStatus();
+
+    state = state.copyWith(
+      data: loaded,
+      initialized: true,
+      connectionState: initialVpnState,
+      androidLibboxAvailable: libboxOk,
+    );
+  }
+
+  ProxyCoreAdapter _createCoreAdapter(CoreEngineType engine) => switch (engine) {
+        CoreEngineType.singBox => SingBoxCoreAdapter(),
+        CoreEngineType.xray => FutureDesktopCoreAdapter(CoreEngineType.xray),
+        CoreEngineType.mihomo => FutureDesktopCoreAdapter(CoreEngineType.mihomo),
+      };
+
+  void _attachCoreStreams() {
+    _stateSub?.cancel();
+    _bootstrapLogSub?.cancel();
+    final adapter = _coreAdapter;
+    if (adapter == null) return;
+
+    _stateSub = adapter.stateStream.listen((vpnState) {
+      state = state.copyWith(connectionState: vpnState);
+      if (vpnState == VpnConnectionState.disconnected) {
+        _detachTelemetryStreams();
+        state = state.copyWith(
+          traffic: const TrafficSnapshot(),
+          connections: const [],
+          proxyGroups: const [],
+        );
+      }
+    });
+
+    _bootstrapLogSub = adapter.bootstrapLogStream.listen(_appendLog);
+  }
+
+  void _appendLog(CoreLogEntry entry) {
+    final updated = [...state.logs, entry];
+    if (updated.length > 500) {
+      updated.removeRange(0, updated.length - 500);
+    }
+    state = state.copyWith(logs: updated);
+  }
+
+  Future<void> _persist(AppDataSnapshot nextData) async {
+    state = state.copyWith(data: nextData);
+    await _repository?.save(nextData);
+  }
+
+  // ==================== Connection Control ====================
+
+  Future<void> toggleConnect() async {
+    if (state.connectionState.isActive) {
+      await disconnect();
+    } else {
+      await connect();
+    }
+  }
+
+  Future<void> connect() async {
+    state = state.copyWith(clearError: true);
+    final adapter = _coreAdapter;
+    if (adapter == null) return;
+
+    try {
+      final group = state.activeGroup;
+      final settings = state.data.settings;
+      final routing = state.data.routing;
+      final rulesetPaths = _rulesetPaths ??
+          const RulesetPaths(
+            geositeCn: '',
+            geositeNotCn: '',
+            geositeAds: '',
+            geoipCn: '',
+            cacheDbPath: 'cache.db',
+          );
+
+      final clashSecret = generateId('sec');
+      final includeTun = settings.takeoverMode == InboundTakeoverMode.tun;
+      final isAndroid = Platform.isAndroid;
+
+      late final CompiledSingBoxConfig compiled;
+      late final String displayName;
+
+      if (group.isFullProfile &&
+          group.rawContent != null &&
+          group.rawContent!.trim().isNotEmpty) {
+        displayName = group.name;
+        if (group.rawFormat == RawProfileFormat.clashYaml) {
+          compiled = FullClashProfileCompiler.compile(
+            yamlText: group.rawContent!,
+            routing: routing,
+            settings: settings,
+            rulesetPaths: rulesetPaths,
+            clashSecret: clashSecret,
+            includeTun: includeTun,
+            isAndroid: isAndroid,
+          );
+        } else {
+          compiled = SingBoxConfigCompiler.compileRawSingBoxProfile(
+            rawJson: group.rawContent!,
+            routing: routing,
+            settings: settings,
+            clashSecret: clashSecret,
+            includeTun: includeTun,
+            isAndroid: isAndroid,
+          );
+        }
+      } else {
+        final node = state.activeNode;
+        if (node == null) {
+          state = state.copyWith(lastError: '当前分组没有可用节点，请先导入订阅或添加节点');
+          return;
+        }
+        displayName = node.name;
+        compiled = SingBoxConfigCompiler.compileNodeMode(
+          activeNode: node,
+          allNodes: state.data.nodes,
+          groupNodes: state.activeGroupNodes,
+          routing: routing,
+          settings: settings,
+          rulesetPaths: rulesetPaths,
+          clashSecret: clashSecret,
+          includeTun: includeTun,
+          isAndroid: isAndroid,
+        );
+      }
+
+      final configJson = compiled.toPrettyJson();
+      state = state.copyWith(lastCompiledConfigJson: configJson);
+
+      _appendLog(
+        CoreLogEntry(
+          timestamp: DateTime.now(),
+          level: 'info',
+          message:
+              '准备启动 ${adapter.displayName} (${group.profileMode.displayName}) -> $displayName',
+        ),
+      );
+
+      await adapter.start(
+        CoreStartRequest(
+          configJson: configJson,
+          clashApiPort: compiled.clashApiPort,
+          clashSecret: compiled.clashSecret,
+          mixedPort: compiled.mixedPort,
+          takeoverMode: settings.takeoverMode,
+          perAppConfig: routing.perAppConfig,
+          nodeDisplayName: displayName,
+        ),
+      );
+
+      _clashApi = ClashApiClient(
+        port: compiled.clashApiPort,
+        secret: compiled.clashSecret,
+      );
+      unawaited(_attachTelemetryStreams());
+    } catch (e) {
+      state = state.copyWith(
+        connectionState: VpnConnectionState.error,
+        lastError: e.toString(),
+      );
+      _appendLog(
+        CoreLogEntry(
+          timestamp: DateTime.now(),
+          level: 'error',
+          message: '启动失败: $e',
+        ),
+      );
+    }
+  }
+
+  Future<void> disconnect() async {
+    _detachTelemetryStreams();
+    await _coreAdapter?.stop();
+    state = state.copyWith(
+      connectionState: VpnConnectionState.disconnected,
+      traffic: const TrafficSnapshot(),
+      connections: const [],
+      proxyGroups: const [],
+    );
+  }
+
+  Future<void> _attachTelemetryStreams() async {
+    _detachTelemetryStreams();
+    final api = _clashApi;
+    if (api == null) return;
+
+    // Wait up to 3s for Clash API controller to become responsive
+    bool ready = false;
+    for (int i = 0; i < 10; i++) {
+      if (await api.ping()) {
+        ready = true;
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    if (!ready) {
+      _appendLog(
+        CoreLogEntry(
+          timestamp: DateTime.now(),
+          level: 'warn',
+          message: 'Clash 控制面暂未响应（若为模拟模式或无 libbox.aar 则属正常）',
+        ),
+      );
+      return;
+    }
+
+    // Load proxy groups immediately
+    try {
+      final groups = await api.getProxyGroups();
+      state = state.copyWith(proxyGroups: groups);
+    } catch (_) {}
+
+    _trafficSub = api.watchTraffic().listen(
+      (pair) {
+        final next = state.traffic.copyWith(
+          upBytesPerSec: pair.$1,
+          downBytesPerSec: pair.$2,
+        );
+        state = state.copyWith(traffic: next);
+        SingBoxCoreAdapter.updateAndroidNotificationTraffic(
+          speedText: '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}',
+          totalText:
+              '累计 ↑${formatBytes(next.totalUpBytes)} ↓${formatBytes(next.totalDownBytes)}',
+        );
+      },
+      onError: (_) {},
+    );
+
+    _coreLogSub = api
+        .watchLogs(level: state.data.settings.logLevel)
+        .listen(_appendLog, onError: (_) {});
+
+    _connSub = api.watchConnections().listen(
+      (snap) {
+        state = state.copyWith(
+          connections: snap.connections,
+          traffic: state.traffic.copyWith(
+            totalUpBytes: snap.totalUp,
+            totalDownBytes: snap.totalDown,
+          ),
+        );
+      },
+      onError: (_) {},
+    );
+  }
+
+  void _detachTelemetryStreams() {
+    _trafficSub?.cancel();
+    _trafficSub = null;
+    _coreLogSub?.cancel();
+    _coreLogSub = null;
+    _connSub?.cancel();
+    _connSub = null;
+  }
+
+  // ==================== Group & Node Management ====================
+
+  Future<void> selectGroup(String groupId) async {
+    final groupNodes = state.nodesForGroup(groupId);
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: groupId,
+      selectedNodeId: groupNodes.isNotEmpty ? groupNodes.first.id : null,
+      clearSelectedNode: groupNodes.isEmpty,
+    );
+    await _persist(state.data.copyWith(settings: nextSettings));
+  }
+
+  Future<void> selectNode(String nodeId) async {
+    final target = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
+    if (target == null) return;
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: target.groupId,
+      selectedNodeId: target.id,
+    );
+    await _persist(state.data.copyWith(settings: nextSettings));
+
+    // Hot-switch node via Clash API if connected in Node Mode!
+    if (state.connectionState == VpnConnectionState.connected &&
+        !state.activeGroup.isFullProfile &&
+        _clashApi != null) {
+      try {
+        await _clashApi!.selectProxy('proxy', target.tag);
+        _appendLog(
+          CoreLogEntry(
+            timestamp: DateTime.now(),
+            level: 'info',
+            message: '已无感热切换节点至: ${target.name}',
+          ),
+        );
+      } catch (_) {
+        // Node might belong to another group not loaded in selector; restart smoothly
+        await connect();
+      }
+    }
+  }
+
+  Future<void> selectClashGroupProxy(String groupName, String targetName) async {
+    final api = _clashApi;
+    if (api == null) return;
+    await api.selectProxy(groupName, targetName);
+    final groups = await api.getProxyGroups();
+    state = state.copyWith(proxyGroups: groups);
+  }
+
+  Future<void> saveNode(ProxyNode node) async {
+    final existingIdx = state.data.nodes.indexWhere((n) => n.id == node.id);
+    final nextNodes = [...state.data.nodes];
+    if (existingIdx >= 0) {
+      nextNodes[existingIdx] = node;
+    } else {
+      nextNodes.add(node);
+    }
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedNodeId == null) {
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: node.groupId,
+        selectedNodeId: node.id,
+      );
+    }
+    await _persist(
+      state.data.copyWith(nodes: nextNodes, settings: nextSettings),
+    );
+  }
+
+  Future<void> deleteNode(String nodeId) async {
+    // Also clear any detour references pointing to deleted node
+    final nextNodes = state.data.nodes
+        .where((n) => n.id != nodeId)
+        .map((n) => n.detourNodeId == nodeId ? n.copyWith(clearDetour: true) : n)
+        .toList();
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedNodeId == nodeId) {
+      final remaining = nextNodes
+          .where((n) => n.groupId == nextSettings.selectedGroupId)
+          .toList();
+      nextSettings = nextSettings.copyWith(
+        selectedNodeId: remaining.isNotEmpty ? remaining.first.id : null,
+        clearSelectedNode: remaining.isEmpty,
+      );
+    }
+    await _persist(
+      state.data.copyWith(nodes: nextNodes, settings: nextSettings),
+    );
+  }
+
+  /// Sets NekoBox-style chain proxy detour (`relay -> landing`) with cycle detection.
+  Future<String?> setChainDetour({
+    required String landingNodeId,
+    required String? relayNodeId,
+  }) async {
+    final err = ChainProxyValidator.validateDetour(
+      nodeId: landingNodeId,
+      newDetourId: relayNodeId,
+      allNodes: state.data.nodes,
+    );
+    if (err != null) return err;
+
+    final nextNodes = state.data.nodes.map((n) {
+      if (n.id != landingNodeId) return n;
+      return relayNodeId == null || relayNodeId.isEmpty
+          ? n.copyWith(clearDetour: true)
+          : n.copyWith(detourNodeId: relayNodeId);
+    }).toList();
+    await _persist(state.data.copyWith(nodes: nextNodes));
+    return null;
+  }
+
+  // ==================== Import & Subscriptions ====================
+
+  Future<({int importedCount, bool importedFullProfile, String? error})>
+      importRawText(
+    String rawText, {
+    String? groupId,
+    bool asFullProfileIfPossible = false,
+    String? customGroupName,
+  }) async {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) {
+      return (importedCount: 0, importedFullProfile: false, error: '内容为空');
+    }
+
+    // If user pasted an http(s) subscription URL directly, auto-create & fetch subscription!
+    if ((trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
+        !trimmed.contains('\n')) {
+      try {
+        final count = await addAndFetchSubscription(
+          name: customGroupName ?? '导入订阅',
+          url: trimmed,
+          userAgent: 'clash.meta/v1.18.0',
+          profileMode: asFullProfileIfPossible
+              ? ProfileMode.fullProfile
+              : ProfileMode.nodeList,
+        );
+        return (
+          importedCount: count,
+          importedFullProfile: asFullProfileIfPossible,
+          error: null,
+        );
+      } catch (e) {
+        return (
+          importedCount: 0,
+          importedFullProfile: false,
+          error: e.toString(),
+        );
+      }
+    }
+
+    final targetGroupId = groupId ?? state.activeGroup.id;
+    final parsed =
+        SubscriptionParser.parseContent(trimmed, groupId: targetGroupId);
+
+    if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        error: '未能识别有效代理链接、Clash YAML 或 sing-box JSON',
+      );
+    }
+
+    if (asFullProfileIfPossible && parsed.isFullProfileCapable) {
+      final newGroupId = generateId('grp');
+      final newGroup = SubscriptionGroup(
+        id: newGroupId,
+        name: customGroupName ??
+            '完整配置 (${parsed.rawFormat.displayName})',
+        profileMode: ProfileMode.fullProfile,
+        rawFormat: parsed.rawFormat,
+        rawContent: parsed.rawContent,
+        lastUpdatedAt: DateTime.now(),
+        orderIndex: state.data.groups.length,
+      );
+      final reboundNodes =
+          parsed.nodes.map((n) => n.copyWith(groupId: newGroupId)).toList();
+      await _persist(
+        state.data.copyWith(
+          groups: [...state.data.groups, newGroup],
+          nodes: [...state.data.nodes, ...reboundNodes],
+          settings: state.data.settings.copyWith(selectedGroupId: newGroupId),
+        ),
+      );
+      return (
+        importedCount: reboundNodes.length,
+        importedFullProfile: true,
+        error: null,
+      );
+    }
+
+    final nextNodes = [...state.data.nodes, ...parsed.nodes];
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedNodeId == null && parsed.nodes.isNotEmpty) {
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: targetGroupId,
+        selectedNodeId: parsed.nodes.first.id,
+      );
+    }
+    await _persist(
+      state.data.copyWith(nodes: nextNodes, settings: nextSettings),
+    );
+    return (
+      importedCount: parsed.nodes.length,
+      importedFullProfile: false,
+      error: null,
+    );
+  }
+
+  Future<int> addAndFetchSubscription({
+    required String name,
+    required String url,
+    required String userAgent,
+    required ProfileMode profileMode,
+  }) async {
+    state = state.copyWith(isUpdatingSubscription: true, clearError: true);
+    try {
+      final groupId = generateId('sub');
+      final fetched = await SubscriptionParser.fetchRemote(
+        url: url,
+        groupId: groupId,
+        userAgent: userAgent,
+      );
+
+      final effectiveName =
+          (name.trim().isEmpty || name == '导入订阅') &&
+                  fetched.suggestedName != null
+              ? fetched.suggestedName!
+              : name.trim();
+
+      final useFull = profileMode == ProfileMode.fullProfile &&
+          fetched.parsed.isFullProfileCapable;
+
+      final group = SubscriptionGroup(
+        id: groupId,
+        name: effectiveName.isEmpty ? '远程订阅' : effectiveName,
+        url: url.trim(),
+        userAgent: userAgent,
+        profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
+        rawFormat: fetched.parsed.rawFormat,
+        rawContent: useFull ? fetched.parsed.rawContent : null,
+        lastUpdatedAt: DateTime.now(),
+        trafficInfo: fetched.trafficInfo,
+        orderIndex: state.data.groups.length,
+      );
+
+      final nextGroups = [...state.data.groups, group];
+      final nextNodes = [...state.data.nodes, ...fetched.parsed.nodes];
+      final nextSettings = state.data.settings.copyWith(
+        selectedGroupId: groupId,
+        selectedNodeId: fetched.parsed.nodes.isNotEmpty
+            ? fetched.parsed.nodes.first.id
+            : null,
+        clearSelectedNode: fetched.parsed.nodes.isEmpty,
+      );
+
+      await _persist(
+        state.data.copyWith(
+          groups: nextGroups,
+          nodes: nextNodes,
+          settings: nextSettings,
+        ),
+      );
+      return fetched.parsed.nodes.length;
+    } finally {
+      state = state.copyWith(isUpdatingSubscription: false);
+    }
+  }
+
+  Future<int> refreshSubscription(String groupId) async {
+    final group = state.data.groups.where((g) => g.id == groupId).firstOrNull;
+    if (group == null || !group.isRemote) return 0;
+
+    state = state.copyWith(isUpdatingSubscription: true, clearError: true);
+    try {
+      final fetched = await SubscriptionParser.fetchRemote(
+        url: group.url!,
+        groupId: groupId,
+        userAgent: group.userAgent,
+      );
+
+      final useFull = group.profileMode == ProfileMode.fullProfile &&
+          fetched.parsed.isFullProfileCapable;
+
+      final updatedGroup = group.copyWith(
+        rawFormat: fetched.parsed.rawFormat,
+        rawContent: useFull ? fetched.parsed.rawContent : null,
+        clearRawContent: !useFull,
+        lastUpdatedAt: DateTime.now(),
+        trafficInfo: fetched.trafficInfo ?? group.trafficInfo,
+      );
+
+      final nextGroups = state.data.groups
+          .map((g) => g.id == groupId ? updatedGroup : g)
+          .toList();
+      final otherNodes =
+          state.data.nodes.where((n) => n.groupId != groupId).toList();
+      final nextNodes = [...otherNodes, ...fetched.parsed.nodes];
+
+      var nextSettings = state.data.settings;
+      if (nextSettings.selectedGroupId == groupId &&
+          fetched.parsed.nodes.isNotEmpty) {
+        nextSettings = nextSettings.copyWith(
+          selectedNodeId: fetched.parsed.nodes.first.id,
+        );
+      }
+
+      await _persist(
+        state.data.copyWith(
+          groups: nextGroups,
+          nodes: nextNodes,
+          settings: nextSettings,
+        ),
+      );
+      return fetched.parsed.nodes.length;
+    } finally {
+      state = state.copyWith(isUpdatingSubscription: false);
+    }
+  }
+
+  Future<void> updateGroupMetadata(SubscriptionGroup updated) async {
+    final nextGroups = state.data.groups
+        .map((g) => g.id == updated.id ? updated : g)
+        .toList();
+    await _persist(state.data.copyWith(groups: nextGroups));
+  }
+
+  Future<void> addLocalGroup(String name) async {
+    final newGroup = SubscriptionGroup(
+      id: generateId('grp'),
+      name: name.trim().isEmpty ? '自定义分组' : name.trim(),
+      orderIndex: state.data.groups.length,
+    );
+    await _persist(
+      state.data.copyWith(
+        groups: [...state.data.groups, newGroup],
+        settings: state.data.settings.copyWith(selectedGroupId: newGroup.id),
+      ),
+    );
+  }
+
+  Future<void> deleteGroup(String groupId) async {
+    if (groupId == 'default' || state.data.groups.length <= 1) return;
+    final nextGroups =
+        state.data.groups.where((g) => g.id != groupId).toList();
+    final nextNodes =
+        state.data.nodes.where((n) => n.groupId != groupId).toList();
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedGroupId == groupId) {
+      final fallbackGroup = nextGroups.first;
+      final fallbackNodes =
+          nextNodes.where((n) => n.groupId == fallbackGroup.id).toList();
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: fallbackGroup.id,
+        selectedNodeId:
+            fallbackNodes.isNotEmpty ? fallbackNodes.first.id : null,
+        clearSelectedNode: fallbackNodes.isEmpty,
+      );
+    }
+    await _persist(
+      state.data.copyWith(
+        groups: nextGroups,
+        nodes: nextNodes,
+        settings: nextSettings,
+      ),
+    );
+  }
+
+  // ==================== Latency Testing ====================
+
+  Future<void> runTcpPingForActiveGroup() async {
+    final targets = state.activeGroupNodes;
+    if (targets.isEmpty || state.isTestingLatency) return;
+    state = state.copyWith(isTestingLatency: true);
+    try {
+      await SpeedTester.batchTcpPing(
+        targets,
+        concurrency: state.data.settings.urlTestConcurrency,
+        onResult: (nodeId, ms) {
+          final updated = state.data.nodes.map((n) {
+            if (n.id != nodeId) return n;
+            return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
+          }).toList();
+          state = state.copyWith(data: state.data.copyWith(nodes: updated));
+        },
+      );
+      await _repository?.save(state.data);
+    } finally {
+      state = state.copyWith(isTestingLatency: false);
+    }
+  }
+
+  Future<String?> runUrlTestForActiveGroup() async {
+    final targets = state.activeGroupNodes;
+    if (targets.isEmpty || state.isTestingLatency) return null;
+    state = state.copyWith(isTestingLatency: true);
+    try {
+      final api = _clashApi;
+      if (state.connectionState == VpnConnectionState.connected &&
+          api != null &&
+          await api.ping()) {
+        await SpeedTester.batchUrlTest(
+          clashApi: api,
+          nodes: targets,
+          testUrl: state.data.settings.urlTestUrl,
+          timeoutMs: state.data.settings.urlTestTimeoutMs,
+          concurrency: state.data.settings.urlTestConcurrency,
+          onResult: (nodeId, ms) {
+            final updated = state.data.nodes.map((n) {
+              if (n.id != nodeId) return n;
+              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
+            }).toList();
+            state = state.copyWith(data: state.data.copyWith(nodes: updated));
+          },
+        );
+        await _repository?.save(state.data);
+        return null;
+      }
+
+      // If disconnected on Desktop and sing-box binary is available, spawn ephemeral test core
+      if (!Platform.isAndroid) {
+        final testPort = state.data.settings.clashApiPort + 17;
+        final secret = generateId('t');
+        final cfg = SingBoxConfigCompiler.compileEphemeralTestConfig(
+          targetNodes: targets,
+          allNodes: state.data.nodes,
+          clashApiPort: testPort,
+          clashSecret: secret,
+        );
+        final ephemeral = SingBoxCoreAdapter();
+        try {
+          await ephemeral.start(
+            CoreStartRequest(
+              configJson: cfg.toPrettyJson(),
+              clashApiPort: testPort,
+              clashSecret: secret,
+              mixedPort: 0,
+              takeoverMode: InboundTakeoverMode.proxyOnly,
+              perAppConfig: const PerAppConfig(),
+              nodeDisplayName: 'URLTest',
+            ),
+          );
+          final testApi = ClashApiClient(port: testPort, secret: secret);
+          await SpeedTester.batchUrlTest(
+            clashApi: testApi,
+            nodes: targets,
+            testUrl: state.data.settings.urlTestUrl,
+            timeoutMs: state.data.settings.urlTestTimeoutMs,
+            concurrency: state.data.settings.urlTestConcurrency,
+            onResult: (nodeId, ms) {
+              final updated = state.data.nodes.map((n) {
+                if (n.id != nodeId) return n;
+                return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
+              }).toList();
+              state = state.copyWith(data: state.data.copyWith(nodes: updated));
+            },
+          );
+          await _repository?.save(state.data);
+          return null;
+        } finally {
+          await ephemeral.stop();
+          await ephemeral.dispose();
+        }
+      }
+
+      // Fallback on Android when VPN is off: run TCP ping & inform user
+      await SpeedTester.batchTcpPing(
+        targets,
+        concurrency: state.data.settings.urlTestConcurrency,
+        onResult: (nodeId, ms) {
+          final updated = state.data.nodes.map((n) {
+            if (n.id != nodeId) return n;
+            return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
+          }).toList();
+          state = state.copyWith(data: state.data.copyWith(nodes: updated));
+        },
+      );
+      await _repository?.save(state.data);
+      return '当前未连接内核，已自动完成 TCP 握手测速；连接后可执行 HTTP 204 真连接延迟测速';
+    } finally {
+      state = state.copyWith(isTestingLatency: false);
+    }
+  }
+
+  Future<void> sortActiveGroupByLatency() async {
+    final gid = state.activeGroup.id;
+    final groupNodes = state.nodesForGroup(gid);
+    final otherNodes = state.data.nodes.where((n) => n.groupId != gid).toList();
+
+    int score(ProxyNode n) {
+      final d = n.latencyMs ?? n.tcpPingMs;
+      if (d == null) return 999999;
+      if (d < 0) return 888888;
+      return d;
+    }
+
+    groupNodes.sort((a, b) => score(a).compareTo(score(b)));
+    await _persist(state.data.copyWith(nodes: [...otherNodes, ...groupNodes]));
+  }
+
+  // ==================== Routing, DNS & Settings ====================
+
+  Future<void> updateRouting(RoutingAndDnsConfig routing) async {
+    await _persist(state.data.copyWith(routing: routing));
+  }
+
+  Future<void> updateSettings(AppSettings settings) async {
+    final engineChanged = settings.activeCore != state.data.settings.activeCore;
+    await _persist(state.data.copyWith(settings: settings));
+    if (engineChanged) {
+      await disconnect();
+      await _coreAdapter?.dispose();
+      _coreAdapter = _createCoreAdapter(settings.activeCore);
+      _attachCoreStreams();
+    }
+  }
+
+  // ==================== Connections, Logs & Backup ====================
+
+  Future<void> closeConnection(String id) async {
+    await _clashApi?.closeConnection(id);
+  }
+
+  Future<void> closeAllConnections() async {
+    await _clashApi?.closeAllConnections();
+  }
+
+  void clearLogs() {
+    state = state.copyWith(logs: const []);
+  }
+
+  String exportBackupJson() {
+    return _repository?.exportBackupJson(state.data) ?? '{}';
+  }
+
+  Future<void> importBackupJson(String raw) async {
+    final repo = _repository;
+    if (repo == null) return;
+    final parsed = repo.parseBackupJson(raw);
+    await _persist(parsed);
+  }
+
+  void _cleanup() {
+    _detachTelemetryStreams();
+    _stateSub?.cancel();
+    _bootstrapLogSub?.cancel();
+    _coreAdapter?.dispose();
+  }
+}

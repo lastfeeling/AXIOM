@@ -1,0 +1,369 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../models/app_settings.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ui = ref.watch(appStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+    final settings = ui.data.settings;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          '设置',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView(
+            padding: const EdgeInsets.all(14),
+            children: [
+              // Multi-Core Engine Selection
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '代理内核引擎（抽象多内核架构）',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          if (Platform.isAndroid)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(
+                                ui.androidLibboxAvailable
+                                    ? 'libbox.aar 已内置'
+                                    : '需内置 libbox.aar',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      RadioGroup<CoreEngineType>(
+                        groupValue: settings.activeCore,
+                        onChanged: (v) {
+                          if (v == CoreEngineType.singBox) {
+                            notifier.updateSettings(
+                              settings.copyWith(activeCore: v),
+                            );
+                          }
+                        },
+                        child: Column(
+                          children: [
+                            for (final core in CoreEngineType.values)
+                              RadioListTile<CoreEngineType>(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(core.displayName),
+                                value: core,
+                                enabled: core == CoreEngineType.singBox,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Network & Inbound
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '入站监听与接管模式',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<InboundTakeoverMode>(
+                        initialValue: settings.takeoverMode,
+                        decoration: const InputDecoration(labelText: '流量接管方式'),
+                        items: [
+                          for (final m in InboundTakeoverMode.values)
+                            DropdownMenuItem(
+                              value: m,
+                              child: Text(m.displayName),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            notifier.updateSettings(
+                              settings.copyWith(takeoverMode: v),
+                            );
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('混合代理端口 (HTTP/SOCKS)'),
+                              subtitle: Text('${settings.mixedPort}'),
+                              onTap: () => _editInt(
+                                context,
+                                title: '混合代理端口',
+                                initial: settings.mixedPort,
+                                onSave: (v) => notifier.updateSettings(
+                                  settings.copyWith(mixedPort: v),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Clash 控制面端口'),
+                              subtitle: Text('${settings.clashApiPort}'),
+                              onTap: () => _editInt(
+                                context,
+                                title: 'Clash API 端口',
+                                initial: settings.clashApiPort,
+                                onSave: (v) => notifier.updateSettings(
+                                  settings.copyWith(clashApiPort: v),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('允许局域网设备连接 (Allow LAN)'),
+                        subtitle: const Text('监听 0.0.0.0 供同 Wi-Fi 设备接入'),
+                        value: settings.allowLan,
+                        onChanged: (v) => notifier.updateSettings(
+                          settings.copyWith(allowLan: v),
+                        ),
+                      ),
+                      DropdownButtonFormField<TunStack>(
+                        initialValue: settings.tunStack,
+                        decoration: const InputDecoration(labelText: 'TUN 协议栈'),
+                        items: [
+                          for (final s in TunStack.values)
+                            DropdownMenuItem(
+                              value: s,
+                              child: Text(s.name.toUpperCase()),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            notifier.updateSettings(
+                              settings.copyWith(tunStack: v),
+                            );
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('严格路由 (Strict Route)'),
+                        subtitle: const Text('防止部分应用绕过 VPN 隧道泄露'),
+                        value: settings.strictRoute,
+                        onChanged: (v) => notifier.updateSettings(
+                          settings.copyWith(strictRoute: v),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Latency Test & Appearance
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '测速与外观',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 10),
+                      SegmentedButton<ThemePreference>(
+                        segments: const [
+                          ButtonSegment(
+                            value: ThemePreference.system,
+                            label: Text('跟随系统'),
+                          ),
+                          ButtonSegment(
+                            value: ThemePreference.light,
+                            label: Text('浅色'),
+                          ),
+                          ButtonSegment(
+                            value: ThemePreference.dark,
+                            label: Text('深色'),
+                          ),
+                        ],
+                        selected: {settings.themePreference},
+                        onSelectionChanged: (s) => notifier.updateSettings(
+                          settings.copyWith(themePreference: s.first),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('真连接测速 URL'),
+                        subtitle: Text(settings.urlTestUrl),
+                        trailing: const Icon(Icons.edit_outlined, size: 20),
+                        onTap: () => _editString(
+                          context,
+                          title: 'HTTP 204 测速地址',
+                          initial: settings.urlTestUrl,
+                          onSave: (v) => notifier.updateSettings(
+                            settings.copyWith(urlTestUrl: v),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Backup & Restore
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.backup_outlined),
+                      title: const Text('导出全部配置备份 (JSON)'),
+                      subtitle: const Text('复制所有分组、节点、链式代理与分流规则到剪贴板'),
+                      onTap: () {
+                        final json = notifier.exportBackupJson();
+                        Clipboard.setData(ClipboardData(text: json));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已将完整备份复制到剪贴板')),
+                        );
+                      },
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.restore_rounded),
+                      title: const Text('从剪贴板恢复 JSON 备份'),
+                      onTap: () async {
+                        final clip =
+                            await Clipboard.getData(Clipboard.kTextPlain);
+                        final raw = clip?.text ?? '';
+                        if (raw.trim().isEmpty) return;
+                        try {
+                          await notifier.importBackupJson(raw);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('备份恢复成功')),
+                            );
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('恢复失败: $e')),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editInt(
+    BuildContext context, {
+    required String title,
+    required int initial,
+    required Future<void> Function(int) onSave,
+  }) async {
+    final ctrl = TextEditingController(text: initial.toString());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    final parsed = int.tryParse(ctrl.text.trim());
+    if (ok == true && parsed != null && parsed > 0 && parsed <= 65535) {
+      await onSave(parsed);
+    }
+  }
+
+  Future<void> _editString(
+    BuildContext context, {
+    required String title,
+    required String initial,
+    required Future<void> Function(String) onSave,
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: ctrl, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      await onSave(ctrl.text.trim());
+    }
+  }
+}

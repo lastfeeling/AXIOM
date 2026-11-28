@@ -45,8 +45,7 @@ jobs:
       - name: Install sagernet gomobile
         working-directory: sing-box
         run: |
-          go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.5
-          go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.5
+          make lib_install
           gomobile init
 
       - name: Compile libbox.aar (arm64-v8a, armeabi-v7a, x86_64)

@@ -175,7 +175,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
   String? _resolveDesktopSingBoxBinary() {
     final candidates = <String>[
-      if (desktopBinaryPath != null) desktopBinaryPath!,
+      ?desktopBinaryPath,
       '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}sing-box${Platform.isWindows ? '.exe' : ''}',
       'tools${Platform.pathSeparator}sing-box${Platform.pathSeparator}sing-box${Platform.isWindows ? '.exe' : ''}',
     ];

@@ -286,7 +286,7 @@ class RoutingAndDnsConfig {
       fakeIpIpv6Range: json['fakeIpIpv6Range']?.toString() ?? 'fc00::/18',
       customRules: rawRules is List
           ? rawRules
-              .whereType<Map>()
+              .whereType<Map<dynamic, dynamic>>()
               .map((e) => CustomRouteRule.fromJson(Map<String, dynamic>.from(e)))
               .toList()
           : const [],

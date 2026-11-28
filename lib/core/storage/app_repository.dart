@@ -60,7 +60,7 @@ class AppDataSnapshot {
     final rawGroups = json['groups'];
     final groups = rawGroups is List
         ? rawGroups
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .map((e) => SubscriptionGroup.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <SubscriptionGroup>[];
@@ -72,7 +72,7 @@ class AppDataSnapshot {
     final rawNodes = json['nodes'];
     final nodes = rawNodes is List
         ? rawNodes
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .map((e) => ProxyNode.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <ProxyNode>[];
