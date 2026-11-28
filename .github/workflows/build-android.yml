@@ -28,22 +28,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Cache libbox.aar
         id: cache-libbox
         uses: actions/cache@v4
         with:
           path: android/app/libs/libbox.aar
-          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v1
+          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v2
 
       - name: Build libbox.aar if cache miss
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          echo "Using NDK: $ANDROID_NDK_HOME"
           cd /tmp/sing-box
           go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.5
           go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.5
