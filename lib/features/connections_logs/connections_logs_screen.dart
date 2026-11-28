@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/telemetry.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class ConnectionsLogsScreen extends ConsumerStatefulWidget {
   const ConnectionsLogsScreen({super.key});
@@ -36,17 +37,16 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
   Widget build(BuildContext context) {
     final ui = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text(
-          '连接与日志',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
+        title: const Text('实时监控'),
         actions: [
           if (ui.lastCompiledConfigJson != null)
             IconButton(
-              tooltip: '查看生成的 sing-box 配置 JSON',
+              tooltip: '查看编译生成的 sing-box JSON',
               icon: const Icon(Icons.code_rounded),
               onPressed: () =>
                   _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
@@ -63,8 +63,8 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildConnectionsTab(context, ui, notifier),
-          _buildLogsTab(context, ui, notifier),
+          _buildConnectionsTab(context, ui, notifier, liquidGlass),
+          _buildLogsTab(context, ui, notifier, liquidGlass),
         ],
       ),
     );
@@ -74,6 +74,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     BuildContext context,
     AppUiState ui,
     AppStateNotifier notifier,
+    bool liquidGlass,
   ) {
     final filtered = ui.connections.where((c) {
       if (_connQuery.trim().isEmpty) return true;
@@ -90,46 +91,49 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '实时 ↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: LiquidGlassCard(
+            liquidGlass: liquidGlass,
+            borderRadius: 18,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '本次累计 ↑ ${formatBytes(ui.traffic.totalUpBytes)} · ↓ ${formatBytes(ui.traffic.totalDownBytes)}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '累计 ↑ ${formatBytes(ui.traffic.totalUpBytes)} · ↓ ${formatBytes(ui.traffic.totalDownBytes)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: ui.connections.isEmpty
-                        ? null
-                        : notifier.closeAllConnections,
-                    icon: const Icon(Icons.close_fullscreen_rounded, size: 16),
-                    label: const Text('全部断开'),
-                  ),
-                ],
-              ),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: ui.connections.isEmpty
+                      ? null
+                      : notifier.closeAllConnections,
+                  icon: const Icon(Icons.close_fullscreen_rounded, size: 16),
+                  label: const Text('全部断开'),
+                ),
+              ],
             ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: TextField(
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search_rounded),
-              hintText: '过滤域名、IP、应用或匹配规则...',
+              hintText: '过滤域名、IP、应用包名或规则...',
               isDense: true,
             ),
             onChanged: (v) => setState(() => _connQuery = v),
@@ -138,36 +142,41 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         Expanded(
           child: filtered.isEmpty
               ? Center(
-                  child: Text(
-                    ui.connectionState == VpnConnectionState.connected
-                        ? '当前暂无活跃连接'
-                        : '连接代理后将实时展示活跃连接与路由链路',
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 100),
+                    child: Text(
+                      ui.connectionState == VpnConnectionState.connected
+                          ? '当前暂无活跃连接'
+                          : '连接代理后将实时展示活跃连接与分流链路',
+                    ),
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, idx) {
                     final conn = filtered[idx];
-                    return Card(
+                    return LiquidGlassCard(
+                      liquidGlass: liquidGlass,
+                      borderRadius: 16,
                       child: ListTile(
                         title: Text(
                           conn.displayTarget,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             fontSize: 13.5,
                           ),
                         ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 3),
                             Text(
-                              '${conn.network} · 规则: ${conn.rule}'
-                              '${conn.chains.isNotEmpty ? ' · 链路: ${conn.chains.reversed.join(' → ')}' : ''}',
+                              '${conn.network} · ${conn.rule}'
+                              '${conn.chains.isNotEmpty ? ' · ${conn.chains.reversed.join(' → ')}' : ''}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 12),
@@ -201,6 +210,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     BuildContext context,
     AppUiState ui,
     AppStateNotifier notifier,
+    bool liquidGlass,
   ) {
     final filtered = ui.logs.where((l) {
       if (_logLevelFilter == 'all') return true;
@@ -210,7 +220,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
           child: Row(
             children: [
               Expanded(
@@ -252,9 +262,14 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         ),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(child: Text('暂无运行日志'))
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: 100),
+                    child: Text('暂无运行日志'),
+                  ),
+                )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
                   itemCount: filtered.length,
                   itemBuilder: (context, idx) {
                     final entry = filtered[filtered.length - 1 - idx];
@@ -262,7 +277,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                     final lvColor = lv.contains('err')
                         ? Theme.of(context).colorScheme.error
                         : (lv.contains('warn')
-                            ? const Color(0xFFD97706)
+                            ? const Color(0xFFF59E0B)
                             : Theme.of(context).colorScheme.primary);
                     final ts =
                         '${entry.timestamp.hour.toString().padLeft(2, '0')}:'

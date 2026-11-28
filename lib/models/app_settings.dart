@@ -92,6 +92,7 @@ class AppSettings {
     this.urlTestTimeoutMs = 5000,
     this.urlTestConcurrency = 12,
     this.themePreference = ThemePreference.system,
+    this.liquidGlassEnabled = true,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.logLevel = 'info',
@@ -109,6 +110,7 @@ class AppSettings {
   final int urlTestTimeoutMs;
   final int urlTestConcurrency;
   final ThemePreference themePreference;
+  final bool liquidGlassEnabled;
   final String selectedGroupId;
   final String? selectedNodeId;
   final String logLevel;
@@ -126,6 +128,7 @@ class AppSettings {
     int? urlTestTimeoutMs,
     int? urlTestConcurrency,
     ThemePreference? themePreference,
+    bool? liquidGlassEnabled,
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
@@ -144,6 +147,7 @@ class AppSettings {
       urlTestTimeoutMs: urlTestTimeoutMs ?? this.urlTestTimeoutMs,
       urlTestConcurrency: urlTestConcurrency ?? this.urlTestConcurrency,
       themePreference: themePreference ?? this.themePreference,
+      liquidGlassEnabled: liquidGlassEnabled ?? this.liquidGlassEnabled,
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
@@ -164,6 +168,7 @@ class AppSettings {
         'urlTestTimeoutMs': urlTestTimeoutMs,
         'urlTestConcurrency': urlTestConcurrency,
         'themePreference': themePreference.name,
+        'liquidGlassEnabled': liquidGlassEnabled,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
         'logLevel': logLevel,
@@ -186,6 +191,7 @@ class AppSettings {
       urlTestConcurrency: (json['urlTestConcurrency'] as num?)?.toInt() ?? 12,
       themePreference:
           ThemePreference.fromString(json['themePreference']?.toString()),
+      liquidGlassEnabled: json['liquidGlassEnabled'] != false,
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
       logLevel: json['logLevel']?.toString() ?? 'info',

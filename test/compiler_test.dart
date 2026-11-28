@@ -3,28 +3,25 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
+import 'package:mifan/core/parser/profile_structure_parser.dart';
+import 'package:mifan/core/storage/ruleset_manager.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
 import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
+import 'package:mifan/models/subscription_group.dart';
 
 void main() {
   final singBoxExe = File('tools/sing-box/sing-box.exe');
+  final pathsByTag = <String, String>{};
+  for (final tag in RulesetManager.allRuleSetTags) {
+    final f = File('assets/rulesets/$tag.srs');
+    if (f.existsSync()) {
+      pathsByTag[tag] = f.absolute.path;
+    }
+  }
   final rulesets = RulesetPaths(
-    geositeCn: File('assets/rulesets/geosite-cn.srs').existsSync()
-        ? File('assets/rulesets/geosite-cn.srs').absolute.path
-        : '',
-    geositeNotCn:
-        File('assets/rulesets/geosite-geolocation-!cn.srs').existsSync()
-            ? File('assets/rulesets/geosite-geolocation-!cn.srs').absolute.path
-            : '',
-    geositeAds:
-        File('assets/rulesets/geosite-category-ads-all.srs').existsSync()
-            ? File('assets/rulesets/geosite-category-ads-all.srs').absolute.path
-            : '',
-    geoipCn: File('assets/rulesets/geoip-cn.srs').existsSync()
-        ? File('assets/rulesets/geoip-cn.srs').absolute.path
-        : '',
+    pathsByTag: pathsByTag,
     cacheDbPath: '${Directory.systemTemp.path}/mifan_test_cache.db',
   );
 
@@ -41,7 +38,8 @@ void main() {
       expect(
         res.exitCode,
         0,
-        reason: 'sing-box check failed:\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}\nCONFIG:\n$configJson',
+        reason:
+            'sing-box check failed:\nSTDOUT: ${res.stdout}\nSTDERR: ${res.stderr}\nCONFIG:\n$configJson',
       );
     } finally {
       tmpDir.deleteSync(recursive: true);
@@ -133,16 +131,26 @@ void main() {
       downMbps: 200,
     );
 
-    test('compiles Node Mode + Chain Detour + Real-IP Split DNS + Custom Rules', () async {
+    test('compiles Node Mode + all 9 Built-In Curated Categories (20 .srs) + Chain Detour', () async {
+      final policies = BuiltInRulePolicy.defaults().map((p) {
+        if (p.category == BuiltInRuleCategory.aiServices) {
+          return p.copyWith(
+            action: RuleActionType.specificNode,
+            targetNodeId: 'land1',
+          );
+        }
+        return p;
+      }).toList();
+
       final compiled = SingBoxConfigCompiler.compileNodeMode(
-        activeNode: landing,
+        activeNode: hy2,
         allNodes: const [relay, landing, hy2],
         groupNodes: const [relay, landing, hy2],
-        routing: const RoutingAndDnsConfig(
+        routing: RoutingAndDnsConfig(
           preset: RoutingPreset.bypassLanAndCn,
           dnsMode: DnsMode.realIpSplit,
-          adBlockEnabled: true,
-          customRules: [
+          builtInPolicies: policies,
+          customRules: const [
             CustomRouteRule(
               id: 'r1',
               matchType: RuleMatchType.domainSuffix,
@@ -171,10 +179,14 @@ void main() {
           .firstWhere((o) => o['tag'] == landing.tag);
       expect(landOut['detour'], relay.tag);
 
+      final route = compiled.configMap['route'] as Map<String, dynamic>;
+      final ruleSets = route['rule_set'] as List<dynamic>;
+      expect(ruleSets.length, greaterThanOrEqualTo(15));
+
       await verifyWithRealSingBox(compiled.toPrettyJson());
     });
 
-    test('compiles FakeIP mode & GFW-only preset', () async {
+    test('compiles FakeIP mode & GFW-only preset with built-in categories', () async {
       final compiled = SingBoxConfigCompiler.compileNodeMode(
         activeNode: hy2,
         allNodes: const [relay, landing, hy2],
@@ -182,7 +194,6 @@ void main() {
         routing: const RoutingAndDnsConfig(
           preset: RoutingPreset.gfwOnly,
           dnsMode: DnsMode.fakeIp,
-          adBlockEnabled: true,
         ),
         settings: const AppSettings(),
         rulesetPaths: rulesets,
@@ -194,7 +205,7 @@ void main() {
       await verifyWithRealSingBox(compiled.toPrettyJson());
     });
 
-    test('compiles Full Clash YAML Profile retaining proxy-groups & rules', () async {
+    test('parses Full Clash YAML offline & compiles with pre-selected overrides', () async {
       const clashYaml = '''
 proxies:
   - name: "Node-Trojan"
@@ -217,18 +228,38 @@ proxy-groups:
       - Node-Trojan
       - Node-SS
       - DIRECT
+  - name: "AI-Group"
+    type: select
+    proxies:
+      - Node-Trojan
+      - Node-SS
   - name: "AutoBest"
     type: url-test
     proxies:
       - Node-Trojan
       - Node-SS
 rules:
+  - DOMAIN-SUFFIX,openai.com,AI-Group
   - DOMAIN-SUFFIX,github.com,ProxySelect
   - GEOIP,LAN,DIRECT
   - GEOIP,CN,DIRECT
   - MATCH,ProxySelect
 ''';
 
+      // Verify offline static inspection BEFORE connecting
+      const group = SubscriptionGroup(
+        id: 'g_clash',
+        name: 'MyClashSub',
+        profileMode: ProfileMode.fullProfile,
+        rawFormat: RawProfileFormat.clashYaml,
+        rawContent: clashYaml,
+      );
+      final parsed = ProfileStructureParser.parse(group);
+      expect(parsed.policyGroups.length, 3);
+      expect(parsed.rules.length, 5);
+      expect(parsed.ruleCountByTarget['AI-Group'], 1);
+
+      // Verify offline pre-selection is applied into sing-box selector default
       final compiled = FullClashProfileCompiler.compile(
         yamlText: clashYaml,
         routing: const RoutingAndDnsConfig(dnsMode: DnsMode.realIpSplit),
@@ -237,7 +268,13 @@ rules:
         clashSecret: 'clash_secret',
         includeTun: true,
         isAndroid: true,
+        selectedGroupOverrides: const {'AI-Group': 'Node-SS'},
       );
+
+      final outbounds =
+          (compiled.configMap['outbounds'] as List<dynamic>).cast<Map<String, dynamic>>();
+      final aiSelector = outbounds.firstWhere((o) => o['tag'] == 'AI-Group');
+      expect(aiSelector['default'], 'Node-SS');
 
       await verifyWithRealSingBox(compiled.toPrettyJson());
     });

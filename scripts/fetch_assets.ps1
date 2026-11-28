@@ -11,7 +11,6 @@ $AndroidLibsDir = Join-Path $RepoRoot "android\app\libs"
 
 New-Item -ItemType Directory -Force -Path $ToolsDir, $RulesetDir, $AndroidLibsDir | Out-Null
 
-# Detect Windows system proxy for curl
 $proxyReg = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
 $proxyArgs = @()
 if ($proxyReg -and $proxyReg.ProxyEnable -eq 1 -and $proxyReg.ProxyServer) {
@@ -29,7 +28,7 @@ function Download-File([string]$Url, [string]$Dest) {
   }
 }
 
-Write-Output "=== 1. Fetching sing-box v$SingBoxVersion (Windows amd64 for desktop & config validation) ==="
+Write-Output "=== 1. Checking sing-box v$SingBoxVersion (Windows amd64) ==="
 $winExe = Join-Path $ToolsDir "sing-box.exe"
 if (-not (Test-Path $winExe)) {
   $zipName = "sing-box-$SingBoxVersion-windows-amd64.zip"
@@ -46,19 +45,37 @@ if (-not (Test-Path $winExe)) {
 }
 & $winExe version
 
-Write-Output "=== 2. Fetching official SagerNet binary .srs rule-sets ==="
+Write-Output "=== 2. Fetching comprehensive curated MetaCubeX/meta-rules-dat (sing) binary .srs rule-sets ==="
+$base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
 $rulesets = @{
-  "geosite-cn.srs"               = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
-  "geosite-geolocation-!cn.srs"  = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs"
-  "geosite-category-ads-all.srs" = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
-  "geoip-cn.srs"                 = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+  "geosite-category-ads-all.srs" = "$base/geosite/category-ads-all.srs"
+  "geosite-category-ai-!cn.srs"  = "$base/geosite/category-ai-!cn.srs"
+  "geosite-openai.srs"           = "$base/geosite/openai.srs"
+  "geosite-anthropic.srs"        = "$base/geosite/anthropic.srs"
+  "geosite-telegram.srs"         = "$base/geosite/telegram.srs"
+  "geoip-telegram.srs"           = "$base/geoip/telegram.srs"
+  "geosite-youtube.srs"          = "$base/geosite/youtube.srs"
+  "geosite-netflix.srs"          = "$base/geosite/netflix.srs"
+  "geosite-disney.srs"           = "$base/geosite/disney.srs"
+  "geosite-spotify.srs"          = "$base/geosite/spotify.srs"
+  "geosite-tiktok.srs"           = "$base/geosite/tiktok.srs"
+  "geosite-github.srs"           = "$base/geosite/github.srs"
+  "geosite-google.srs"           = "$base/geosite/google.srs"
+  "geosite-microsoft.srs"        = "$base/geosite/microsoft.srs"
+  "geosite-apple.srs"            = "$base/geosite/apple.srs"
+  "geosite-steam.srs"            = "$base/geosite/steam.srs"
+  "geosite-bilibili.srs"         = "$base/geosite/bilibili.srs"
+  "geosite-cn.srs"               = "$base/geosite/cn.srs"
+  "geoip-cn.srs"                 = "$base/geoip/cn.srs"
+  "geosite-geolocation-!cn.srs"  = "$base/geosite/geolocation-!cn.srs"
 }
+
 foreach ($kv in $rulesets.GetEnumerator()) {
   $dest = Join-Path $RulesetDir $kv.Key
-  if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 100) {
+  if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 64) {
     Download-File $kv.Value $dest
   } else {
-    Write-Output "Cached ruleset: $($kv.Key)"
+    Write-Output "Cached: $($kv.Key) ($([math]::Round((Get-Item $dest).Length/1KB, 1)) KB)"
   }
 }
 
@@ -66,12 +83,9 @@ Write-Output "=== 3. Checking Android libbox.aar ==="
 $aarPath = Join-Path $AndroidLibsDir "libbox.aar"
 if ($LibboxAarUrl -ne "") {
   Download-File $LibboxAarUrl $aarPath
-  Write-Output "Installed libbox.aar from custom URL."
 } elseif (Test-Path $aarPath) {
-  Write-Output "Found existing android/app/libs/libbox.aar ($([math]::Round((Get-Item $aarPath).Length/1MB, 2)) MB)"
+  Write-Output "Found android/app/libs/libbox.aar ($([math]::Round((Get-Item $aarPath).Length/1MB, 2)) MB)"
 } else {
-  Write-Output "NOTE: android/app/libs/libbox.aar not yet present."
-  Write-Output "Trigger GitHub Actions workflow '.github/workflows/build-libbox.yml' (or pass -LibboxAarUrl) to bundle real Android libbox.aar."
+  Write-Output "NOTE: android/app/libs/libbox.aar missing. Build via .github/workflows/build-libbox.yml."
 }
-
-Write-Output "=== Done fetching assets ==="
+Write-Output "=== Asset fetch complete ==="

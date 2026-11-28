@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../core/adapter/singbox_adapter.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class PerAppProxyScreen extends ConsumerStatefulWidget {
   const PerAppProxyScreen({super.key});
@@ -69,8 +70,13 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
         return a.label.toLowerCase().compareTo(b.label.toLowerCase());
       });
 
-    return Scaffold(
-      appBar: AppBar(
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
+
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
         title: const Text('分应用代理 (Per-App)'),
         actions: [
           if (selectedSet.isNotEmpty)
@@ -181,6 +187,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                       ),
           ),
         ],
+      ),
       ),
     );
   }

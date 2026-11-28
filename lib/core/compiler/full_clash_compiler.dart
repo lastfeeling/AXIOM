@@ -6,8 +6,8 @@ import '../../models/routing_config.dart';
 import '../parser/clash_yaml_parser.dart';
 import 'singbox_config_compiler.dart';
 
-/// Compiles a complete Clash / Mihomo YAML profile (preserving `proxy-groups` and `rules`)
-/// into a modern sing-box v1.12–v1.14+ configuration so mobile users can run Clash profiles natively.
+/// Compiles a complete Clash / Mihomo YAML profile (preserving `proxy-groups`, `rules`,
+/// AND applying user's offline `selectedGroupOverrides`) into a modern sing-box v1.14+ config.
 class FullClashProfileCompiler {
   static CompiledSingBoxConfig compile({
     required String yamlText,
@@ -17,6 +17,7 @@ class FullClashProfileCompiler {
     required String clashSecret,
     required bool includeTun,
     required bool isAndroid,
+    Map<String, String> selectedGroupOverrides = const {},
   }) {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) {
@@ -29,7 +30,6 @@ class FullClashProfileCompiler {
       throw const FormatException('Clash 配置档中未找到任何可用代理节点');
     }
 
-    // Keep original Clash proxy names as sing-box outbound tags so proxy-groups & rules match 1:1
     final byId = {for (final n in nodes) n.id: n};
     final validOutboundTags = <String>{'DIRECT', 'REJECT'};
     final nodeOutbounds = <Map<String, dynamic>>[];
@@ -41,7 +41,6 @@ class FullClashProfileCompiler {
       validOutboundTags.add(node.name);
     }
 
-    // First register all proxy-group names so cross-group references resolve
     final rawGroups = doc['proxy-groups'];
     final groupOutbounds = <Map<String, dynamic>>[];
     final groupNames = <String>[];
@@ -69,7 +68,6 @@ class FullClashProfileCompiler {
           if (memberName == 'DIRECT') {
             members.add('direct');
           } else if (memberName == 'REJECT') {
-            // sing-box v1.13+ removed block outbound; skip REJECT inside selectors
             continue;
           } else if (validOutboundTags.contains(memberName) &&
               memberName != name) {
@@ -88,11 +86,20 @@ class FullClashProfileCompiler {
             'tolerance': (g['tolerance'] as num?)?.toInt() ?? 50,
           });
         } else {
+          // Apply user's offline pre-selected member if valid!
+          final rawOverride = selectedGroupOverrides[name];
+          final normalizedOverride =
+              rawOverride == 'DIRECT' ? 'direct' : rawOverride;
+          final defaultChoice = (normalizedOverride != null &&
+                  members.contains(normalizedOverride))
+              ? normalizedOverride
+              : members.first;
+
           groupOutbounds.add({
             'type': 'selector',
             'tag': name,
             'outbounds': members,
-            'default': members.first,
+            'default': defaultChoice,
           });
         }
       }
@@ -105,7 +112,6 @@ class FullClashProfileCompiler {
       {'type': 'direct', 'tag': 'direct'},
     ];
 
-    // Translate Clash rules
     final routeRules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
@@ -154,22 +160,21 @@ class FullClashProfileCompiler {
           case 'PROCESS-NAME':
             ruleMap = {'process_name': [payload]};
           case 'GEOIP':
-            if (payload.toUpperCase() == 'LAN') {
+            final geoKey = payload.toLowerCase();
+            if (geoKey == 'lan' || geoKey == 'private') {
               ruleMap = {'ip_is_private': true};
-            } else if (payload.toUpperCase() == 'CN' &&
-                rulesetPaths.geoipCn.isNotEmpty) {
-              neededRuleSets.add('geoip-cn');
-              ruleMap = {'rule_set': ['geoip-cn']};
+            } else {
+              final tag = 'geoip-$geoKey';
+              if (rulesetPaths.has(tag)) {
+                neededRuleSets.add(tag);
+                ruleMap = {'rule_set': [tag]};
+              }
             }
           case 'GEOSITE':
-            if (payload.toLowerCase() == 'cn' &&
-                rulesetPaths.geositeCn.isNotEmpty) {
-              neededRuleSets.add('geosite-cn');
-              ruleMap = {'rule_set': ['geosite-cn']};
-            } else if (payload.toLowerCase() == 'geolocation-!cn' &&
-                rulesetPaths.geositeNotCn.isNotEmpty) {
-              neededRuleSets.add('geosite-geolocation-!cn');
-              ruleMap = {'rule_set': ['geosite-geolocation-!cn']};
+            final tag = 'geosite-${payload.toLowerCase()}';
+            if (rulesetPaths.has(tag)) {
+              neededRuleSets.add(tag);
+              ruleMap = {'rule_set': [tag]};
             }
         }
 
@@ -185,27 +190,14 @@ class FullClashProfileCompiler {
     }
 
     final ruleSets = <Map<String, dynamic>>[
-      if (neededRuleSets.contains('geoip-cn'))
-        {
-          'tag': 'geoip-cn',
-          'type': 'local',
-          'format': 'binary',
-          'path': rulesetPaths.geoipCn,
-        },
-      if (neededRuleSets.contains('geosite-cn'))
-        {
-          'tag': 'geosite-cn',
-          'type': 'local',
-          'format': 'binary',
-          'path': rulesetPaths.geositeCn,
-        },
-      if (neededRuleSets.contains('geosite-geolocation-!cn'))
-        {
-          'tag': 'geosite-geolocation-!cn',
-          'type': 'local',
-          'format': 'binary',
-          'path': rulesetPaths.geositeNotCn,
-        },
+      for (final tag in neededRuleSets)
+        if (rulesetPaths.pathFor(tag) != null)
+          {
+            'tag': tag,
+            'type': 'local',
+            'format': 'binary',
+            'path': rulesetPaths.pathFor(tag)!,
+          },
     ];
 
     final inbounds = <Map<String, dynamic>>[

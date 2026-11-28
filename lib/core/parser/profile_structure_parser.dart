@@ -1,0 +1,235 @@
+import 'dart:convert';
+
+import 'package:yaml/yaml.dart';
+
+import '../../models/subscription_group.dart';
+
+class StaticPolicyGroup {
+  const StaticPolicyGroup({
+    required this.name,
+    required this.type,
+    required this.members,
+    required this.defaultMember,
+    this.isSelectable = true,
+  });
+
+  final String name;
+  final String type;
+  final List<String> members;
+  final String defaultMember;
+  final bool isSelectable;
+}
+
+class StaticProfileRule {
+  const StaticProfileRule({
+    required this.type,
+    required this.payload,
+    required this.target,
+  });
+
+  final String type;
+  final String payload;
+  final String target;
+
+  String get displayLine =>
+      payload.isEmpty ? '$type → $target' : '$type, $payload → $target';
+}
+
+class ParsedProfileStructure {
+  const ParsedProfileStructure({
+    required this.policyGroups,
+    required this.rules,
+    required this.ruleCountByTarget,
+  });
+
+  final List<StaticPolicyGroup> policyGroups;
+  final List<StaticProfileRule> rules;
+  final Map<String, int> ruleCountByTarget;
+
+  static const empty = ParsedProfileStructure(
+    policyGroups: [],
+    rules: [],
+    ruleCountByTarget: {},
+  );
+}
+
+/// Offline static inspector for Full Profile Mode (Clash YAML & sing-box JSON).
+/// Allows inspecting policy groups & routing rules and pre-selecting outbounds BEFORE connecting.
+class ProfileStructureParser {
+  static ParsedProfileStructure parse(SubscriptionGroup group) {
+    final content = group.rawContent?.trim() ?? '';
+    if (content.isEmpty) return ParsedProfileStructure.empty;
+
+    try {
+      if (group.rawFormat == RawProfileFormat.clashYaml ||
+          (!content.startsWith('{') &&
+              (content.contains('proxy-groups:') || content.contains('rules:')))) {
+        return _parseClashYaml(content);
+      }
+      if (group.rawFormat == RawProfileFormat.singBoxJson ||
+          content.startsWith('{')) {
+        return _parseSingBoxJson(content);
+      }
+    } catch (_) {
+      return ParsedProfileStructure.empty;
+    }
+    return ParsedProfileStructure.empty;
+  }
+
+  static ParsedProfileStructure _parseClashYaml(String yamlText) {
+    final doc = loadYaml(yamlText);
+    if (doc is! YamlMap) return ParsedProfileStructure.empty;
+
+    final groups = <StaticPolicyGroup>[];
+    final rawGroups = doc['proxy-groups'];
+    if (rawGroups is YamlList) {
+      for (final g in rawGroups) {
+        if (g is! YamlMap) continue;
+        final name = g['name']?.toString().trim() ?? '';
+        final type = g['type']?.toString().trim() ?? 'select';
+        final rawProxies = g['proxies'];
+        if (name.isEmpty || rawProxies is! YamlList) continue;
+        final members = rawProxies
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (members.isEmpty) continue;
+        groups.add(
+          StaticPolicyGroup(
+            name: name,
+            type: type,
+            members: members,
+            defaultMember: members.first,
+            isSelectable: type.toLowerCase() == 'select',
+          ),
+        );
+      }
+    }
+
+    final rules = <StaticProfileRule>[];
+    final countByTarget = <String, int>{};
+    final rawRules = doc['rules'];
+    if (rawRules is YamlList) {
+      for (final r in rawRules) {
+        final line = r.toString().trim();
+        if (line.isEmpty || line.startsWith('#')) continue;
+        final parts = line.split(',').map((e) => e.trim()).toList();
+        if (parts.length < 2) continue;
+        final type = parts[0];
+        String payload;
+        String target;
+        if (type.toUpperCase() == 'MATCH' || type.toUpperCase() == 'FINAL') {
+          payload = '兜底匹配';
+          target = parts[1];
+        } else if (parts.length >= 3) {
+          payload = parts[1];
+          target = parts[2];
+        } else {
+          continue;
+        }
+        rules.add(StaticProfileRule(type: type, payload: payload, target: target));
+        countByTarget[target] = (countByTarget[target] ?? 0) + 1;
+      }
+    }
+
+    return ParsedProfileStructure(
+      policyGroups: groups,
+      rules: rules,
+      ruleCountByTarget: countByTarget,
+    );
+  }
+
+  static ParsedProfileStructure _parseSingBoxJson(String jsonText) {
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map<String, dynamic>) return ParsedProfileStructure.empty;
+
+    final groups = <StaticPolicyGroup>[];
+    final rawOutbounds = decoded['outbounds'];
+    if (rawOutbounds is List) {
+      for (final item in rawOutbounds) {
+        if (item is! Map) continue;
+        final type = item['type']?.toString().toLowerCase() ?? '';
+        if (type != 'selector' && type != 'urltest') continue;
+        final tag = item['tag']?.toString() ?? '';
+        final outList = item['outbounds'];
+        if (tag.isEmpty || outList is! List) continue;
+        final members = outList.map((e) => e.toString()).toList();
+        if (members.isEmpty) continue;
+        final def = item['default']?.toString();
+        groups.add(
+          StaticPolicyGroup(
+            name: tag,
+            type: type,
+            members: members,
+            defaultMember:
+                (def != null && members.contains(def)) ? def : members.first,
+            isSelectable: type == 'selector',
+          ),
+        );
+      }
+    }
+
+    final rules = <StaticProfileRule>[];
+    final countByTarget = <String, int>{};
+    final route = decoded['route'];
+    if (route is Map) {
+      final rawRules = route['rules'];
+      if (rawRules is List) {
+        for (final r in rawRules) {
+          if (r is! Map) continue;
+          final target =
+              r['outbound']?.toString() ?? r['action']?.toString() ?? 'route';
+          if (target == 'sniff' || target == 'hijack-dns') continue;
+
+          String type = 'RULE';
+          String payload = '';
+          if (r['rule_set'] != null) {
+            type = 'RULE-SET';
+            payload = _flattenValue(r['rule_set']);
+          } else if (r['domain_suffix'] != null) {
+            type = 'DOMAIN-SUFFIX';
+            payload = _flattenValue(r['domain_suffix']);
+          } else if (r['domain'] != null) {
+            type = 'DOMAIN';
+            payload = _flattenValue(r['domain']);
+          } else if (r['domain_keyword'] != null) {
+            type = 'DOMAIN-KEYWORD';
+            payload = _flattenValue(r['domain_keyword']);
+          } else if (r['ip_cidr'] != null) {
+            type = 'IP-CIDR';
+            payload = _flattenValue(r['ip_cidr']);
+          } else if (r['package_name'] != null) {
+            type = 'PACKAGE';
+            payload = _flattenValue(r['package_name']);
+          } else if (r['process_name'] != null) {
+            type = 'PROCESS';
+            payload = _flattenValue(r['process_name']);
+          } else if (r['ip_is_private'] == true) {
+            type = 'GEOIP';
+            payload = 'PRIVATE/LAN';
+          }
+          rules.add(StaticProfileRule(type: type, payload: payload, target: target));
+          countByTarget[target] = (countByTarget[target] ?? 0) + 1;
+        }
+      }
+      final finalOut = route['final']?.toString();
+      if (finalOut != null && finalOut.isNotEmpty) {
+        rules.add(
+          StaticProfileRule(type: 'FINAL', payload: '默认兜底', target: finalOut),
+        );
+        countByTarget[finalOut] = (countByTarget[finalOut] ?? 0) + 1;
+      }
+    }
+
+    return ParsedProfileStructure(
+      policyGroups: groups,
+      rules: rules,
+      ruleCountByTarget: countByTarget,
+    );
+  }
+
+  static String _flattenValue(dynamic val) {
+    if (val is List) return val.map((e) => e.toString()).join(', ');
+    return val.toString();
+  }
+}

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/compiler/singbox_config_compiler.dart';
 import '../../models/proxy_node.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 /// NekoBox-style visual Chain Proxy Builder: Relay Node (前置中转) -> Landing Node (落地节点).
 class ChainProxyScreen extends ConsumerStatefulWidget {
@@ -25,11 +26,15 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
     final byId = {for (final n in nodes) n.id: n};
     final chainedNodes = nodes.where((n) => n.isChained).toList();
     final scheme = Theme.of(context).colorScheme;
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('链式代理（前置中转 → 落地）'),
-      ),
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('链式代理（前置中转 → 落地）'),
+        ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
@@ -163,6 +168,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

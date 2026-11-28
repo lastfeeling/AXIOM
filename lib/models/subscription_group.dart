@@ -132,6 +132,7 @@ class SubscriptionGroup {
     this.profileMode = ProfileMode.nodeList,
     this.rawFormat = RawProfileFormat.none,
     this.rawContent,
+    this.selectedGroupOverrides = const {},
     this.autoUpdateHours = 24,
     this.lastUpdatedAt,
     this.trafficInfo,
@@ -145,6 +146,11 @@ class SubscriptionGroup {
   final ProfileMode profileMode;
   final RawProfileFormat rawFormat;
   final String? rawContent;
+
+  /// Persisted user pre-selections for policy groups in Full Profile Mode:
+  /// `{ "🤖 AI服务": "美国-01", "🚀 节点选择": "日本-02" }`.
+  final Map<String, String> selectedGroupOverrides;
+
   final int autoUpdateHours;
   final DateTime? lastUpdatedAt;
   final SubscriptionTrafficInfo? trafficInfo;
@@ -163,6 +169,7 @@ class SubscriptionGroup {
     RawProfileFormat? rawFormat,
     String? rawContent,
     bool clearRawContent = false,
+    Map<String, String>? selectedGroupOverrides,
     int? autoUpdateHours,
     DateTime? lastUpdatedAt,
     SubscriptionTrafficInfo? trafficInfo,
@@ -177,6 +184,8 @@ class SubscriptionGroup {
       profileMode: profileMode ?? this.profileMode,
       rawFormat: rawFormat ?? this.rawFormat,
       rawContent: clearRawContent ? null : (rawContent ?? this.rawContent),
+      selectedGroupOverrides:
+          selectedGroupOverrides ?? this.selectedGroupOverrides,
       autoUpdateHours: autoUpdateHours ?? this.autoUpdateHours,
       lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
       trafficInfo: clearTrafficInfo ? null : (trafficInfo ?? this.trafficInfo),
@@ -192,6 +201,7 @@ class SubscriptionGroup {
         'profileMode': profileMode.name,
         'rawFormat': rawFormat.name,
         'rawContent': rawContent,
+        'selectedGroupOverrides': selectedGroupOverrides,
         'autoUpdateHours': autoUpdateHours,
         'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
         'trafficInfo': trafficInfo?.toJson(),
@@ -199,6 +209,13 @@ class SubscriptionGroup {
       };
 
   factory SubscriptionGroup.fromJson(Map<String, dynamic> json) {
+    final overridesRaw = json['selectedGroupOverrides'];
+    final overrides = <String, String>{};
+    if (overridesRaw is Map) {
+      for (final entry in overridesRaw.entries) {
+        overrides[entry.key.toString()] = entry.value.toString();
+      }
+    }
     return SubscriptionGroup(
       id: json['id']?.toString() ?? 'default',
       name: json['name']?.toString() ?? '默认分组',
@@ -207,6 +224,7 @@ class SubscriptionGroup {
       profileMode: ProfileMode.fromString(json['profileMode']?.toString()),
       rawFormat: RawProfileFormat.fromString(json['rawFormat']?.toString()),
       rawContent: json['rawContent']?.toString(),
+      selectedGroupOverrides: overrides,
       autoUpdateHours: (json['autoUpdateHours'] as num?)?.toInt() ?? 24,
       lastUpdatedAt: json['lastUpdatedAt'] != null
           ? DateTime.tryParse(json['lastUpdatedAt'].toString())

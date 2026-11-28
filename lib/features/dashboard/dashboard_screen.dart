@@ -4,16 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/parser/profile_structure_parser.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../node_editor/node_editor_screen.dart';
 import '../node_editor/qr_share_sheet.dart';
 import '../scanner/qr_scanner_screen.dart';
+import '../subscriptions/subscriptions_screen.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -26,10 +29,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   String _searchQuery = '';
   bool _searching = false;
 
+  // Full-profile offline inspector state: 0 = Policy Groups, 1 = Rules list
+  int _fullProfileViewTab = 0;
+  String _ruleTargetFilter = 'ALL';
+  String _ruleSearchQuery = '';
+
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
     final group = ui.activeGroup;
     final allNodesById = {for (final n in ui.data.nodes) n.id: n};
 
@@ -42,6 +51,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }).toList();
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: _searching
             ? TextField(
@@ -49,24 +59,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 decoration: const InputDecoration(
                   hintText: '搜索节点名称、地址或协议...',
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
                   filled: false,
                 ),
                 onChanged: (v) => setState(() => _searchQuery = v),
               )
-            : Row(
-                children: [
-                  const Text(
-                    'Mifan',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(width: 8),
-                  _StatusBadge(state: ui.connectionState),
-                ],
-              ),
+            : const Text('Mifan'),
         actions: [
           IconButton(
             tooltip: _searching ? '关闭搜索' : '搜索节点',
-            icon: Icon(_searching ? Icons.close : Icons.search_rounded),
+            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
             onPressed: () {
               setState(() {
                 _searching = !_searching;
@@ -82,7 +84,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.speed_rounded),
+                : const Icon(Icons.bolt_rounded),
             onSelected: (value) async {
               switch (value) {
                 case 'urltest':
@@ -129,8 +131,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ],
           ),
           PopupMenuButton<String>(
-            tooltip: '导入或新建节点',
-            icon: const Icon(Icons.add_circle_outline_rounded),
+            tooltip: '导入或新建',
+            icon: const Icon(Icons.add_rounded),
             onSelected: (value) async {
               switch (value) {
                 case 'clipboard':
@@ -141,6 +143,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   await _openNodeEditor(context, null);
                 case 'paste_full':
                   await _openRawTextImportDialog(context);
+                case 'subs':
+                  if (context.mounted) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SubscriptionsScreen(),
+                      ),
+                    );
+                  }
                 case 'chain':
                   if (context.mounted) {
                     Navigator.of(context).push(
@@ -171,6 +181,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ),
               ),
               PopupMenuItem(
+                value: 'subs',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.cloud_sync_outlined),
+                  title: Text('管理远程订阅 / 配置档'),
+                ),
+              ),
+              PopupMenuItem(
                 value: 'manual',
                 child: ListTile(
                   dense: true,
@@ -185,7 +204,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.data_object_rounded),
-                  title: Text('导入文本 / YAML / JSON 配置'),
+                  title: Text('导入 Clash YAML / sing-box JSON'),
                 ),
               ),
               PopupMenuItem(
@@ -199,112 +218,390 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
             ],
           ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: Column(
-        children: [
-          // Horizontal Group Selector Bar
-          SizedBox(
-            height: 48,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              scrollDirection: Axis.horizontal,
-              itemCount: ui.data.groups.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, idx) {
-                final g = ui.data.groups[idx];
-                final selected = g.id == group.id;
-                final count = ui.nodesForGroup(g.id).length;
-                return ChoiceChip(
-                  selected: selected,
-                  label: Text(
-                    g.isFullProfile ? '⚙ ${g.name}' : '${g.name} ($count)',
-                  ),
-                  onSelected: (_) => notifier.selectGroup(g.id),
-                );
-              },
+      body: CustomScrollView(
+        slivers: [
+          // 1. Modern Hero Connection Card
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: _HeroConnectionCard(
+                ui: ui,
+                liquidGlass: liquidGlass,
+              ),
             ),
           ),
 
-          // Subscription Traffic & Expiry Banner (when available)
+          // 2. Group Switcher + Subscriptions Manager Shortcut
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 44,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final g in ui.data.groups) ...[
+                    ChoiceChip(
+                      selected: g.id == group.id,
+                      showCheckmark: false,
+                      avatar: g.isFullProfile
+                          ? Icon(
+                              Icons.layers_rounded,
+                              size: 15,
+                              color: g.id == group.id
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(context).colorScheme.outline,
+                            )
+                          : null,
+                      label: Text(
+                        g.isFullProfile
+                            ? g.name
+                            : '${g.name} (${ui.nodesForGroup(g.id).length})',
+                      ),
+                      onSelected: (_) {
+                        setState(() {
+                          _ruleTargetFilter = 'ALL';
+                          _ruleSearchQuery = '';
+                        });
+                        notifier.selectGroup(g.id);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  ActionChip(
+                    avatar: const Icon(Icons.cloud_sync_outlined, size: 16),
+                    label: const Text('管理订阅'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SubscriptionsScreen(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // 3. Inline Subscription Traffic & Expiry Card
           if (group.trafficInfo != null || group.isRemote)
-            _SubscriptionTrafficCard(
-              group: group,
-              isUpdating: ui.isUpdatingSubscription,
-              onRefresh: group.isRemote
-                  ? () async {
-                      try {
-                        final count = await notifier.refreshSubscription(group.id);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('订阅已更新，共 $count 个节点')),
-                          );
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: _SubscriptionTrafficBanner(
+                  group: group,
+                  liquidGlass: liquidGlass,
+                  isUpdating: ui.isUpdatingSubscription,
+                  onRefresh: group.isRemote
+                      ? () async {
+                          try {
+                            final count =
+                                await notifier.refreshSubscription(group.id);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('订阅已更新，共 $count 个节点')),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('更新失败: $e')),
+                              );
+                            }
+                          }
                         }
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('更新失败: $e')),
-                          );
-                        }
-                      }
-                    }
-                  : null,
+                      : null,
+                ),
+              ),
             ),
 
-          // Main Content Area
-          Expanded(
-            child: group.isFullProfile
-                ? _buildFullProfileView(context, ui, notifier, group)
-                : _buildNodeListView(
-                    context,
-                    ui,
-                    notifier,
-                    filteredNodes,
-                    allNodesById,
-                  ),
-          ),
+          // 4. Main Content: Offline-Ready Full Profile Rules & Groups OR Node Cards
+          if (group.isFullProfile)
+            ..._buildFullProfileSlivers(
+              context,
+              ui,
+              notifier,
+              group,
+              liquidGlass,
+            )
+          else
+            _buildNodeListSliver(
+              context,
+              ui,
+              notifier,
+              filteredNodes,
+              allNodesById,
+              liquidGlass,
+            ),
 
-          // Bottom Persistent Control Dock
-          _ConnectionControlDock(ui: ui),
+          // Bottom breathing space so scrolled cards float smoothly under the Liquid Glass Droplet Bar
+          const SliverToBoxAdapter(child: SizedBox(height: 112)),
         ],
       ),
     );
   }
 
-  Widget _buildFullProfileView(
+  List<Widget> _buildFullProfileSlivers(
     BuildContext context,
     AppUiState ui,
     AppStateNotifier notifier,
     SubscriptionGroup group,
+    bool liquidGlass,
   ) {
+    final structure = ProfileStructureParser.parse(group);
+    final liveGroupMap = {for (final pg in ui.proxyGroups) pg.name: pg};
     final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
-      children: [
-        Card(
-          color: scheme.secondaryContainer.withValues(alpha: 0.45),
+
+    // Collect distinct rule targets for quick filtering
+    final topTargets = structure.ruleCountByTarget.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final filteredRules = structure.rules.where((r) {
+      if (_ruleTargetFilter != 'ALL' && r.target != _ruleTargetFilter) {
+        return false;
+      }
+      if (_ruleSearchQuery.trim().isEmpty) return true;
+      final q = _ruleSearchQuery.toLowerCase();
+      return r.payload.toLowerCase().contains(q) ||
+          r.target.toLowerCase().contains(q) ||
+          r.type.toLowerCase().contains(q);
+    }).toList();
+
+    final groupNameSet = structure.policyGroups.map((g) => g.name).toSet();
+
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                borderRadius: 16,
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.layers_rounded, color: scheme.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '完整配置档 (${group.rawFormat.displayName})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '已解析 ${structure.policyGroups.length} 个策略组 · ${structure.rules.length} 条分流规则（未连接也可预选节点）',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<int>(
+                  segments: [
+                    ButtonSegment(
+                      value: 0,
+                      icon: const Icon(Icons.account_tree_rounded, size: 17),
+                      label: Text('分流策略组 (${structure.policyGroups.length})'),
+                    ),
+                    ButtonSegment(
+                      value: 1,
+                      icon: const Icon(Icons.rule_folder_rounded, size: 17),
+                      label: Text('分流规则 (${structure.rules.length})'),
+                    ),
+                  ],
+                  selected: {_fullProfileViewTab},
+                  onSelectionChanged: (s) =>
+                      setState(() => _fullProfileViewTab = s.first),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+
+      // Sub-tab 0: Policy Groups with immediate offline/online node selection
+      if (_fullProfileViewTab == 0)
+        if (structure.policyGroups.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: Text(
+                  '该配置档未包含可切换策略组',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            sliver: SliverList.separated(
+              itemCount: structure.policyGroups.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, idx) {
+                final pg = structure.policyGroups[idx];
+                final live = liveGroupMap[pg.name];
+                final currentSelected = (ui.connectionState ==
+                            VpnConnectionState.connected &&
+                        live != null &&
+                        live.now.isNotEmpty)
+                    ? (live.now == 'direct' ? 'DIRECT' : live.now)
+                    : (group.selectedGroupOverrides[pg.name] ??
+                        pg.defaultMember);
+                final matchedRules = structure.ruleCountByTarget[pg.name] ?? 0;
+
+                return LiquidGlassCard(
+                  liquidGlass: liquidGlass,
+                  borderRadius: 18,
+                  child: Theme(
+                    data: Theme.of(context).copyWith(
+                      dividerColor: Colors.transparent,
+                    ),
+                    child: ExpansionTile(
+                      initiallyExpanded: idx < 2,
+                      tilePadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 4,
+                      ),
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              pg.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                          if (matchedRules > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.secondaryContainer
+                                    .withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$matchedRules 条规则',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '${pg.type} · 当前选中: $currentSelected',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final member in pg.members)
+                                  ChoiceChip(
+                                    label: Text(member),
+                                    selected: currentSelected == member,
+                                    onSelected: pg.isSelectable
+                                        ? (_) {
+                                            HapticFeedback.selectionClick();
+                                            notifier.selectClashGroupProxy(
+                                              pg.name,
+                                              member,
+                                            );
+                                          }
+                                        : null,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          )
+      else ...[
+        // Sub-tab 1: Full Profile Rules Viewer & Filter
+        SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+            child: Column(
               children: [
-                Icon(Icons.layers_rounded, color: scheme.secondary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search_rounded),
+                    hintText: '搜索域名、GeoSite、IP 或目标分组...',
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setState(() => _ruleSearchQuery = v),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
                     children: [
-                      Text(
-                        '完整配置档模式 (${group.rawFormat.displayName})',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ChoiceChip(
+                        label: Text('全部 (${structure.rules.length})'),
+                        selected: _ruleTargetFilter == 'ALL',
+                        onSelected: (_) =>
+                            setState(() => _ruleTargetFilter = 'ALL'),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '原样保留上游策略组与分流规则；连接后可在下方直接切换策略组。',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                      const SizedBox(width: 6),
+                      for (final entry in topTargets.take(10)) ...[
+                        ChoiceChip(
+                          label: Text('${entry.key} (${entry.value})'),
+                          selected: _ruleTargetFilter == entry.key,
+                          onSelected: (_) =>
+                              setState(() => _ruleTargetFilter = entry.key),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                     ],
                   ),
                 ),
@@ -312,86 +609,129 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        if (ui.proxyGroups.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.account_tree_outlined,
-                    size: 40,
-                    color: scheme.outline,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    ui.connectionState == VpnConnectionState.connected
-                        ? '已连接完整配置档'
-                        : '点击下方连接开关启动内核后，将在此实时展示可切换策略组',
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
-          )
-        else
-          for (final pg in ui.proxyGroups)
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: ExpansionTile(
-                title: Text(
-                  pg.name,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.separated(
+            itemCount: filteredRules.length > 200 ? 200 : filteredRules.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (context, idx) {
+              final r = filteredRules[idx];
+              final canPickTarget = groupNameSet.contains(r.target);
+              return LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                borderRadius: 14,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
-                subtitle: Text('${pg.type} · 当前: ${pg.now}'),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final member in pg.all)
-                          ChoiceChip(
-                            label: Text(member),
-                            selected: pg.now == member,
-                            onSelected: (_) =>
-                                notifier.selectClashGroupProxy(pg.name, member),
+                onTap: canPickTarget
+                    ? () {
+                        setState(() => _fullProfileViewTab = 0);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            duration: const Duration(seconds: 2),
+                            content: Text('已切换至策略组，可直接为「${r.target}」选择节点'),
                           ),
-                      ],
+                        );
+                      }
+                    : null,
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest
+                            .withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        r.type,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        r.payload,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: r.target.toUpperCase() == 'DIRECT'
+                            ? const Color(0xFF10B981).withValues(alpha: 0.16)
+                            : (r.target.toUpperCase().contains('REJECT')
+                                ? scheme.error.withValues(alpha: 0.16)
+                                : scheme.primary.withValues(alpha: 0.16)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        r.target,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: r.target.toUpperCase() == 'DIRECT'
+                              ? const Color(0xFF10B981)
+                              : (r.target.toUpperCase().contains('REJECT')
+                                  ? scheme.error
+                                  : scheme.primary),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
       ],
-    );
+    ];
   }
 
-  Widget _buildNodeListView(
+  Widget _buildNodeListSliver(
     BuildContext context,
     AppUiState ui,
     AppStateNotifier notifier,
     List<ProxyNode> nodes,
     Map<String, ProxyNode> allNodesById,
+    bool liquidGlass,
   ) {
     if (nodes.isEmpty) {
-      return Center(
+      return SliverFillRemaining(
+        hasScrollBody: false,
         child: Padding(
-          padding: const EdgeInsets.all(28),
+          padding: const EdgeInsets.fromLTRB(28, 24, 28, 120),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
-                Icons.public_off_rounded,
+                Icons.hub_outlined,
                 size: 56,
                 color: Theme.of(context).colorScheme.outline,
               ),
               const SizedBox(height: 12),
               Text(
                 _searchQuery.isNotEmpty ? '没有匹配的节点' : '当前分组还没有节点',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
               Text(
@@ -429,50 +769,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
 
     final selectedId = ui.activeNode?.id;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final useGrid = constraints.maxWidth >= 760;
-        if (useGrid) {
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 420,
-              mainAxisExtent: 104,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-            ),
-            itemCount: nodes.length,
-            itemBuilder: (context, idx) => _NodeCard(
-              node: nodes[idx],
-              relayNode: nodes[idx].detourNodeId != null
-                  ? allNodesById[nodes[idx].detourNodeId]
-                  : null,
-              selected: nodes[idx].id == selectedId,
-              onSelect: () => notifier.selectNode(nodes[idx].id),
-              onEdit: () => _openNodeEditor(context, nodes[idx]),
-              onShare: () => _showQrShare(context, nodes[idx]),
-              onDelete: () => notifier.deleteNode(nodes[idx].id),
-            ),
-          );
-        }
-
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
-          itemCount: nodes.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, idx) => _NodeCard(
-            node: nodes[idx],
-            relayNode: nodes[idx].detourNodeId != null
-                ? allNodesById[nodes[idx].detourNodeId]
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      sliver: SliverList.separated(
+        itemCount: nodes.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (context, idx) {
+          final node = nodes[idx];
+          return _NodeGlassCard(
+            node: node,
+            relayNode: node.detourNodeId != null
+                ? allNodesById[node.detourNodeId]
                 : null,
-            selected: nodes[idx].id == selectedId,
-            onSelect: () => notifier.selectNode(nodes[idx].id),
-            onEdit: () => _openNodeEditor(context, nodes[idx]),
-            onShare: () => _showQrShare(context, nodes[idx]),
-            onDelete: () => notifier.deleteNode(nodes[idx].id),
-          ),
-        );
-      },
+            selected: node.id == selectedId,
+            liquidGlass: liquidGlass,
+            onSelect: () {
+              HapticFeedback.selectionClick();
+              notifier.selectNode(node.id);
+            },
+            onEdit: () => _openNodeEditor(context, node),
+            onShare: () => _showQrShare(context, node),
+            onDelete: () => notifier.deleteNode(node.id),
+          );
+        },
+      ),
     );
   }
 
@@ -481,23 +801,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final text = clip?.text?.trim() ?? '';
     if (text.isEmpty) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('剪贴板为空')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('剪贴板为空')));
       }
       return;
     }
     final res = await ref.read(appStateProvider.notifier).importRawText(text);
     if (!context.mounted) return;
-    if (res.error != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.error!)),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('成功导入 ${res.importedCount} 个节点')),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.error ?? '成功导入 ${res.importedCount} 个节点'),
+      ),
+    );
   }
 
   Future<void> _openQrScanner(BuildContext context) async {
@@ -509,9 +824,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          res.error ?? '扫码成功，导入 ${res.importedCount} 个节点',
-        ),
+        content: Text(res.error ?? '扫码成功，导入 ${res.importedCount} 个节点'),
       ),
     );
   }
@@ -534,13 +847,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   Future<void> _openRawTextImportDialog(BuildContext context) async {
     final controller = TextEditingController();
-    bool asFullProfile = false;
+    bool asFullProfile = true;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('导入链接 / YAML / JSON 配置'),
+          title: const Text('导入配置 / 链接'),
           content: SizedBox(
             width: 460,
             child: Column(
@@ -551,14 +864,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   maxLines: 7,
                   decoration: const InputDecoration(
                     hintText:
-                        '粘贴 vless:// / vmess:// / hy2:// / 订阅 URL / Clash YAML / sing-box JSON',
+                        '粘贴订阅 URL / Clash YAML / sing-box JSON 或 vless:// 等分享链接',
                   ),
                 ),
                 const SizedBox(height: 10),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('作为完整配置档运行（保留原策略组与规则）'),
-                  subtitle: const Text('适用于 Clash YAML 或 sing-box JSON'),
+                  title: const Text('作为完整配置档运行（保留原策略组与分流规则）'),
                   value: asFullProfile,
                   onChanged: (v) => setLocal(() => asFullProfile = v),
                 ),
@@ -600,334 +912,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.state});
-  final VpnConnectionState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final (Color bg, Color fg) = switch (state) {
-      VpnConnectionState.connected => (
-          const Color(0xFF16A34A).withValues(alpha: 0.16),
-          const Color(0xFF16A34A),
-        ),
-      VpnConnectionState.connecting || VpnConnectionState.disconnecting => (
-          const Color(0xFFD97706).withValues(alpha: 0.16),
-          const Color(0xFFD97706),
-        ),
-      VpnConnectionState.error => (
-          Theme.of(context).colorScheme.errorContainer,
-          Theme.of(context).colorScheme.error,
-        ),
-      VpnConnectionState.disconnected => (
-          Theme.of(context).colorScheme.surfaceContainerHighest,
-          Theme.of(context).colorScheme.outline,
-        ),
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        state.displayName,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: fg,
-        ),
-      ),
-    );
-  }
-}
-
-class _SubscriptionTrafficCard extends StatelessWidget {
-  const _SubscriptionTrafficCard({
-    required this.group,
-    required this.isUpdating,
-    this.onRefresh,
+class _HeroConnectionCard extends ConsumerWidget {
+  const _HeroConnectionCard({
+    required this.ui,
+    required this.liquidGlass,
   });
 
-  final SubscriptionGroup group;
-  final bool isUpdating;
-  final VoidCallback? onRefresh;
-
-  @override
-  Widget build(BuildContext context) {
-    final info = group.trafficInfo;
-    final scheme = Theme.of(context).colorScheme;
-    final days = info?.remainingDays;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      info != null && info.totalBytes > 0
-                          ? '已用 ${formatBytes(info.usedBytes)} / ${formatBytes(info.totalBytes)}'
-                          : '远程订阅：${group.name}',
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelLarge
-                          ?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  if (days != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: days <= 3
-                            ? scheme.errorContainer
-                            : scheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        days < 0 ? '已到期' : '剩 $days 天',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: days <= 3
-                              ? scheme.error
-                              : scheme.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                  if (onRefresh != null) ...[
-                    const SizedBox(width: 6),
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 18,
-                        tooltip: '刷新订阅',
-                        onPressed: isUpdating ? null : onRefresh,
-                        icon: isUpdating
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.refresh_rounded),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (info != null && info.totalBytes > 0) ...[
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: info.usageRatio,
-                    minHeight: 5,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NodeCard extends StatelessWidget {
-  const _NodeCard({
-    required this.node,
-    required this.relayNode,
-    required this.selected,
-    required this.onSelect,
-    required this.onEdit,
-    required this.onShare,
-    required this.onDelete,
-  });
-
-  final ProxyNode node;
-  final ProxyNode? relayNode;
-  final bool selected;
-  final VoidCallback onSelect;
-  final VoidCallback onEdit;
-  final VoidCallback onShare;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final delay = node.latencyMs ?? node.tcpPingMs;
-    final isRealUrlTest = node.latencyMs != null;
-
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: selected
-              ? scheme.primary
-              : scheme.outlineVariant.withValues(alpha: 0.45),
-          width: selected ? 1.8 : 1,
-        ),
-      ),
-      color: selected
-          ? scheme.primaryContainer.withValues(alpha: 0.28)
-          : Theme.of(context).cardTheme.color,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onSelect,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-          child: Row(
-            children: [
-              // Active indicator bar
-              Container(
-                width: 4,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: selected ? scheme.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: node.protocol.badgeColor
-                                .withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            node.protocol.displayName,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: node.protocol.badgeColor,
-                            ),
-                          ),
-                        ),
-                        if (node.tls == TlsSecurityType.reality) ...[
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.tertiaryContainer,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'REALITY',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onTertiaryContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            node.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      relayNode != null
-                          ? '🔗 ${relayNode!.name} ➔ ${node.endpointSummary}'
-                          : '${node.endpointSummary} · ${node.transport.displayName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: relayNode != null
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    formatLatency(delay),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: MifanTheme.latencyColor(delay, context),
-                    ),
-                  ),
-                  if (delay != null)
-                    Text(
-                      isRealUrlTest ? 'URL' : 'TCP',
-                      style: TextStyle(
-                        fontSize: 9,
-                        color: scheme.outline,
-                      ),
-                    ),
-                ],
-              ),
-              PopupMenuButton<String>(
-                iconSize: 20,
-                onSelected: (v) {
-                  switch (v) {
-                    case 'edit':
-                      onEdit();
-                    case 'share':
-                      onShare();
-                    case 'delete':
-                      onDelete();
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑节点 / 链式代理')),
-                  PopupMenuItem(value: 'share', child: Text('分享二维码 / 链接')),
-                  PopupMenuItem(value: 'delete', child: Text('删除节点')),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ConnectionControlDock extends ConsumerWidget {
-  const _ConnectionControlDock({required this.ui});
   final AppUiState ui;
+  final bool liquidGlass;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -941,32 +933,352 @@ class _ConnectionControlDock extends ConsumerWidget {
         ? ui.activeGroup.name
         : (ui.activeNode?.name ?? '未选择节点');
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isConnected
-            ? scheme.primaryContainer.withValues(alpha: 0.65)
-            : scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: isConnected
-              ? scheme.primary.withValues(alpha: 0.5)
-              : scheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-      ),
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      highlighted: isConnected,
+      borderRadius: 24,
+      padding: const EdgeInsets.all(16),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   children: [
-                    Flexible(
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isConnected
+                            ? const Color(0xFF10B981)
+                            : (isBusy
+                                ? const Color(0xFFF59E0B)
+                                : scheme.outline),
+                        boxShadow: isConnected
+                            ? [
+                                BoxShadow(
+                                  color: const Color(0xFF10B981)
+                                      .withValues(alpha: 0.6),
+                                  blurRadius: 8,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      ui.connectionState.displayName,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: isConnected
+                            ? const Color(0xFF10B981)
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () {
+                        const values = RoutingPreset.values;
+                        final next = values[
+                            (values.indexOf(ui.data.routing.preset) + 1) %
+                                values.length];
+                        notifier.updateRouting(
+                          ui.data.routing.copyWith(preset: next),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          ui.data.routing.preset.shortName,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  activeTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  isConnected
+                      ? '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}'
+                      : '${ui.data.routing.dnsMode == DnsMode.fakeIp ? 'FakeIP' : 'Real-IP DNS'} · Mixed :${ui.data.settings.mixedPort}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          // Glowing modern tactile connect toggle
+          GestureDetector(
+            onTap: isBusy
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    notifier.toggleConnect();
+                  },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isConnected
+                      ? const [Color(0xFFEF4444), Color(0xFFDC2626)]
+                      : [scheme.primary, scheme.tertiary],
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: (isConnected ? const Color(0xFFEF4444) : scheme.primary)
+                        .withValues(alpha: 0.38),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: isBusy
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(
+                        isConnected
+                            ? Icons.power_settings_new_rounded
+                            : Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 30,
+                      ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SubscriptionTrafficBanner extends StatelessWidget {
+  const _SubscriptionTrafficBanner({
+    required this.group,
+    required this.liquidGlass,
+    required this.isUpdating,
+    this.onRefresh,
+  });
+
+  final SubscriptionGroup group;
+  final bool liquidGlass;
+  final bool isUpdating;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = group.trafficInfo;
+    final days = info?.remainingDays;
+    final scheme = Theme.of(context).colorScheme;
+
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  info != null && info.totalBytes > 0
+                      ? '已用 ${formatBytes(info.usedBytes)} / ${formatBytes(info.totalBytes)}'
+                      : '远程订阅：${group.name}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (days != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (days <= 3 ? scheme.error : scheme.primary)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    days < 0 ? '已到期' : '剩 $days 天',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: days <= 3 ? scheme.error : scheme.primary,
+                    ),
+                  ),
+                ),
+              if (onRefresh != null) ...[
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    onPressed: isUpdating ? null : onRefresh,
+                    icon: isUpdating
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (info != null && info.totalBytes > 0) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: info.usageRatio,
+                minHeight: 5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _NodeGlassCard extends StatelessWidget {
+  const _NodeGlassCard({
+    required this.node,
+    required this.relayNode,
+    required this.selected,
+    required this.liquidGlass,
+    required this.onSelect,
+    required this.onEdit,
+    required this.onShare,
+    required this.onDelete,
+  });
+
+  final ProxyNode node;
+  final ProxyNode? relayNode;
+  final bool selected;
+  final bool liquidGlass;
+  final VoidCallback onSelect;
+  final VoidCallback onEdit;
+  final VoidCallback onShare;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final delay = node.latencyMs ?? node.tcpPingMs;
+    final isRealUrlTest = node.latencyMs != null;
+
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      highlighted: selected,
+      borderRadius: 18,
+      padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
+      onTap: onSelect,
+      child: Row(
+        children: [
+          Container(
+            width: 4,
+            height: 40,
+            decoration: BoxDecoration(
+              color: selected ? scheme.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: node.protocol.badgeColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
                       child: Text(
-                        activeTitle,
+                        node.protocol.displayName,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: node.protocol.badgeColor,
+                        ),
+                      ),
+                    ),
+                    if (node.tls == TlsSecurityType.reality) ...[
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.tertiary.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'REALITY',
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.tertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        node.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -975,84 +1287,63 @@ class _ConnectionControlDock extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => _cycleRoutingPreset(ref),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surface.withValues(alpha: 0.75),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          ui.data.routing.preset.shortName,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  isConnected
-                      ? '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}  ·  ${ui.data.routing.dnsMode == DnsMode.fakeIp ? 'FakeIP' : 'Real-IP'}'
-                      : '模式: ${ui.data.settings.takeoverMode.displayName} · 端口 ${ui.data.settings.mixedPort}',
+                  relayNode != null
+                      ? '🔗 ${relayNode!.name} ➔ ${node.endpointSummary}'
+                      : '${node.endpointSummary} · ${node.transport.displayName}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: relayNode != null
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: isConnected ? scheme.error : scheme.primary,
-              foregroundColor: isConnected ? scheme.onError : scheme.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          const SizedBox(width: 6),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                formatLatency(delay),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: MifanTheme.latencyColor(delay, context),
+                ),
               ),
-            ),
-            onPressed: isBusy ? null : notifier.toggleConnect,
-            icon: isBusy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    isConnected
-                        ? Icons.power_settings_new_rounded
-                        : Icons.play_arrow_rounded,
-                  ),
-            label: Text(
-              isConnected ? '断开' : (isBusy ? '处理中' : '连接'),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
+              if (delay != null)
+                Text(
+                  isRealUrlTest ? 'URL' : 'TCP',
+                  style: TextStyle(fontSize: 9.5, color: scheme.outline),
+                ),
+            ],
+          ),
+          PopupMenuButton<String>(
+            iconSize: 20,
+            onSelected: (v) {
+              switch (v) {
+                case 'edit':
+                  onEdit();
+                case 'share':
+                  onShare();
+                case 'delete':
+                  onDelete();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('编辑节点 / 链式代理')),
+              PopupMenuItem(value: 'share', child: Text('分享二维码 / 链接')),
+              PopupMenuItem(value: 'delete', child: Text('删除节点')),
+            ],
           ),
         ],
       ),
     );
-  }
-
-  void _cycleRoutingPreset(WidgetRef ref) {
-    final current = ui.data.routing.preset;
-    const values = RoutingPreset.values;
-    final next = values[(values.indexOf(current) + 1) % values.length];
-    ref
-        .read(appStateProvider.notifier)
-        .updateRouting(ui.data.routing.copyWith(preset: next));
   }
 }

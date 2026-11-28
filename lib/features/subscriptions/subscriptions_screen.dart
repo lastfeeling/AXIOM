@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/subscription_group.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class SubscriptionsScreen extends ConsumerWidget {
   const SubscriptionsScreen({super.key});
@@ -12,75 +13,80 @@ class SubscriptionsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ui = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          '订阅与配置档',
-          style: TextStyle(fontWeight: FontWeight.w700),
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('订阅与配置档'),
+          actions: [
+            IconButton(
+              tooltip: '新建本地分组',
+              icon: const Icon(Icons.create_new_folder_outlined),
+              onPressed: () => _showAddLocalGroupDialog(context, ref),
+            ),
+            IconButton(
+              tooltip: '添加远程订阅',
+              icon: const Icon(Icons.add_link_rounded),
+              onPressed: () => _showAddSubscriptionDialog(context, ref),
+            ),
+          ],
         ),
-        actions: [
-          IconButton(
-            tooltip: '新建本地分组',
-            icon: const Icon(Icons.create_new_folder_outlined),
-            onPressed: () => _showAddLocalGroupDialog(context, ref),
-          ),
-          IconButton(
-            tooltip: '添加远程订阅',
-            icon: const Icon(Icons.add_link_rounded),
-            onPressed: () => _showAddSubscriptionDialog(context, ref),
-          ),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
-          child: ListView.separated(
-            padding: const EdgeInsets.all(14),
-            itemCount: ui.data.groups.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, idx) {
-              final g = ui.data.groups[idx];
-              final nodeCount = ui.nodesForGroup(g.id).length;
-              final isSelected = g.id == ui.activeGroup.id;
-              return _SubscriptionCard(
-                group: g,
-                nodeCount: nodeCount,
-                selected: isSelected,
-                isUpdating: ui.isUpdatingSubscription,
-                onTap: () => notifier.selectGroup(g.id),
-                onRefresh: g.isRemote
-                    ? () async {
-                        try {
-                          final count =
-                              await notifier.refreshSubscription(g.id);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('已更新「${g.name}」，共 $count 个节点')),
-                            );
-                          }
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('更新失败: $e')),
-                            );
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
+              itemCount: ui.data.groups.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, idx) {
+                final g = ui.data.groups[idx];
+                final nodeCount = ui.nodesForGroup(g.id).length;
+                final isSelected = g.id == ui.activeGroup.id;
+                return _SubscriptionCard(
+                  group: g,
+                  nodeCount: nodeCount,
+                  selected: isSelected,
+                  liquidGlass: liquidGlass,
+                  isUpdating: ui.isUpdatingSubscription,
+                  onTap: () => notifier.selectGroup(g.id),
+                  onRefresh: g.isRemote
+                      ? () async {
+                          try {
+                            final count =
+                                await notifier.refreshSubscription(g.id);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('已更新「${g.name}」，共 $count 个节点'),
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('更新失败: $e')),
+                              );
+                            }
                           }
                         }
-                      }
-                    : null,
-                onEdit: () => _showEditGroupDialog(context, ref, g),
-                onDelete: g.id == 'default'
-                    ? null
-                    : () => notifier.deleteGroup(g.id),
-              );
-            },
+                      : null,
+                  onEdit: () => _showEditGroupDialog(context, ref, g),
+                  onDelete: g.id == 'default'
+                      ? null
+                      : () => notifier.deleteGroup(g.id),
+                );
+              },
+            ),
           ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddSubscriptionDialog(context, ref),
-        icon: const Icon(Icons.cloud_download_outlined),
-        label: const Text('添加订阅'),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => _showAddSubscriptionDialog(context, ref),
+          icon: const Icon(Icons.cloud_download_outlined),
+          label: const Text('添加订阅'),
+        ),
       ),
     );
   }
@@ -330,6 +336,7 @@ class _SubscriptionCard extends StatelessWidget {
     required this.group,
     required this.nodeCount,
     required this.selected,
+    required this.liquidGlass,
     required this.isUpdating,
     required this.onTap,
     required this.onEdit,
@@ -340,6 +347,7 @@ class _SubscriptionCard extends StatelessWidget {
   final SubscriptionGroup group;
   final int nodeCount;
   final bool selected;
+  final bool liquidGlass;
   final bool isUpdating;
   final VoidCallback onTap;
   final VoidCallback onEdit;
@@ -351,24 +359,15 @@ class _SubscriptionCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final traffic = group.trafficInfo;
 
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: selected
-              ? scheme.primary
-              : scheme.outlineVariant.withValues(alpha: 0.5),
-          width: selected ? 1.8 : 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      highlighted: selected,
+      borderRadius: 18,
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
               Row(
                 children: [
                   Icon(
@@ -445,9 +444,7 @@ class _SubscriptionCard extends StatelessWidget {
               ],
             ],
           ),
-        ),
-      ),
-    );
+        );
   }
 
   String _fmtTime(DateTime dt) =>

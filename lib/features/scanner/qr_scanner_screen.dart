@@ -55,6 +55,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   Widget build(BuildContext context) {
     final supported = Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
     return Scaffold(
+      backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
         title: const Text('扫描节点 / 订阅二维码'),
         actions: [

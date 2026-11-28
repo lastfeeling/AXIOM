@@ -15,15 +15,15 @@ class MifanApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themePref = ref.watch(
-      appStateProvider.select((s) => s.data.settings.themePreference),
+    final settings = ref.watch(
+      appStateProvider.select((s) => s.data.settings),
     );
     return MaterialApp(
       title: 'Mifan',
       debugShowCheckedModeBanner: false,
-      theme: MifanTheme.light(),
-      darkTheme: MifanTheme.dark(),
-      themeMode: themePref.themeMode,
+      theme: MifanTheme.light(liquidGlass: settings.liquidGlassEnabled),
+      darkTheme: MifanTheme.dark(liquidGlass: settings.liquidGlassEnabled),
+      themeMode: settings.themePreference.themeMode,
       home: const AdaptiveShell(),
     );
   }

@@ -5,7 +5,8 @@ import '../features/connections_logs/connections_logs_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/routing_dns/routing_dns_screen.dart';
 import '../features/settings/settings_screen.dart';
-import '../features/subscriptions/subscriptions_screen.dart';
+import '../ui/liquid_glass/droplet_nav_bar.dart';
+import '../ui/liquid_glass/liquid_glass_widgets.dart';
 import 'providers.dart';
 
 class AdaptiveShell extends ConsumerStatefulWidget {
@@ -18,28 +19,23 @@ class AdaptiveShell extends ConsumerStatefulWidget {
 class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   int _selectedIndex = 0;
 
-  static const _destinations = <({String label, IconData icon, IconData selectedIcon})>[
-    (
+  static const _destinations = <DropletNavDestination>[
+    DropletNavDestination(
       label: '节点',
-      icon: Icons.dns_outlined,
-      selectedIcon: Icons.dns_rounded,
+      icon: Icons.hub_outlined,
+      selectedIcon: Icons.hub_rounded,
     ),
-    (
-      label: '订阅',
-      icon: Icons.cloud_sync_outlined,
-      selectedIcon: Icons.cloud_sync_rounded,
-    ),
-    (
+    DropletNavDestination(
       label: '分流',
       icon: Icons.alt_route_outlined,
       selectedIcon: Icons.alt_route_rounded,
     ),
-    (
+    DropletNavDestination(
       label: '监控',
-      icon: Icons.monitor_heart_outlined,
-      selectedIcon: Icons.monitor_heart_rounded,
+      icon: Icons.insights_outlined,
+      selectedIcon: Icons.insights_rounded,
     ),
-    (
+    DropletNavDestination(
       label: '设置',
       icon: Icons.tune_outlined,
       selectedIcon: Icons.tune_rounded,
@@ -48,7 +44,6 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
   static const _pages = <Widget>[
     DashboardScreen(),
-    SubscriptionsScreen(),
     RoutingDnsScreen(),
     ConnectionsLogsScreen(),
     SettingsScreen(),
@@ -57,6 +52,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   @override
   Widget build(BuildContext context) {
     final uiState = ref.watch(appStateProvider);
+    final liquidGlass = uiState.data.settings.liquidGlassEnabled;
 
     ref.listen<AppUiState>(appStateProvider, (prev, next) {
       if (next.lastError != null && next.lastError != prev?.lastError) {
@@ -71,99 +67,116 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     });
 
     if (!uiState.initialized) {
-      return const Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('正在初始化 Mifan 代理引擎...'),
-            ],
+      return LiquidGlassBackdrop(
+        enabled: liquidGlass,
+        child: const Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('正在初始化 Mifan 代理引擎...'),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 720;
-        if (isWide) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (i) =>
-                      setState(() => _selectedIndex = i),
-                  labelType: NavigationRailLabelType.all,
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(12),
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 720;
+          if (isWide) {
+            return Scaffold(
+              backgroundColor: Colors.transparent,
+              body: Row(
+                children: [
+                  NavigationRail(
+                    backgroundColor: liquidGlass
+                        ? Colors.white.withValues(
+                            alpha: Theme.of(context).brightness ==
+                                    Brightness.dark
+                                ? 0.04
+                                : 0.45,
+                          )
+                        : null,
+                    selectedIndex: _selectedIndex,
+                    onDestinationSelected: (i) =>
+                        setState(() => _selectedIndex = i),
+                    labelType: NavigationRailLabelType.all,
+                    leading: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Theme.of(context).colorScheme.primary,
+                                  Theme.of(context).colorScheme.tertiary,
+                                ],
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(
+                              Icons.shield_rounded,
+                              color: Colors.white,
+                            ),
                           ),
-                          child: Icon(
-                            Icons.shield_rounded,
-                            color: Theme.of(context).colorScheme.primary,
+                          const SizedBox(height: 6),
+                          Text(
+                            'Mifan',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
                           ),
+                        ],
+                      ),
+                    ),
+                    destinations: [
+                      for (final d in _destinations)
+                        NavigationRailDestination(
+                          icon: Icon(d.icon),
+                          selectedIcon: Icon(d.selectedIcon),
+                          label: Text(d.label),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Mifan',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ],
+                    ],
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _selectedIndex,
+                      children: _pages,
                     ),
                   ),
-                  destinations: [
-                    for (final d in _destinations)
-                      NavigationRailDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.selectedIcon),
-                        label: Text(d.label),
-                      ),
-                  ],
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: IndexedStack(
-                    index: _selectedIndex,
-                    children: _pages,
-                  ),
-                ),
-              ],
+                ],
+              ),
+            );
+          }
+
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            extendBody: true,
+            body: IndexedStack(
+              index: _selectedIndex,
+              children: _pages,
+            ),
+            bottomNavigationBar: DropletLiquidGlassNavBar(
+              destinations: _destinations,
+              selectedIndex: _selectedIndex,
+              liquidGlass: liquidGlass,
+              onSelected: (i) => setState(() => _selectedIndex = i),
             ),
           );
-        }
-
-        return Scaffold(
-          body: IndexedStack(
-            index: _selectedIndex,
-            children: _pages,
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _selectedIndex,
-            onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-            destinations: [
-              for (final d in _destinations)
-                NavigationDestination(
-                  icon: Icon(d.icon),
-                  selectedIcon: Icon(d.selectedIcon),
-                  label: d.label,
-                ),
-            ],
-          ),
-        );
-      },
+        },
+      ),
     );
   }
 }

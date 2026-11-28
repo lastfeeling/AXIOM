@@ -7,18 +7,20 @@ import '../../models/routing_config.dart';
 
 class RulesetPaths {
   const RulesetPaths({
-    required this.geositeCn,
-    required this.geositeNotCn,
-    required this.geositeAds,
-    required this.geoipCn,
-    required this.cacheDbPath,
+    this.pathsByTag = const {},
+    this.cacheDbPath = 'cache.db',
   });
 
-  final String geositeCn;
-  final String geositeNotCn;
-  final String geositeAds;
-  final String geoipCn;
+  /// Map of rule-set tag (e.g. `geosite-openai`, `geoip-cn`) -> absolute local `.srs` file path.
+  final Map<String, String> pathsByTag;
   final String cacheDbPath;
+
+  String? pathFor(String tag) {
+    final p = pathsByTag[tag];
+    return (p != null && p.isNotEmpty) ? p : null;
+  }
+
+  bool has(String tag) => pathFor(tag) != null;
 }
 
 class CompiledSingBoxConfig {
@@ -39,7 +41,6 @@ class CompiledSingBoxConfig {
 
 /// Validates that chain-proxy detour links form a Directed Acyclic Graph (DAG).
 class ChainProxyValidator {
-  /// Returns `null` if valid, or a Chinese error message describing the cycle/error.
   static String? validateDetour({
     required String nodeId,
     required String? newDetourId,
@@ -67,7 +68,6 @@ class ChainProxyValidator {
     return null;
   }
 
-  /// Resolves the ordered chain [entryRelay, ..., landingNode].
   static List<ProxyNode> resolveChain(
     ProxyNode landing,
     Map<String, ProxyNode> byId,
@@ -99,12 +99,21 @@ class SingBoxConfigCompiler {
     required bool isAndroid,
   }) {
     final byId = {for (final n in allNodes) n.id: n};
+    final builtIns = routing.effectiveBuiltInPolicies;
 
-    // Collect every outbound needed: active node + group peers (for URLTest/fast switch)
-    // + any custom rule target nodes + all transitive detour relays.
+    // Collect every outbound needed: active node + group peers + custom rule targets
+    // + built-in category specific-node targets + all transitive detour relays.
     final neededIds = <String>{activeNode.id};
     for (final n in groupNodes) {
       neededIds.add(n.id);
+    }
+    for (final p in builtIns) {
+      if (p.enabled &&
+          p.action == RuleActionType.specificNode &&
+          p.targetNodeId != null &&
+          byId.containsKey(p.targetNodeId)) {
+        neededIds.add(p.targetNodeId!);
+      }
     }
     for (final r in routing.customRules) {
       if (r.enabled &&
@@ -115,7 +124,6 @@ class SingBoxConfigCompiler {
       }
     }
 
-    // Expand detour dependencies transitively
     final queue = neededIds.toList();
     while (queue.isNotEmpty) {
       final id = queue.removeLast();
@@ -131,7 +139,6 @@ class SingBoxConfigCompiler {
     final compiledNodeOutbounds = <Map<String, dynamic>>[];
     final selectableTags = <String>[];
 
-    // Keep active node first in selector list
     final orderedNodes = <ProxyNode>[
       activeNode,
       ...neededIds
@@ -165,13 +172,38 @@ class SingBoxConfigCompiler {
       isAndroid: isAndroid,
     );
 
-    final dns = _buildDns(routing: routing);
+    final usedRuleSetTags = <String>{};
     final route = _buildRoute(
       routing: routing,
+      builtIns: builtIns,
       rulesetPaths: rulesetPaths,
       byId: byId,
       isAndroid: isAndroid,
+      usedRuleSetTags: usedRuleSetTags,
     );
+    final dns = _buildDns(
+      routing: routing,
+      builtIns: builtIns,
+      rulesetPaths: rulesetPaths,
+      usedRuleSetTags: usedRuleSetTags,
+    );
+
+    // Ensure every rule_set referenced by DNS or Route is declared in route.rule_set
+    final ruleSetDefs = <Map<String, dynamic>>[];
+    for (final tag in usedRuleSetTags) {
+      final p = rulesetPaths.pathFor(tag);
+      if (p != null) {
+        ruleSetDefs.add({
+          'tag': tag,
+          'type': 'local',
+          'format': 'binary',
+          'path': p,
+        });
+      }
+    }
+    if (ruleSetDefs.isNotEmpty) {
+      route['rule_set'] = ruleSetDefs;
+    }
 
     final config = <String, dynamic>{
       'log': {
@@ -203,7 +235,6 @@ class SingBoxConfigCompiler {
     );
   }
 
-  /// Compiles a lightweight TUN-free config purely for batch HTTP 204 URLTest when disconnected.
   static CompiledSingBoxConfig compileEphemeralTestConfig({
     required List<ProxyNode> targetNodes,
     required List<ProxyNode> allNodes,
@@ -237,7 +268,12 @@ class SingBoxConfigCompiler {
       'log': {'level': 'error', 'timestamp': false},
       'dns': {
         'servers': [
-          {'tag': 'dns_direct', 'type': 'udp', 'server': '223.5.5.5', 'server_port': 53},
+          {
+            'tag': 'dns_direct',
+            'type': 'udp',
+            'server': '223.5.5.5',
+            'server_port': 53,
+          },
         ],
         'final': 'dns_direct',
       },
@@ -264,7 +300,7 @@ class SingBoxConfigCompiler {
   }
 
   /// Patches an imported native sing-box JSON profile so it uses platform-appropriate
-  /// TUN/Mixed inbounds & Clash API while preserving user's original outbounds & rules.
+  /// TUN/Mixed inbounds, Clash API, and user's offline pre-selected selector defaults.
   static CompiledSingBoxConfig compileRawSingBoxProfile({
     required String rawJson,
     required RoutingAndDnsConfig routing,
@@ -272,12 +308,40 @@ class SingBoxConfigCompiler {
     required String clashSecret,
     required bool includeTun,
     required bool isAndroid,
+    Map<String, String> selectedGroupOverrides = const {},
   }) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('sing-box 配置文件不是合法 JSON 对象');
     }
     final config = Map<String, dynamic>.from(decoded);
+
+    // Apply user's offline pre-selected group members to selector outbounds
+    if (selectedGroupOverrides.isNotEmpty && config['outbounds'] is List) {
+      final patchedOutbounds = <dynamic>[];
+      for (final item in config['outbounds'] as List) {
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          final tag = map['tag']?.toString();
+          final type = map['type']?.toString().toLowerCase();
+          if (type == 'selector' &&
+              tag != null &&
+              selectedGroupOverrides.containsKey(tag)) {
+            final desired = selectedGroupOverrides[tag]!;
+            final members = map['outbounds'] is List
+                ? (map['outbounds'] as List).map((e) => e.toString()).toList()
+                : const <String>[];
+            if (members.contains(desired)) {
+              map['default'] = desired;
+            }
+          }
+          patchedOutbounds.add(map);
+        } else {
+          patchedOutbounds.add(item);
+        }
+      }
+      config['outbounds'] = patchedOutbounds;
+    }
 
     config['inbounds'] = _buildInbounds(
       settings: settings,
@@ -338,8 +402,7 @@ class SingBoxConfigCompiler {
         _attachTls(out, node, defaultTls: true);
 
       case ProxyProtocol.shadowsocks:
-        out['method'] =
-            node.method.isEmpty ? 'aes-256-gcm' : node.method;
+        out['method'] = node.method.isEmpty ? 'aes-256-gcm' : node.method;
         out['password'] = node.password;
         if (node.plugin.isNotEmpty) {
           out['plugin'] = node.plugin;
@@ -374,9 +437,8 @@ class SingBoxConfigCompiler {
       case ProxyProtocol.tuic:
         out['uuid'] = node.uuid;
         out['password'] = node.password;
-        out['congestion_control'] = node.congestionControl.isEmpty
-            ? 'bbr'
-            : node.congestionControl;
+        out['congestion_control'] =
+            node.congestionControl.isEmpty ? 'bbr' : node.congestionControl;
         out['udp_relay_mode'] =
             node.udpRelayMode.isEmpty ? 'native' : node.udpRelayMode;
         _attachTls(out, node, defaultTls: true);
@@ -394,7 +456,6 @@ class SingBoxConfigCompiler {
         }
     }
 
-    // Chain proxy detour (relay -> landing)
     if (node.detourNodeId != null &&
         node.detourNodeId!.isNotEmpty &&
         byId.containsKey(node.detourNodeId) &&
@@ -448,10 +509,9 @@ class SingBoxConfigCompiler {
     ProxyNode node, {
     bool defaultTls = false,
   }) {
-    final effectiveTls =
-        (node.tls == TlsSecurityType.none && defaultTls)
-            ? TlsSecurityType.tls
-            : node.tls;
+    final effectiveTls = (node.tls == TlsSecurityType.none && defaultTls)
+        ? TlsSecurityType.tls
+        : node.tls;
     if (effectiveTls == TlsSecurityType.none) return;
 
     final tlsMap = <String, dynamic>{
@@ -532,6 +592,9 @@ class SingBoxConfigCompiler {
 
   static Map<String, dynamic> _buildDns({
     required RoutingAndDnsConfig routing,
+    required List<BuiltInRulePolicy> builtIns,
+    required RulesetPaths rulesetPaths,
+    required Set<String> usedRuleSetTags,
   }) {
     final servers = <Map<String, dynamic>>[
       _buildDnsServer(
@@ -558,14 +621,7 @@ class SingBoxConfigCompiler {
 
     final rules = <Map<String, dynamic>>[];
 
-    if (routing.adBlockEnabled) {
-      rules.add({
-        'rule_set': ['geosite-category-ads-all'],
-        'action': 'reject',
-      });
-    }
-
-    // Custom domain rules reflected in DNS routing to avoid DNS leaks
+    // Custom domain rules reflected in DNS first
     for (final rule in routing.customRules) {
       if (!rule.enabled) continue;
       final match = _domainOnlyMatchMap(rule);
@@ -587,14 +643,52 @@ class SingBoxConfigCompiler {
       }
     }
 
+    // Built-in category DNS rules (only in non-directAll/non-globalProxy presets, except adblock)
+    for (final policy in builtIns) {
+      if (!policy.enabled) continue;
+      final isAd = policy.category == BuiltInRuleCategory.adBlock;
+      if (!isAd &&
+          (routing.preset == RoutingPreset.globalProxy ||
+              routing.preset == RoutingPreset.directAll)) {
+        continue;
+      }
+      final availableTags =
+          policy.category.dnsRuleSetTags.where(rulesetPaths.has).toList();
+      if (availableTags.isEmpty) continue;
+      usedRuleSetTags.addAll(availableTags);
+
+      switch (policy.action) {
+        case RuleActionType.reject:
+          rules.add({'rule_set': availableTags, 'action': 'reject'});
+        case RuleActionType.direct:
+          rules.add({
+            'rule_set': availableTags,
+            'action': 'route',
+            'server': 'dns_direct',
+          });
+        case RuleActionType.proxy:
+        case RuleActionType.specificNode:
+          rules.add({
+            'rule_set': availableTags,
+            'action': 'route',
+            'server': routing.dnsMode == DnsMode.fakeIp
+                ? 'dns_fakeip'
+                : 'dns_remote',
+          });
+      }
+    }
+
     String finalDns;
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
-        rules.add({
-          'rule_set': ['geosite-cn'],
-          'action': 'route',
-          'server': 'dns_direct',
-        });
+        if (rulesetPaths.has('geosite-cn')) {
+          usedRuleSetTags.add('geosite-cn');
+          rules.add({
+            'rule_set': ['geosite-cn'],
+            'action': 'route',
+            'server': 'dns_direct',
+          });
+        }
         if (routing.dnsMode == DnsMode.fakeIp) {
           rules.add({
             'query_type': ['A', 'AAAA'],
@@ -605,13 +699,16 @@ class SingBoxConfigCompiler {
         finalDns = 'dns_remote';
 
       case RoutingPreset.gfwOnly:
-        rules.add({
-          'rule_set': ['geosite-geolocation-!cn'],
-          'action': 'route',
-          'server': routing.dnsMode == DnsMode.fakeIp
-              ? 'dns_fakeip'
-              : 'dns_remote',
-        });
+        if (rulesetPaths.has('geosite-geolocation-!cn')) {
+          usedRuleSetTags.add('geosite-geolocation-!cn');
+          rules.add({
+            'rule_set': ['geosite-geolocation-!cn'],
+            'action': 'route',
+            'server': routing.dnsMode == DnsMode.fakeIp
+                ? 'dns_fakeip'
+                : 'dns_remote',
+          });
+        }
         finalDns = 'dns_direct';
 
       case RoutingPreset.globalProxy:
@@ -688,70 +785,84 @@ class SingBoxConfigCompiler {
 
   static Map<String, dynamic> _buildRoute({
     required RoutingAndDnsConfig routing,
+    required List<BuiltInRulePolicy> builtIns,
     required RulesetPaths rulesetPaths,
     required Map<String, ProxyNode> byId,
     required bool isAndroid,
+    required Set<String> usedRuleSetTags,
   }) {
-    final ruleSets = <Map<String, dynamic>>[];
-    void addLocalRuleSet(String tag, String path) {
-      if (path.isNotEmpty && !ruleSets.any((e) => e['tag'] == tag)) {
-        ruleSets.add({
-          'tag': tag,
-          'type': 'local',
-          'format': 'binary',
-          'path': path,
-        });
-      }
-    }
-
-    if (routing.adBlockEnabled) {
-      addLocalRuleSet('geosite-category-ads-all', rulesetPaths.geositeAds);
-    }
-    if (routing.preset == RoutingPreset.bypassLanAndCn) {
-      addLocalRuleSet('geosite-cn', rulesetPaths.geositeCn);
-      addLocalRuleSet('geoip-cn', rulesetPaths.geoipCn);
-    } else if (routing.preset == RoutingPreset.gfwOnly) {
-      addLocalRuleSet('geosite-geolocation-!cn', rulesetPaths.geositeNotCn);
-    }
-
     final rules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ];
 
-    if (routing.adBlockEnabled) {
-      rules.add({
-        'rule_set': ['geosite-category-ads-all'],
-        'action': 'reject',
-      });
-    }
-
-    // User custom rules (in exact priority order)
+    // 1. User custom rules (highest priority)
     for (final rule in routing.customRules) {
       if (!rule.enabled || rule.value.trim().isEmpty) continue;
-      final compiled = _compileCustomRouteRule(rule, byId);
+      final compiled = _compileCustomRouteRule(rule, byId, usedRuleSetTags);
       if (compiled != null) {
         rules.add(compiled);
       }
     }
 
+    // 2. Built-in curated rule categories (AdBlock, AI, Telegram, Streaming, TikTok, Dev, Apple/MS, Steam, Bilibili)
+    for (final policy in builtIns) {
+      if (!policy.enabled) continue;
+      final isAd = policy.category == BuiltInRuleCategory.adBlock;
+      if (!isAd &&
+          (routing.preset == RoutingPreset.globalProxy ||
+              routing.preset == RoutingPreset.directAll)) {
+        continue;
+      }
+      final availableTags =
+          policy.category.ruleSetTags.where(rulesetPaths.has).toList();
+      if (availableTags.isEmpty) continue;
+      usedRuleSetTags.addAll(availableTags);
+
+      final map = <String, dynamic>{'rule_set': availableTags};
+      switch (policy.action) {
+        case RuleActionType.reject:
+          map['action'] = 'reject';
+        case RuleActionType.direct:
+          map['outbound'] = 'direct';
+        case RuleActionType.proxy:
+          map['outbound'] = 'proxy';
+        case RuleActionType.specificNode:
+          final target =
+              policy.targetNodeId != null ? byId[policy.targetNodeId] : null;
+          map['outbound'] = target?.tag ?? 'proxy';
+      }
+      rules.add(map);
+    }
+
+    // 3. Preset base rules & final outbound
     String finalOutbound;
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
-        rules.add({
-          'rule_set': ['geosite-cn', 'geoip-cn'],
-          'outbound': 'direct',
-        });
+        final cnTags = <String>[
+          if (rulesetPaths.has('geosite-cn')) 'geosite-cn',
+          if (rulesetPaths.has('geoip-cn')) 'geoip-cn',
+        ];
+        if (cnTags.isNotEmpty) {
+          usedRuleSetTags.addAll(cnTags);
+          rules.add({'rule_set': cnTags, 'outbound': 'direct'});
+        }
         finalOutbound = 'proxy';
+
       case RoutingPreset.gfwOnly:
-        rules.add({
-          'rule_set': ['geosite-geolocation-!cn'],
-          'outbound': 'proxy',
-        });
+        if (rulesetPaths.has('geosite-geolocation-!cn')) {
+          usedRuleSetTags.add('geosite-geolocation-!cn');
+          rules.add({
+            'rule_set': ['geosite-geolocation-!cn'],
+            'outbound': 'proxy',
+          });
+        }
         finalOutbound = 'direct';
+
       case RoutingPreset.globalProxy:
         finalOutbound = 'proxy';
+
       case RoutingPreset.directAll:
         finalOutbound = 'direct';
     }
@@ -759,7 +870,6 @@ class SingBoxConfigCompiler {
     return {
       'default_domain_resolver': 'dns_direct',
       if (!isAndroid) 'auto_detect_interface': true,
-      if (ruleSets.isNotEmpty) 'rule_set': ruleSets,
       'rules': rules,
       'final': finalOutbound,
     };
@@ -779,6 +889,7 @@ class SingBoxConfigCompiler {
   static Map<String, dynamic>? _compileCustomRouteRule(
     CustomRouteRule rule,
     Map<String, ProxyNode> byId,
+    Set<String> usedRuleSetTags,
   ) {
     final val = rule.value.trim();
     if (val.isEmpty) return null;
@@ -798,8 +909,10 @@ class SingBoxConfigCompiler {
       case RuleMatchType.processName:
         map['process_name'] = [val];
       case RuleMatchType.geoSite:
+        usedRuleSetTags.add(val);
         map['rule_set'] = [val];
       case RuleMatchType.geoIp:
+        usedRuleSetTags.add(val);
         map['rule_set'] = [val];
     }
 
@@ -811,7 +924,8 @@ class SingBoxConfigCompiler {
       case RuleActionType.proxy:
         map['outbound'] = 'proxy';
       case RuleActionType.specificNode:
-        final target = rule.targetNodeId != null ? byId[rule.targetNodeId] : null;
+        final target =
+            rule.targetNodeId != null ? byId[rule.targetNodeId] : null;
         map['outbound'] = target?.tag ?? 'proxy';
     }
     return map;

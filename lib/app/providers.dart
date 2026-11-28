@@ -210,14 +210,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final group = state.activeGroup;
       final settings = state.data.settings;
       final routing = state.data.routing;
-      final rulesetPaths = _rulesetPaths ??
-          const RulesetPaths(
-            geositeCn: '',
-            geositeNotCn: '',
-            geositeAds: '',
-            geoipCn: '',
-            cacheDbPath: 'cache.db',
-          );
+      final rulesetPaths = _rulesetPaths ?? const RulesetPaths();
 
       final clashSecret = generateId('sec');
       final includeTun = settings.takeoverMode == InboundTakeoverMode.tun;
@@ -239,6 +232,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             clashSecret: clashSecret,
             includeTun: includeTun,
             isAndroid: isAndroid,
+            selectedGroupOverrides: group.selectedGroupOverrides,
           );
         } else {
           compiled = SingBoxConfigCompiler.compileRawSingBoxProfile(
@@ -248,6 +242,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             clashSecret: clashSecret,
             includeTun: includeTun,
             isAndroid: isAndroid,
+            selectedGroupOverrides: group.selectedGroupOverrides,
           );
         }
       } else {
@@ -440,12 +435,65 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
+  /// Selects a member inside a Full Profile policy group.
+  /// Works OFFLINE (persisting selection to apply on next connect) AND hot-switches live when connected!
   Future<void> selectClashGroupProxy(String groupName, String targetName) async {
+    final activeGrp = state.activeGroup;
+    final nextOverrides = <String, String>{
+      ...activeGrp.selectedGroupOverrides,
+      groupName: targetName,
+    };
+    final updatedGroup =
+        activeGrp.copyWith(selectedGroupOverrides: nextOverrides);
+    final nextGroups = state.data.groups
+        .map((g) => g.id == updatedGroup.id ? updatedGroup : g)
+        .toList();
+    await _persist(state.data.copyWith(groups: nextGroups));
+
     final api = _clashApi;
-    if (api == null) return;
-    await api.selectProxy(groupName, targetName);
-    final groups = await api.getProxyGroups();
-    state = state.copyWith(proxyGroups: groups);
+    if (state.connectionState == VpnConnectionState.connected && api != null) {
+      try {
+        final effectiveTarget =
+            targetName == 'DIRECT' ? 'direct' : targetName;
+        await api.selectProxy(groupName, effectiveTarget);
+        final groups = await api.getProxyGroups();
+        state = state.copyWith(proxyGroups: groups);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> updateBuiltInRulePolicy(
+    BuiltInRuleCategory category, {
+    bool? enabled,
+    RuleActionType? action,
+    String? targetNodeId,
+    bool clearTargetNode = false,
+  }) async {
+    final currentList = state.data.routing.effectiveBuiltInPolicies;
+    final updatedList = currentList.map((p) {
+      if (p.category != category) return p;
+      return p.copyWith(
+        enabled: enabled,
+        action: action,
+        targetNodeId: targetNodeId,
+        clearTargetNode: clearTargetNode,
+      );
+    }).toList();
+    final adEnabled = updatedList
+        .firstWhere((p) => p.category == BuiltInRuleCategory.adBlock)
+        .enabled;
+    await updateRouting(
+      state.data.routing.copyWith(
+        builtInPolicies: updatedList,
+        adBlockEnabled: adEnabled,
+      ),
+    );
+  }
+
+  Future<void> setLiquidGlassEnabled(bool enabled) async {
+    await updateSettings(
+      state.data.settings.copyWith(liquidGlassEnabled: enabled),
+    );
   }
 
   Future<void> saveNode(ProxyNode node) async {

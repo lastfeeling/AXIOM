@@ -49,13 +49,16 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
 
-      - name: Download .srs rulesets
+      - name: Download curated MetaCubeX .srs rulesets
         run: |
           mkdir -p assets/rulesets
-          curl -fL -o assets/rulesets/geosite-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs
-          curl -fL -o assets/rulesets/geosite-geolocation-!cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs
-          curl -fL -o assets/rulesets/geosite-category-ads-all.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs
-          curl -fL -o assets/rulesets/geoip-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
+          BASE="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
+          for name in category-ads-all category-ai-!cn openai anthropic telegram youtube netflix disney spotify tiktok github google microsoft apple steam bilibili cn geolocation-!cn; do
+            curl -fL -o "assets/rulesets/geosite-${name}.srs" "${BASE}/geosite/${name}.srs"
+          done
+          for name in cn telegram; do
+            curl -fL -o "assets/rulesets/geoip-${name}.srs" "${BASE}/geoip/${name}.srs"
+          done
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

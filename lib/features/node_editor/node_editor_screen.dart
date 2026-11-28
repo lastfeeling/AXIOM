@@ -6,6 +6,7 @@ import '../../core/compiler/singbox_config_compiler.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class NodeEditorScreen extends ConsumerStatefulWidget {
   const NodeEditorScreen({super.key, this.initialNode});
@@ -122,8 +123,13 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
         .where((n) => n.id != widget.initialNode?.id)
         .toList();
 
-    return Scaffold(
-      appBar: AppBar(
+    final liquidGlass = ui.data.settings.liquidGlassEnabled;
+
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
         title: Text(widget.initialNode == null ? '新建代理节点' : '编辑代理节点'),
         actions: [
           FilledButton(
@@ -434,6 +440,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../models/app_settings.dart';
+import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../subscriptions/subscriptions_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -15,204 +17,55 @@ class SettingsScreen extends ConsumerWidget {
     final ui = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
+    final liquidGlass = settings.liquidGlassEnabled;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          '设置',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(title: const Text('设置')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
           child: ListView(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
             children: [
-              // Multi-Core Engine Selection
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            '代理内核引擎（抽象多内核架构）',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const Spacer(),
-                          if (Platform.isAndroid)
-                            Chip(
-                              visualDensity: VisualDensity.compact,
-                              label: Text(
-                                ui.androidLibboxAvailable
-                                    ? 'libbox.aar 已内置'
-                                    : '需内置 libbox.aar',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                            ),
-                        ],
+              // 1. Liquid Glass & Theme Appearance
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '界面视觉与外观',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: Icon(
+                        Icons.blur_on_rounded,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
-                      const SizedBox(height: 8),
-                      RadioGroup<CoreEngineType>(
-                        groupValue: settings.activeCore,
-                        onChanged: (v) {
-                          if (v == CoreEngineType.singBox) {
-                            notifier.updateSettings(
-                              settings.copyWith(activeCore: v),
-                            );
-                          }
-                        },
-                        child: Column(
-                          children: [
-                            for (final core in CoreEngineType.values)
-                              RadioListTile<CoreEngineType>(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(core.displayName),
-                                value: core,
-                                enabled: core == CoreEngineType.singBox,
-                              ),
-                          ],
-                        ),
+                      title: const Text(
+                        '液态玻璃界面 (Liquid Glass)',
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Network & Inbound
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '入站监听与接管模式',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                      subtitle: const Text(
+                        '开启磨砂折射背景与水滴液态底栏；关闭后切换为省电纯色现代界面',
                       ),
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<InboundTakeoverMode>(
-                        initialValue: settings.takeoverMode,
-                        decoration: const InputDecoration(labelText: '流量接管方式'),
-                        items: [
-                          for (final m in InboundTakeoverMode.values)
-                            DropdownMenuItem(
-                              value: m,
-                              child: Text(m.displayName),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            notifier.updateSettings(
-                              settings.copyWith(takeoverMode: v),
-                            );
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('混合代理端口 (HTTP/SOCKS)'),
-                              subtitle: Text('${settings.mixedPort}'),
-                              onTap: () => _editInt(
-                                context,
-                                title: '混合代理端口',
-                                initial: settings.mixedPort,
-                                onSave: (v) => notifier.updateSettings(
-                                  settings.copyWith(mixedPort: v),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('Clash 控制面端口'),
-                              subtitle: Text('${settings.clashApiPort}'),
-                              onTap: () => _editInt(
-                                context,
-                                title: 'Clash API 端口',
-                                initial: settings.clashApiPort,
-                                onSave: (v) => notifier.updateSettings(
-                                  settings.copyWith(clashApiPort: v),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('允许局域网设备连接 (Allow LAN)'),
-                        subtitle: const Text('监听 0.0.0.0 供同 Wi-Fi 设备接入'),
-                        value: settings.allowLan,
-                        onChanged: (v) => notifier.updateSettings(
-                          settings.copyWith(allowLan: v),
-                        ),
-                      ),
-                      DropdownButtonFormField<TunStack>(
-                        initialValue: settings.tunStack,
-                        decoration: const InputDecoration(labelText: 'TUN 协议栈'),
-                        items: [
-                          for (final s in TunStack.values)
-                            DropdownMenuItem(
-                              value: s,
-                              child: Text(s.name.toUpperCase()),
-                            ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) {
-                            notifier.updateSettings(
-                              settings.copyWith(tunStack: v),
-                            );
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('严格路由 (Strict Route)'),
-                        subtitle: const Text('防止部分应用绕过 VPN 隧道泄露'),
-                        value: settings.strictRoute,
-                        onChanged: (v) => notifier.updateSettings(
-                          settings.copyWith(strictRoute: v),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Latency Test & Appearance
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '测速与外观',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 10),
-                      SegmentedButton<ThemePreference>(
+                      value: settings.liquidGlassEnabled,
+                      onChanged: (v) {
+                        HapticFeedback.selectionClick();
+                        notifier.setLiquidGlassEnabled(v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ThemePreference>(
                         segments: const [
                           ButtonSegment(
                             value: ThemePreference.system,
@@ -232,29 +85,211 @@ class SettingsScreen extends ConsumerWidget {
                           settings.copyWith(themePreference: s.first),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('真连接测速 URL'),
-                        subtitle: Text(settings.urlTestUrl),
-                        trailing: const Icon(Icons.edit_outlined, size: 20),
-                        onTap: () => _editString(
-                          context,
-                          title: 'HTTP 204 测速地址',
-                          initial: settings.urlTestUrl,
-                          onSave: (v) => notifier.updateSettings(
-                            settings.copyWith(urlTestUrl: v),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 2. Subscriptions Management Shortcut
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                child: ListTile(
+                  leading: const Icon(Icons.cloud_sync_outlined),
+                  title: const Text(
+                    '订阅与配置档管理',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '共 ${ui.data.groups.length} 个分组 · ${ui.data.nodes.length} 个节点',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SubscriptionsScreen(),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 12),
 
-              // Backup & Restore
-              Card(
+              // 3. Multi-Core Engine Selection
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '代理内核引擎（抽象多内核架构）',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        if (Platform.isAndroid)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              ui.androidLibboxAvailable
+                                  ? 'libbox v1.14.6'
+                                  : '缺少 libbox.aar',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    RadioGroup<CoreEngineType>(
+                      groupValue: settings.activeCore,
+                      onChanged: (v) {
+                        if (v == CoreEngineType.singBox) {
+                          notifier.updateSettings(
+                            settings.copyWith(activeCore: v),
+                          );
+                        }
+                      },
+                      child: Column(
+                        children: [
+                          for (final core in CoreEngineType.values)
+                            RadioListTile<CoreEngineType>(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(core.displayName),
+                              value: core,
+                              enabled: core == CoreEngineType.singBox,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 4. Network, Ports & TUN
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '入站端口与 TUN 隧道',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<InboundTakeoverMode>(
+                      initialValue: settings.takeoverMode,
+                      decoration: const InputDecoration(labelText: '流量接管方式'),
+                      items: [
+                        for (final m in InboundTakeoverMode.values)
+                          DropdownMenuItem(value: m, child: Text(m.displayName)),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          notifier.updateSettings(
+                            settings.copyWith(takeoverMode: v),
+                          );
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('混合代理端口'),
+                            subtitle: Text('${settings.mixedPort}'),
+                            onTap: () => _editInt(
+                              context,
+                              title: '混合代理端口',
+                              initial: settings.mixedPort,
+                              onSave: (v) => notifier.updateSettings(
+                                settings.copyWith(mixedPort: v),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Clash 控制端口'),
+                            subtitle: Text('${settings.clashApiPort}'),
+                            onTap: () => _editInt(
+                              context,
+                              title: 'Clash API 端口',
+                              initial: settings.clashApiPort,
+                              onSave: (v) => notifier.updateSettings(
+                                settings.copyWith(clashApiPort: v),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('允许局域网设备连接 (Allow LAN)'),
+                      value: settings.allowLan,
+                      onChanged: (v) => notifier.updateSettings(
+                        settings.copyWith(allowLan: v),
+                      ),
+                    ),
+                    DropdownButtonFormField<TunStack>(
+                      initialValue: settings.tunStack,
+                      decoration: const InputDecoration(labelText: 'TUN 协议栈'),
+                      items: [
+                        for (final s in TunStack.values)
+                          DropdownMenuItem(
+                            value: s,
+                            child: Text(s.name.toUpperCase()),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          notifier.updateSettings(
+                            settings.copyWith(tunStack: v),
+                          );
+                        }
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('严格路由 (Strict Route)'),
+                      value: settings.strictRoute,
+                      onChanged: (v) => notifier.updateSettings(
+                        settings.copyWith(strictRoute: v),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('真连接测速 URL'),
+                      subtitle: Text(settings.urlTestUrl),
+                      trailing: const Icon(Icons.edit_outlined, size: 19),
+                      onTap: () => _editString(
+                        context,
+                        title: 'HTTP 204 测速地址',
+                        initial: settings.urlTestUrl,
+                        onSave: (v) => notifier.updateSettings(
+                          settings.copyWith(urlTestUrl: v),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 5. Backup & Restore
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
                 child: Column(
                   children: [
                     ListTile(
