@@ -304,7 +304,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
 
     Widget buildDockContent(double maxWidth) {
       const hPadding = 6.0;
-      const baseVPad = 5.0;
+      const baseVPad = 4.0;
       final usableWidth = (maxWidth - hPadding * 2).clamp(180.0, 440.0);
       final dockTotalWidth = usableWidth + hPadding * 2;
       final slotWidth = usableWidth / count;
@@ -607,33 +607,31 @@ class _DropletTabItem extends StatelessWidget {
     )!;
 
     final scale =
-        1.0 + (proximity * 0.10) + (proximity * pressProgress * 0.12);
-    final lift = -1.2 * proximity * (1.0 + pressProgress * 0.9);
+        1.0 + (proximity * 0.06) + (proximity * pressProgress * 0.08);
 
     return Center(
-      child: Transform.translate(
-        offset: Offset(0, lift),
-        child: Transform.scale(
-          scale: scale,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                active ? destination.selectedIcon : destination.icon,
-                size: 22,
+      child: Transform.scale(
+        scale: scale,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              active ? destination.selectedIcon : destination.icon,
+              size: 20,
+              color: color,
+            ),
+            const SizedBox(height: 1),
+            Text(
+              destination.label,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.05,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                 color: color,
               ),
-              const SizedBox(height: 2),
-              Text(
-                destination.label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
