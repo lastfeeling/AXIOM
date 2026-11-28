@@ -1,0 +1,202 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../../models/proxy_node.dart';
+import '../../models/subscription_group.dart';
+import '../utils/formatters.dart';
+import 'clash_yaml_parser.dart';
+import 'singbox_json_parser.dart';
+import 'uri_parser.dart';
+
+class ParsedImportResult {
+  const ParsedImportResult({
+    required this.nodes,
+    required this.rawFormat,
+    required this.isFullProfileCapable,
+    this.rawContent,
+  });
+
+  final List<ProxyNode> nodes;
+  final RawProfileFormat rawFormat;
+  final bool isFullProfileCapable;
+  final String? rawContent;
+}
+
+class FetchedSubscription {
+  const FetchedSubscription({
+    required this.parsed,
+    this.trafficInfo,
+    this.suggestedName,
+  });
+
+  final ParsedImportResult parsed;
+  final SubscriptionTrafficInfo? trafficInfo;
+  final String? suggestedName;
+}
+
+/// Auto-detects and parses sing-box JSON, Clash YAML, plain share URIs, or Base64 subscriptions.
+class SubscriptionParser {
+  static ParsedImportResult parseContent(
+    String rawText, {
+    String groupId = 'default',
+  }) {
+    final content = rawText.replaceFirst('\uFEFF', '').trim();
+    if (content.isEmpty) {
+      return const ParsedImportResult(
+        nodes: [],
+        rawFormat: RawProfileFormat.none,
+        isFullProfileCapable: false,
+      );
+    }
+
+    // 1. Try sing-box JSON
+    if (content.startsWith('{')) {
+      try {
+        final sb = SingBoxJsonParser.parse(content, groupId: groupId);
+        if (sb != null && (sb.nodes.isNotEmpty || sb.isFullProfile)) {
+          return ParsedImportResult(
+            nodes: sb.nodes,
+            rawFormat: RawProfileFormat.singBoxJson,
+            isFullProfileCapable: sb.isFullProfile,
+            rawContent: content,
+          );
+        }
+      } catch (_) {
+        // Fall through
+      }
+    }
+
+    // 2. Try Clash / Mihomo YAML
+    if (content.contains('proxies:') || content.contains('proxy-groups:')) {
+      try {
+        final clash = ClashYamlParser.parse(content, groupId: groupId);
+        if (clash != null &&
+            (clash.nodes.isNotEmpty || clash.hasGroupsOrRules)) {
+          return ParsedImportResult(
+            nodes: clash.nodes,
+            rawFormat: RawProfileFormat.clashYaml,
+            isFullProfileCapable: clash.hasGroupsOrRules,
+            rawContent: content,
+          );
+        }
+      } catch (_) {
+        // Fall through
+      }
+    }
+
+    // 3. Try direct URI lines
+    final directNodes = _parseUriLines(content, groupId);
+    if (directNodes.isNotEmpty) {
+      return ParsedImportResult(
+        nodes: directNodes,
+        rawFormat: RawProfileFormat.none,
+        isFullProfileCapable: false,
+      );
+    }
+
+    // 4. Try Base64-decoded URI lines (standard V2Ray / Airport subscription)
+    try {
+      final decoded = utf8.decode(base64.decode(decodeBase64Flexible(content)));
+      final b64Nodes = _parseUriLines(decoded, groupId);
+      if (b64Nodes.isNotEmpty) {
+        return ParsedImportResult(
+          nodes: b64Nodes,
+          rawFormat: RawProfileFormat.none,
+          isFullProfileCapable: false,
+        );
+      }
+    } catch (_) {
+      // Not valid base64
+    }
+
+    return const ParsedImportResult(
+      nodes: [],
+      rawFormat: RawProfileFormat.none,
+      isFullProfileCapable: false,
+    );
+  }
+
+  static List<ProxyNode> _parseUriLines(String text, String groupId) {
+    final nodes = <ProxyNode>[];
+    for (final rawLine in const LineSplitter().convert(text)) {
+      final node = ShareUriParser.parseLine(rawLine, groupId: groupId);
+      if (node != null) {
+        nodes.add(node);
+      }
+    }
+    return nodes;
+  }
+
+  /// Downloads a remote subscription URL and parses both body and `Subscription-Userinfo`.
+  static Future<FetchedSubscription> fetchRemote({
+    required String url,
+    required String groupId,
+    String userAgent = 'clash.meta/v1.18.0',
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final uri = Uri.parse(url.trim());
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(uri).timeout(timeout);
+      req.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      final res = await req.close().timeout(timeout);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw HttpException('订阅拉取失败：HTTP ${res.statusCode}', uri: uri);
+      }
+
+      final bytes = await res.fold<List<int>>([], (acc, chunk) {
+        acc.addAll(chunk);
+        return acc;
+      }).timeout(timeout);
+      final body = utf8.decode(bytes, allowMalformed: true);
+
+      final userInfoHeader = res.headers.value('subscription-userinfo');
+      final trafficInfo = SubscriptionTrafficInfo.parseHeader(userInfoHeader);
+      final suggestedName = _extractSuggestedName(res.headers);
+      final parsed = parseContent(body, groupId: groupId);
+
+      if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
+        throw const FormatException('未能从订阅内容中解析出有效节点或配置档，请尝试切换 User-Agent 后重试');
+      }
+
+      return FetchedSubscription(
+        parsed: parsed,
+        trafficInfo: trafficInfo,
+        suggestedName: suggestedName,
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static String? _extractSuggestedName(HttpHeaders headers) {
+    final profileTitle = headers.value('profile-title');
+    if (profileTitle != null && profileTitle.trim().isNotEmpty) {
+      final t = profileTitle.trim();
+      if (t.startsWith('base64:')) {
+        try {
+          return utf8.decode(
+            base64.decode(decodeBase64Flexible(t.substring('base64:'.length))),
+          );
+        } catch (_) {}
+      }
+      return t;
+    }
+
+    final cd = headers.value('content-disposition');
+    if (cd != null) {
+      final utf8Match = RegExp(r"filename\*=UTF-8''([^;\s]+)", caseSensitive: false)
+          .firstMatch(cd);
+      if (utf8Match != null) {
+        return Uri.decodeComponent(utf8Match.group(1)!).trim();
+      }
+      final simpleMatch = RegExp(r'filename="?([^";]+)"?', caseSensitive: false)
+          .firstMatch(cd);
+      if (simpleMatch != null) {
+        return simpleMatch.group(1)!.trim();
+      }
+    }
+    return null;
+  }
+}

@@ -1,0 +1,194 @@
+import 'package:flutter/material.dart';
+
+enum CoreEngineType {
+  singBox,
+  xray,
+  mihomo;
+
+  String get displayName => switch (this) {
+        CoreEngineType.singBox => 'sing-box (主力全协议内核)',
+        CoreEngineType.xray => 'Xray-core (Phase 2 桌面扩展)',
+        CoreEngineType.mihomo => 'Mihomo (Phase 2 桌面扩展)',
+      };
+
+  static CoreEngineType fromString(String? value) {
+    return CoreEngineType.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => CoreEngineType.singBox,
+    );
+  }
+}
+
+enum InboundTakeoverMode {
+  tun,
+  systemProxy,
+  proxyOnly;
+
+  String get displayName => switch (this) {
+        InboundTakeoverMode.tun => 'VPN / TUN 虚拟网卡',
+        InboundTakeoverMode.systemProxy => '系统代理（HTTP/SOCKS）',
+        InboundTakeoverMode.proxyOnly => '仅本地代理端口',
+      };
+
+  static InboundTakeoverMode fromString(String? value) {
+    return InboundTakeoverMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => InboundTakeoverMode.tun,
+    );
+  }
+}
+
+enum TunStack {
+  mixed,
+  system,
+  gvisor;
+
+  String get singBoxValue => name;
+
+  static TunStack fromString(String? value) {
+    return TunStack.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => TunStack.mixed,
+    );
+  }
+}
+
+enum ThemePreference {
+  system,
+  light,
+  dark;
+
+  ThemeMode get themeMode => switch (this) {
+        ThemePreference.system => ThemeMode.system,
+        ThemePreference.light => ThemeMode.light,
+        ThemePreference.dark => ThemeMode.dark,
+      };
+
+  String get displayName => switch (this) {
+        ThemePreference.system => '跟随系统',
+        ThemePreference.light => '浅色模式',
+        ThemePreference.dark => '深色模式',
+      };
+
+  static ThemePreference fromString(String? value) {
+    return ThemePreference.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => ThemePreference.system,
+    );
+  }
+}
+
+class AppSettings {
+  const AppSettings({
+    this.activeCore = CoreEngineType.singBox,
+    this.takeoverMode = InboundTakeoverMode.tun,
+    this.mixedPort = 7890,
+    this.clashApiPort = 9090,
+    this.allowLan = false,
+    this.tunStack = TunStack.mixed,
+    this.tunMtu = 9000,
+    this.strictRoute = true,
+    this.urlTestUrl = 'https://www.gstatic.com/generate_204',
+    this.urlTestTimeoutMs = 5000,
+    this.urlTestConcurrency = 12,
+    this.themePreference = ThemePreference.system,
+    this.selectedGroupId = 'default',
+    this.selectedNodeId,
+    this.logLevel = 'info',
+  });
+
+  final CoreEngineType activeCore;
+  final InboundTakeoverMode takeoverMode;
+  final int mixedPort;
+  final int clashApiPort;
+  final bool allowLan;
+  final TunStack tunStack;
+  final int tunMtu;
+  final bool strictRoute;
+  final String urlTestUrl;
+  final int urlTestTimeoutMs;
+  final int urlTestConcurrency;
+  final ThemePreference themePreference;
+  final String selectedGroupId;
+  final String? selectedNodeId;
+  final String logLevel;
+
+  AppSettings copyWith({
+    CoreEngineType? activeCore,
+    InboundTakeoverMode? takeoverMode,
+    int? mixedPort,
+    int? clashApiPort,
+    bool? allowLan,
+    TunStack? tunStack,
+    int? tunMtu,
+    bool? strictRoute,
+    String? urlTestUrl,
+    int? urlTestTimeoutMs,
+    int? urlTestConcurrency,
+    ThemePreference? themePreference,
+    String? selectedGroupId,
+    String? selectedNodeId,
+    bool clearSelectedNode = false,
+    String? logLevel,
+  }) {
+    return AppSettings(
+      activeCore: activeCore ?? this.activeCore,
+      takeoverMode: takeoverMode ?? this.takeoverMode,
+      mixedPort: mixedPort ?? this.mixedPort,
+      clashApiPort: clashApiPort ?? this.clashApiPort,
+      allowLan: allowLan ?? this.allowLan,
+      tunStack: tunStack ?? this.tunStack,
+      tunMtu: tunMtu ?? this.tunMtu,
+      strictRoute: strictRoute ?? this.strictRoute,
+      urlTestUrl: urlTestUrl ?? this.urlTestUrl,
+      urlTestTimeoutMs: urlTestTimeoutMs ?? this.urlTestTimeoutMs,
+      urlTestConcurrency: urlTestConcurrency ?? this.urlTestConcurrency,
+      themePreference: themePreference ?? this.themePreference,
+      selectedGroupId: selectedGroupId ?? this.selectedGroupId,
+      selectedNodeId:
+          clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
+      logLevel: logLevel ?? this.logLevel,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'activeCore': activeCore.name,
+        'takeoverMode': takeoverMode.name,
+        'mixedPort': mixedPort,
+        'clashApiPort': clashApiPort,
+        'allowLan': allowLan,
+        'tunStack': tunStack.name,
+        'tunMtu': tunMtu,
+        'strictRoute': strictRoute,
+        'urlTestUrl': urlTestUrl,
+        'urlTestTimeoutMs': urlTestTimeoutMs,
+        'urlTestConcurrency': urlTestConcurrency,
+        'themePreference': themePreference.name,
+        'selectedGroupId': selectedGroupId,
+        'selectedNodeId': selectedNodeId,
+        'logLevel': logLevel,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    return AppSettings(
+      activeCore: CoreEngineType.fromString(json['activeCore']?.toString()),
+      takeoverMode:
+          InboundTakeoverMode.fromString(json['takeoverMode']?.toString()),
+      mixedPort: (json['mixedPort'] as num?)?.toInt() ?? 7890,
+      clashApiPort: (json['clashApiPort'] as num?)?.toInt() ?? 9090,
+      allowLan: json['allowLan'] == true,
+      tunStack: TunStack.fromString(json['tunStack']?.toString()),
+      tunMtu: (json['tunMtu'] as num?)?.toInt() ?? 9000,
+      strictRoute: json['strictRoute'] != false,
+      urlTestUrl: json['urlTestUrl']?.toString() ??
+          'https://www.gstatic.com/generate_204',
+      urlTestTimeoutMs: (json['urlTestTimeoutMs'] as num?)?.toInt() ?? 5000,
+      urlTestConcurrency: (json['urlTestConcurrency'] as num?)?.toInt() ?? 12,
+      themePreference:
+          ThemePreference.fromString(json['themePreference']?.toString()),
+      selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
+      selectedNodeId: json['selectedNodeId']?.toString(),
+      logLevel: json['logLevel']?.toString() ?? 'info',
+    );
+  }
+}

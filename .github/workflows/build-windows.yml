@@ -1,0 +1,48 @@
+name: Build Windows Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      sing_box_version:
+        description: 'sing-box release version (without v)'
+        default: '1.14.6'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Mifan
+        uses: actions/checkout@v4
+
+      - name: Fetch sing-box.exe & .srs rulesets
+        shell: pwsh
+        run: |
+          ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ github.event.inputs.sing_box_version || '1.14.6' }}"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Analyze & test
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Windows Release
+        run: |
+          flutter build windows --release
+          Copy-Item "tools/sing-box/sing-box.exe" "build/windows/x64/runner/Release/sing-box.exe"
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "mifan-windows-x64.zip" -Force
+
+      - name: Upload Windows Release
+        uses: actions/upload-artifact@v4
+        with:
+          name: mifan-windows-x64
+          path: mifan-windows-x64.zip

@@ -1,0 +1,84 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sing_box_version:
+        description: 'sing-box tag to embed'
+        default: 'v1.14.6'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Mifan
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache libbox.aar
+        id: cache-libbox
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/libbox.aar
+          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v1
+
+      - name: Build libbox.aar if cache miss
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          cd /tmp/sing-box
+          go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.5
+          go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.5
+          gomobile init
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
+          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+          cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+
+      - name: Download .srs rulesets
+        run: |
+          mkdir -p assets/rulesets
+          curl -fL -o assets/rulesets/geosite-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs
+          curl -fL -o assets/rulesets/geosite-geolocation-!cn.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs
+          curl -fL -o assets/rulesets/geosite-category-ads-all.srs https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs
+          curl -fL -o assets/rulesets/geoip-cn.srs https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & run tests
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build release split APKs (arm64-v8a, x86_64) & universal APK
+        run: |
+          flutter build apk --release --split-per-abi
+          flutter build apk --release
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mifan-android-apks
+          path: build/app/outputs/flutter-apk/*.apk

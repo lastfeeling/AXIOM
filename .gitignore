@@ -1,0 +1,46 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+
+# IntelliJ / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+
+# Android
+android/app/debug
+android/app/profile
+android/app/release
+android/local.properties
+android/.gradle/
+android/captures/
+android/gradlew
+android/gradlew.bat
+android/key.properties
+*.jks
+*.keystore
+
+# Large downloaded binaries & rulesets (fetched via scripts/fetch_assets.ps1 or CI)
+tools/sing-box/sing-box.exe
+tools/sing-box/*.zip
+tools/sing-box/_extract/
+android/app/libs/libbox.aar
+assets/rulesets/*.srs
