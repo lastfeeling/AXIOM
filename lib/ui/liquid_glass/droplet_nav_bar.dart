@@ -34,11 +34,10 @@ class _LiquidGlassShaderCache {
 }
 
 /// Authentic CoolApk / iOS 26 GPU-Accelerated Liquid Glass Bottom Dock (`液体玻璃水滴底栏`):
-/// - Layer 1 (Dock Capsule): Real GLSL SDF bezel refraction + frost + RGB dispersion via `ImageFilter.shader`
-/// - Layer 2 (Tab Bar): Icons & labels sitting directly beneath the crystal lens
-/// - Layer 3 (Water-Droplet Lens): Real GLSL convex liquid lens via `ImageFilter.shader` that physically
-///   magnifies, bends, ripples, and chromatically disperses the REAL icons and scrolling cards underneath
-///   when resting, pressed down, or dragged smoothly across tabs with `SpringSimulation` physics!
+/// - Layer 1 (Dock Capsule): Real screen-space GLSL SDF bezel refraction + frost + RGB dispersion
+/// - Layer 2 (Crystal Water-Droplet Lens): Real screen-space GLSL convex liquid lens that physically
+///   magnifies, bends, ripples, and disperses the scrolling content & glass dock beneath it!
+/// - Layer 3 (Razor-Sharp Tab Icons & Labels): Always 100% crisp and legible with optical scale lift!
 class DropletLiquidGlassNavBar extends StatefulWidget {
   const DropletLiquidGlassNavBar({
     super.key,
@@ -60,10 +59,12 @@ class DropletLiquidGlassNavBar extends StatefulWidget {
 
 class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     with TickerProviderStateMixin {
+  final GlobalKey _dockKey = GlobalKey();
   late final AnimationController _posController;
   late final AnimationController _pressController;
 
   ui.FragmentProgram? _program;
+  Offset? _dockGlobalOrigin;
   bool _pointerActive = false;
   int? _activePointerId;
   double _targetSlotPos = 0.0;
@@ -99,9 +100,26 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
       _LiquidGlassShaderCache.load().then((p) {
         if (mounted && p != null) {
           setState(() => _program = p);
+          _scheduleOriginMeasure();
         }
       });
     }
+    _scheduleOriginMeasure();
+  }
+
+  void _scheduleOriginMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _dockKey.currentContext;
+      if (ctx == null) return;
+      final renderBox = ctx.findRenderObject() as RenderBox?;
+      if (renderBox == null || !renderBox.hasSize) return;
+      final origin = renderBox.localToGlobal(Offset.zero);
+      if (_dockGlobalOrigin == null ||
+          (_dockGlobalOrigin! - origin).distanceSquared > 0.25) {
+        setState(() => _dockGlobalOrigin = origin);
+      }
+    });
   }
 
   @override
@@ -111,6 +129,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
       _targetSlotPos = widget.selectedIndex.toDouble();
       _springTo(_targetSlotPos);
     }
+    _scheduleOriginMeasure();
   }
 
   void _springTo(double target, {double initialVelocity = 0.0}) {
@@ -153,7 +172,6 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     _pointerActive = true;
     _lastPointerDx = event.localPosition.dx;
 
-    // Tactile instant water-droplet swell & concentric GPU ripple on touch!
     HapticFeedback.lightImpact();
     _pressController.forward();
 
@@ -234,52 +252,35 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     _springTo(snapIdx.toDouble());
   }
 
-  ui.ImageFilter _buildDockFilter({
-    required double dpr,
-    required bool isDark,
-    required double radiusDp,
-  }) {
-    final prog = _program;
-    if (prog != null && ui.ImageFilter.isShaderFilterSupported) {
-      final shader = prog.fragmentShader()
-        ..setFloat(0, 1.0) // uSize.x (overridden by Impeller)
-        ..setFloat(1, 1.0) // uSize.y (overridden by Impeller)
-        ..setFloat(2, 0.0) // uMode = 0 (Liquid Glass Dock)
-        ..setFloat(3, 0.0) // uPress
-        ..setFloat(4, 0.0) // uStretch
-        ..setFloat(5, isDark ? 1.0 : 0.0) // uIsDark
-        ..setFloat(6, radiusDp * dpr); // uRadiusPx
-      return ui.ImageFilter.shader(
-        shader,
-        filterQuality: FilterQuality.medium,
-      );
-    }
-    return ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26);
-  }
-
-  ui.ImageFilter _buildDropletLensFilter({
-    required double dpr,
-    required bool isDark,
+  ui.ImageFilter _buildGlassShaderFilter({
+    required Rect rectPx,
+    required double mode,
     required double pressT,
     required double stretchT,
-    required double radiusDp,
+    required bool isDark,
+    required double radiusPx,
+    required double fallbackBlur,
   }) {
     final prog = _program;
     if (prog != null && ui.ImageFilter.isShaderFilterSupported) {
       final shader = prog.fragmentShader()
-        ..setFloat(0, 1.0) // uSize.x (overridden by Impeller)
-        ..setFloat(1, 1.0) // uSize.y (overridden by Impeller)
-        ..setFloat(2, 1.0) // uMode = 1 (Crystal Water-Droplet Optical Lens)
-        ..setFloat(3, pressT) // uPress (magnification + live GPU ripple!)
-        ..setFloat(4, stretchT) // uStretch (fluid drag distortion)
-        ..setFloat(5, isDark ? 1.0 : 0.0) // uIsDark
-        ..setFloat(6, radiusDp * dpr); // uRadiusPx
+        ..setFloat(0, 1.0) // uSize.x (auto-filled by Impeller)
+        ..setFloat(1, 1.0) // uSize.y (auto-filled by Impeller)
+        ..setFloat(2, rectPx.left) // uRect.x
+        ..setFloat(3, rectPx.top) // uRect.y
+        ..setFloat(4, rectPx.width) // uRect.z
+        ..setFloat(5, rectPx.height) // uRect.w
+        ..setFloat(6, mode) // uMode
+        ..setFloat(7, pressT) // uPress
+        ..setFloat(8, stretchT) // uStretch
+        ..setFloat(9, isDark ? 1.0 : 0.0) // uIsDark
+        ..setFloat(10, radiusPx); // uRadiusPx
       return ui.ImageFilter.shader(
         shader,
         filterQuality: FilterQuality.medium,
       );
     }
-    return ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4);
+    return ui.ImageFilter.blur(sigmaX: fallbackBlur, sigmaY: fallbackBlur);
   }
 
   @override
@@ -287,6 +288,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final screenSize = MediaQuery.sizeOf(context);
     final count = widget.destinations.length;
     final pos = _posController.value;
     final pressT = Curves.easeOutCubic.transform(_pressController.value);
@@ -307,13 +309,13 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
       final dockTotalWidth = usableWidth + hPadding * 2;
       final slotWidth = usableWidth / count;
 
-      // Compute real pixel dimensions of the water droplet (no bitmap scaling blur!)
+      // Exact water-droplet physical dimensions (native crisp pixel density, zero blur!)
       final baseDropW = slotWidth;
       const baseDropH = barHeight - baseVPad * 2;
       final extraW = baseDropW * (pressT * 0.14 + stretchT * 0.18);
-      final extraH = baseDropH * (pressT * 0.22 - stretchT * 0.10);
+      final extraH = baseDropH * (pressT * 0.24 - stretchT * 0.10);
       final dropW = (baseDropW + extraW).clamp(baseDropW * 0.92, baseDropW * 1.34);
-      final dropH = (baseDropH + extraH).clamp(baseDropH * 0.84, baseDropH * 1.28);
+      final dropH = (baseDropH + extraH).clamp(baseDropH * 0.84, baseDropH * 1.30);
 
       final clampedPos = pos.clamp(-0.14, (count - 1) + 0.14);
       final slotCenterX = hPadding + (clampedPos + 0.5) * slotWidth;
@@ -322,8 +324,28 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
       final dropRadiusVal = dropH * 0.5;
       final dropRadius = BorderRadius.circular(dropRadiusVal);
 
-      final hasRealShader =
-          _program != null && ui.ImageFilter.isShaderFilterSupported;
+      // Compute exact global screen origin in physical pixels for the GLSL SDF shader!
+      final originDp = _dockGlobalOrigin ??
+          Offset(
+            (screenSize.width - dockTotalWidth) / 2,
+            screenSize.height - barHeight - MediaQuery.paddingOf(context).bottom - 12,
+          );
+      final dockRectPx = Rect.fromLTWH(
+        originDp.dx * dpr,
+        originDp.dy * dpr,
+        dockTotalWidth * dpr,
+        barHeight * dpr,
+      );
+      final dropRectPx = Rect.fromLTWH(
+        (originDp.dx + dropLeft) * dpr,
+        (originDp.dy + dropTop) * dpr,
+        dropW * dpr,
+        dropH * dpr,
+      );
+
+      final hasRealShader = _program != null &&
+          ui.ImageFilter.isShaderFilterSupported &&
+          _dockGlobalOrigin != null;
 
       return Listener(
         behavior: HitTestBehavior.opaque,
@@ -332,12 +354,13 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
         onPointerUp: _onPointerFinish,
         onPointerCancel: _onPointerFinish,
         child: SizedBox(
+          key: _dockKey,
           width: dockTotalWidth,
           height: barHeight,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              // 1. Floating Liquid Glass Dock Shell (real GPU SDF refraction when liquidGlass is on)
+              // LAYER 1: Floating Liquid Glass Dock Shell (real GPU SDF curved refraction)
               Positioned.fill(
                 child: widget.liquidGlass
                     ? DecoratedBox(
@@ -348,7 +371,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                               color: isDark
                                   ? Colors.black.withValues(alpha: 0.45)
                                   : const Color(0xFF1E3A8A)
-                                      .withValues(alpha: 0.12),
+                                      .withValues(alpha: 0.11),
                               blurRadius: 28,
                               offset: const Offset(0, 12),
                             ),
@@ -357,11 +380,17 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                         child: ClipRRect(
                           borderRadius: dockRadius,
                           child: BackdropFilter(
-                            filter: _buildDockFilter(
-                              dpr: dpr,
-                              isDark: isDark,
-                              radiusDp: dockRadiusVal,
-                            ),
+                            filter: hasRealShader
+                                ? _buildGlassShaderFilter(
+                                    rectPx: dockRectPx,
+                                    mode: 0.0,
+                                    pressT: 0.0,
+                                    stretchT: 0.0,
+                                    isDark: isDark,
+                                    radiusPx: dockRadiusVal * dpr,
+                                    fallbackBlur: 26,
+                                  )
+                                : ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 borderRadius: dockRadius,
@@ -369,13 +398,13 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                                     ? Colors.transparent
                                     : (isDark
                                         ? const Color(0xFF131B2C)
-                                            .withValues(alpha: 0.58)
+                                            .withValues(alpha: 0.56)
                                         : Colors.white
-                                            .withValues(alpha: 0.62)),
+                                            .withValues(alpha: 0.66)),
                                 border: Border.all(
                                   color: isDark
                                       ? Colors.white.withValues(alpha: 0.16)
-                                      : Colors.white.withValues(alpha: 0.88),
+                                      : Colors.white.withValues(alpha: 0.90),
                                   width: 0.9,
                                 ),
                               ),
@@ -404,26 +433,75 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                       ),
               ),
 
-              // 2. Clean Solid Selection Pill (ONLY when liquidGlass == false)
-              if (!widget.liquidGlass)
-                Positioned(
-                  left: dropLeft,
-                  top: dropTop,
-                  width: dropW,
-                  height: dropH,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: dropRadius,
-                        color: scheme.primary
-                            .withValues(alpha: isDark ? 0.22 : 0.11),
-                      ),
-                    ),
-                  ),
+              // LAYER 2: Crystal Water-Droplet Optical Lens (refracts & magnifies the scrolling
+              //          content & glass dock beneath, while keeping icons razor-sharp on top!)
+              Positioned(
+                left: dropLeft,
+                top: dropTop,
+                width: dropW,
+                height: dropH,
+                child: IgnorePointer(
+                  child: widget.liquidGlass
+                      ? DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: dropRadius,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: isDark
+                                      ? (0.28 + pressT * 0.18)
+                                      : (0.09 + pressT * 0.10),
+                                ),
+                                blurRadius: 12 + pressT * 10,
+                                offset: Offset(0, 4 + pressT * 3),
+                              ),
+                              BoxShadow(
+                                color: scheme.primary.withValues(
+                                  alpha: (isDark ? 0.18 : 0.14) + pressT * 0.20,
+                                ),
+                                blurRadius: 14 + pressT * 10,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: dropRadius,
+                            child: hasRealShader
+                                ? BackdropFilter(
+                                    filter: _buildGlassShaderFilter(
+                                      rectPx: dropRectPx,
+                                      mode: 1.0,
+                                      pressT: pressT,
+                                      stretchT: stretchT,
+                                      isDark: isDark,
+                                      radiusPx: dropRadiusVal * dpr,
+                                      fallbackBlur: 6,
+                                    ),
+                                    child: const SizedBox.expand(),
+                                  )
+                                : CustomPaint(
+                                    painter: _FallbackWaterDropPainter(
+                                      pressProgress: pressT,
+                                      stretchAmount: stretchT,
+                                      isDark: isDark,
+                                      primary: scheme.primary,
+                                      tertiary: scheme.tertiary,
+                                    ),
+                                  ),
+                          ),
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: dropRadius,
+                            color: scheme.primary
+                                .withValues(alpha: isDark ? 0.22 : 0.11),
+                          ),
+                        ),
                 ),
+              ),
 
-              // 3. Tab Icons & Labels (rendered underneath the crystal GPU lens in liquidGlass mode
-              //    so the sliding liquid glass droplet PHYSICALLY refracts & magnifies them!)
+              // LAYER 3: Razor-Sharp Tab Icons & Labels (always 100% legible, optically magnified
+              //          as the crystal water droplet glides beneath them!)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: hPadding),
                 child: Row(
@@ -434,69 +512,11 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                           destination: widget.destinations[i],
                           proximity: (1.0 - (pos - i).abs()).clamp(0.0, 1.0),
                           pressProgress: pressT,
-                          hasGpuLens: widget.liquidGlass && hasRealShader,
                         ),
                       ),
                   ],
                 ),
               ),
-
-              // 4. CoolApk / iOS 26 GPU Crystal Water-Droplet Optical Lens OVERLAY!
-              if (widget.liquidGlass)
-                Positioned(
-                  left: dropLeft,
-                  top: dropTop,
-                  width: dropW,
-                  height: dropH,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: dropRadius,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: isDark
-                                  ? (0.26 + pressT * 0.18)
-                                  : (0.08 + pressT * 0.09),
-                            ),
-                            blurRadius: 12 + pressT * 10,
-                            offset: Offset(0, 4 + pressT * 3),
-                          ),
-                          BoxShadow(
-                            color: scheme.primary.withValues(
-                              alpha: (isDark ? 0.16 : 0.12) + pressT * 0.20,
-                            ),
-                            blurRadius: 14 + pressT * 10,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: dropRadius,
-                        child: hasRealShader
-                            ? BackdropFilter(
-                                filter: _buildDropletLensFilter(
-                                  dpr: dpr,
-                                  isDark: isDark,
-                                  pressT: pressT,
-                                  stretchT: stretchT,
-                                  radiusDp: dropRadiusVal,
-                                ),
-                                child: const SizedBox.expand(),
-                              )
-                            : CustomPaint(
-                                painter: _FallbackWaterDropPainter(
-                                  pressProgress: pressT,
-                                  stretchAmount: stretchT,
-                                  isDark: isDark,
-                                  primary: scheme.primary,
-                                  tertiary: scheme.tertiary,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
             ],
           ),
         ),
@@ -518,8 +538,6 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
   }
 }
 
-/// Fallback crystal water-drop painter used only when Impeller `ImageFilter.shader`
-/// is unavailable (e.g. unit/widget test Skia host).
 class _FallbackWaterDropPainter extends CustomPainter {
   const _FallbackWaterDropPainter({
     required this.pressProgress,
@@ -539,7 +557,21 @@ class _FallbackWaterDropPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height * 0.5));
+    final rrect =
+        RRect.fromRectAndRadius(rect, Radius.circular(size.height * 0.5));
+
+    final fillPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.2),
+        radius: 0.95,
+        colors: [
+          Colors.white.withValues(alpha: 0.02),
+          primary.withValues(alpha: (isDark ? 0.14 : 0.09) + pressProgress * 0.08),
+          Colors.white.withValues(alpha: isDark ? 0.20 : 0.36),
+        ],
+        stops: const [0.0, 0.72, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, fillPaint);
 
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -548,11 +580,11 @@ class _FallbackWaterDropPainter extends CustomPainter {
         center: Alignment.center,
         transform: GradientRotation(-math.pi / 2 + stretchAmount * 0.4),
         colors: [
-          Colors.white.withValues(alpha: isDark ? 0.80 : 0.96),
-          primary.withValues(alpha: 0.45 + pressProgress * 0.25),
-          Colors.white.withValues(alpha: isDark ? 0.30 : 0.65),
-          tertiary.withValues(alpha: 0.40 + pressProgress * 0.25),
-          Colors.white.withValues(alpha: isDark ? 0.80 : 0.96),
+          Colors.white.withValues(alpha: isDark ? 0.80 : 0.98),
+          primary.withValues(alpha: 0.48 + pressProgress * 0.25),
+          Colors.white.withValues(alpha: isDark ? 0.30 : 0.68),
+          tertiary.withValues(alpha: 0.42 + pressProgress * 0.25),
+          Colors.white.withValues(alpha: isDark ? 0.80 : 0.98),
         ],
       ).createShader(rect);
     canvas.drawRRect(rrect.deflate(0.7), borderPaint);
@@ -570,30 +602,25 @@ class _DropletTabItem extends StatelessWidget {
     required this.destination,
     required this.proximity,
     required this.pressProgress,
-    required this.hasGpuLens,
   });
 
   final DropletNavDestination destination;
   final double proximity;
   final double pressProgress;
-  final bool hasGpuLens;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final active = proximity > 0.5;
     final color = Color.lerp(
-      scheme.onSurfaceVariant.withValues(alpha: 0.82),
+      scheme.onSurfaceVariant.withValues(alpha: 0.86),
       scheme.primary,
       proximity,
     )!;
 
-    // When GPU lens is active, the shader itself already adds spherical magnification,
-    // so we apply a subtle crisp companion lift for maximum tactile polish.
-    final scale = hasGpuLens
-        ? (1.0 + proximity * 0.05 + proximity * pressProgress * 0.04)
-        : (1.0 + proximity * 0.10 + proximity * pressProgress * 0.10);
-    final lift = -1.0 * proximity * (1.0 + pressProgress * 0.8);
+    final scale =
+        1.0 + (proximity * 0.10) + (proximity * pressProgress * 0.12);
+    final lift = -1.2 * proximity * (1.0 + pressProgress * 0.9);
 
     return Center(
       child: Transform.translate(
