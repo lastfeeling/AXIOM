@@ -360,7 +360,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              // LAYER 1: Floating Liquid Glass Dock Shell (real GPU SDF curved refraction)
+              // LAYER 1: Pure Transparent Crystal Liquid Glass Dock (ZERO opaque/white background!)
               Positioned.fill(
                 child: widget.liquidGlass
                     ? DecoratedBox(
@@ -369,11 +369,11 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                           boxShadow: [
                             BoxShadow(
                               color: isDark
-                                  ? Colors.black.withValues(alpha: 0.45)
-                                  : const Color(0xFF1E3A8A)
-                                      .withValues(alpha: 0.11),
-                              blurRadius: 28,
-                              offset: const Offset(0, 12),
+                                  ? Colors.black.withValues(alpha: 0.32)
+                                  : const Color(0xFF0F172A)
+                                      .withValues(alpha: 0.06),
+                              blurRadius: 20,
+                              offset: const Offset(0, 8),
                             ),
                           ],
                         ),
@@ -388,24 +388,19 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                                     stretchT: 0.0,
                                     isDark: isDark,
                                     radiusPx: dockRadiusVal * dpr,
-                                    fallbackBlur: 26,
+                                    fallbackBlur: 12,
                                   )
-                                : ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                                : ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 borderRadius: dockRadius,
-                                color: hasRealShader
-                                    ? Colors.transparent
-                                    : (isDark
-                                        ? const Color(0xFF131B2C)
-                                            .withValues(alpha: 0.56)
-                                        : Colors.white
-                                            .withValues(alpha: 0.66)),
+                                color: Colors.transparent,
                                 border: Border.all(
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.16)
-                                      : Colors.white.withValues(alpha: 0.90),
-                                  width: 0.9,
+                                      ? Colors.white.withValues(alpha: 0.18)
+                                      : const Color(0xFF64748B)
+                                          .withValues(alpha: 0.16),
+                                  width: 0.75,
                                 ),
                               ),
                             ),
@@ -433,8 +428,8 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                       ),
               ),
 
-              // LAYER 2: Crystal Water-Droplet Optical Lens (refracts & magnifies the scrolling
-              //          content & glass dock beneath, while keeping icons razor-sharp on top!)
+              // LAYER 2: Pure Transparent Crystal Water-Droplet Optical Lens (ZERO solid fill,
+              //          ZERO milky glow — pure clear optical magnification & meniscus refraction!)
               Positioned(
                 left: dropLeft,
                 top: dropTop,
@@ -449,18 +444,11 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                               BoxShadow(
                                 color: Colors.black.withValues(
                                   alpha: isDark
-                                      ? (0.28 + pressT * 0.18)
-                                      : (0.09 + pressT * 0.10),
+                                      ? (0.20 + pressT * 0.16)
+                                      : (0.055 + pressT * 0.075),
                                 ),
-                                blurRadius: 12 + pressT * 10,
-                                offset: Offset(0, 4 + pressT * 3),
-                              ),
-                              BoxShadow(
-                                color: scheme.primary.withValues(
-                                  alpha: (isDark ? 0.18 : 0.14) + pressT * 0.20,
-                                ),
-                                blurRadius: 14 + pressT * 10,
-                                offset: const Offset(0, 2),
+                                blurRadius: 10 + pressT * 8,
+                                offset: Offset(0, 3 + pressT * 2),
                               ),
                             ],
                           ),
@@ -475,7 +463,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                                       stretchT: stretchT,
                                       isDark: isDark,
                                       radiusPx: dropRadiusVal * dpr,
-                                      fallbackBlur: 6,
+                                      fallbackBlur: 2,
                                     ),
                                     child: const SizedBox.expand(),
                                   )

@@ -4,9 +4,9 @@
 uniform vec2 uSize;
 // Exact physical screen-space rect of this glass capsule: (leftPx, topPx, widthPx, heightPx).
 uniform vec4 uRect;
-// 0.0 = Floating Liquid Glass Dock, 1.0 = Crystal Water-Droplet Optical Lens
+// 0.0 = Pure Transparent Crystal Glass Dock, 1.0 = Pure Transparent Water-Droplet Optical Lens
 uniform float uMode;
-// 0.0..1.0 tactile finger press swell & concentric ripple intensity
+// 0.0..1.0 tactile finger press swell & concentric water-ripple refraction
 uniform float uPress;
 // 0.0..1.0 horizontal drag / spring velocity fluid stretch
 uniform float uStretch;
@@ -33,18 +33,14 @@ vec4 sampleScreenPx(vec2 screenPx) {
   return texture(uTexture, uv);
 }
 
-// 9-tap circular optical frost blur in physical pixel coordinates
-vec4 sampleFrostedPx(vec2 screenPx, float radiusPx) {
-  vec4 acc = sampleScreenPx(screenPx) * 0.24;
-  acc += sampleScreenPx(screenPx + vec2( radiusPx,  0.0)) * 0.11;
-  acc += sampleScreenPx(screenPx + vec2(-radiusPx,  0.0)) * 0.11;
-  acc += sampleScreenPx(screenPx + vec2( 0.0,  radiusPx)) * 0.11;
-  acc += sampleScreenPx(screenPx + vec2( 0.0, -radiusPx)) * 0.11;
-  float d = radiusPx * 1.15;
-  acc += sampleScreenPx(screenPx + vec2( d,  d)) * 0.08;
-  acc += sampleScreenPx(screenPx + vec2(-d,  d)) * 0.08;
-  acc += sampleScreenPx(screenPx + vec2( d, -d)) * 0.08;
-  acc += sampleScreenPx(screenPx + vec2(-d, -d)) * 0.08;
+// Ultra-light 5-tap micro-softening (keeps background crystal transparent, ZERO milky fog!)
+vec4 sampleClearGlassPx(vec2 screenPx, float radiusPx) {
+  if (radiusPx < 0.5) return sampleScreenPx(screenPx);
+  vec4 acc = sampleScreenPx(screenPx) * 0.44;
+  acc += sampleScreenPx(screenPx + vec2( radiusPx,  0.0)) * 0.14;
+  acc += sampleScreenPx(screenPx + vec2(-radiusPx,  0.0)) * 0.14;
+  acc += sampleScreenPx(screenPx + vec2( 0.0,  radiusPx)) * 0.14;
+  acc += sampleScreenPx(screenPx + vec2( 0.0, -radiusPx)) * 0.14;
   return acc;
 }
 
@@ -52,122 +48,120 @@ void main() {
   vec2 fragPx = FlutterFragCoord().xy;
   vec2 rectSize = max(uRect.zw, vec2(1.0));
   vec2 localPx = fragPx - uRect.xy;
-  vec2 localUv = clamp(localPx / rectSize, vec2(0.0), vec2(1.0));
   vec2 halfSize = rectSize * 0.5;
   vec2 p = localPx - halfSize;
 
   float r = min(uRadiusPx, min(halfSize.x, halfSize.y) - 0.5);
   float dist = sdRoundedBox(p, halfSize - vec2(0.5), r);
 
-  // Analytical SDF gradient = outward surface normal of this exact capsule in local space
+  // Analytical SDF gradient = outward normal of the capsule edge
   vec2 eps = vec2(1.0, 0.0);
   vec2 grad = vec2(
     sdRoundedBox(p + eps.xy, halfSize - vec2(0.5), r) - sdRoundedBox(p - eps.xy, halfSize - vec2(0.5), r),
     sdRoundedBox(p + eps.yx, halfSize - vec2(0.5), r) - sdRoundedBox(p - eps.yx, halfSize - vec2(0.5), r)
   );
   vec2 normal = length(grad) > 0.0001 ? normalize(grad) : vec2(0.0, -1.0);
+  float depthIn = max(-dist, 0.0);
 
   if (uMode < 0.5) {
     // =========================================================================
-    // MODE 0: Floating CoolApk / iOS 26 Liquid Glass Dock Capsule
-    // Real pixel-accurate SDF curved bezel refraction + smooth frosted glass
+    // MODE 0: Pure Crystal-Clear Transparent Liquid Glass Dock (ZERO white/solid fill!)
+    // Background cards & text shine straight through with real curved rim refraction!
     // =========================================================================
-    float rimWidth = max(rectSize.y * 0.30, 14.0);
-    float edgeT = clamp(1.0 - (max(-dist, 0.0) / rimWidth), 0.0, 1.0);
+    float rimWidth = max(rectSize.y * 0.24, 12.0);
+    float edgeT = clamp(1.0 - (depthIn / rimWidth), 0.0, 1.0);
     float refractCurve = edgeT * edgeT * edgeT;
 
-    // Gentle physical optical bend along curved glass bezel (never over-stretches!)
-    vec2 bendPx = -normal * (refractCurve * (rectSize.y * 0.13));
-    vec2 chromaPx = -normal * (refractCurve * 2.2);
-    float blurPx = max(rectSize.y * 0.062, 4.0);
+    // Real curved glass tube edge refraction + delicate RGB prism dispersion at bezel
+    vec2 bendPx = -normal * (refractCurve * (rectSize.y * 0.14));
+    vec2 chromaPx = -normal * (refractCurve * 2.4);
+    float microBlurPx = max(rectSize.y * 0.012, 1.4);
 
     vec2 samplePos = fragPx + bendPx;
-    float rCh = sampleFrostedPx(samplePos + chromaPx, blurPx).r;
-    float gCh = sampleFrostedPx(samplePos, blurPx).g;
-    float bCh = sampleFrostedPx(samplePos - chromaPx, blurPx).b;
-    vec3 refracted = vec3(rCh, gCh, bCh);
+    float rCh = sampleClearGlassPx(samplePos + chromaPx, microBlurPx).r;
+    float gCh = sampleClearGlassPx(samplePos, microBlurPx).g;
+    float bCh = sampleClearGlassPx(samplePos - chromaPx, microBlurPx).b;
+    vec3 col = vec3(rCh, gCh, bCh);
 
-    // High-translucency clean liquid glass tint
-    vec3 tint = uIsDark > 0.5
-      ? vec3(0.09, 0.13, 0.21)
-      : vec3(0.98, 0.99, 1.0);
-    float tintAlpha = uIsDark > 0.5 ? 0.34 : 0.38;
-    vec3 col = mix(refracted, tint, tintAlpha);
+    // NO opaque background fill! Only realistic glass edge optical contour:
+    // - Razor-thin subtle refractive rim shadow on light backgrounds so transparent glass reads clearly
+    // - Razor-thin top specular reflection line on the outermost 4px of the curved bezel
+    float outerThinRim = smoothstep(rimWidth * 0.26, 0.0, depthIn);
+    float topLight = clamp(dot(-normal, normalize(vec2(-0.25, 1.0))), 0.0, 1.0);
+    float botLight = clamp(dot(-normal, normalize(vec2(0.20, -1.0))), 0.0, 1.0);
 
-    // Top-left glossy curved specular rim + subtle bottom bounce light
-    float topLight = clamp(dot(-normal, normalize(vec2(-0.32, 1.0))), 0.0, 1.0);
-    float botLight = clamp(dot(-normal, normalize(vec2(0.22, -1.0))), 0.0, 1.0);
-    float rimBand = smoothstep(0.62, 0.99, edgeT);
-    float specBoost = (uIsDark > 0.5 ? 0.32 : 0.65) * topLight + (uIsDark > 0.5 ? 0.12 : 0.24) * botLight;
-    col += vec3(1.0) * rimBand * specBoost;
-
-    // Soft glass sheen across top 24% of the dock bar
-    float topSheen = smoothstep(0.26, 0.0, localUv.y) * (uIsDark > 0.5 ? 0.06 : 0.12);
-    col += vec3(1.0) * topSheen;
+    if (uIsDark > 0.5) {
+      // Dark mode: pure transparent glass with crisp thin silver specular edge
+      col += vec3(1.0) * outerThinRim * (0.24 * topLight + 0.09 * botLight);
+    } else {
+      // Light mode: subtle cool-glass total-internal-reflection edge contour + razor-thin top glint
+      col *= 1.0 - outerThinRim * (0.065 * (1.0 - topLight) + 0.025);
+      col += vec3(1.0) * smoothstep(3.5, 0.4, depthIn) * (0.55 * topLight + 0.15 * botLight);
+    }
 
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   } else {
     // =========================================================================
-    // MODE 1: Crystal-Clear Transparent Water-Droplet Optical Lens
-    // Real pixel-accurate spherical convex magnification + curved meniscus prism
+    // MODE 1: 100% Transparent Crystal Water-Droplet Optical Lens (ZERO white fill!)
+    // Pure optical magnification + curved meniscus edge bending + prism dispersion + ripple!
     // =========================================================================
     float minDim = min(rectSize.x, rectSize.y);
-    float depthIn = max(-dist, 0.0);
-    float rimThick = max(minDim * (0.34 + uPress * 0.06), 14.0);
+    float rimThick = max(minDim * (0.28 + uPress * 0.06), 12.0);
     float edge = clamp(1.0 - (depthIn / rimThick), 0.0, 1.0);
     float edgePow = edge * edge * edge;
 
-    // 1. Spherical convex magnification centered strictly on THIS water droplet
+    // 1. Pure transparent spherical convex lens magnification inside the water bead
     vec2 fromCenterPx = localPx - halfSize;
-    float magFactor = 0.075 + uPress * 0.085 + uStretch * 0.035;
-    vec2 magShiftPx = -fromCenterPx * (magFactor * (1.0 - edgePow * 0.65));
+    float magFactor = 0.095 + uPress * 0.095 + uStretch * 0.04;
+    vec2 magShiftPx = -fromCenterPx * (magFactor * (1.0 - edgePow * 0.72));
 
-    // 2. Curved water-meniscus edge refraction (bends pixels cleanly at the perimeter)
-    float bendAmpPx = (0.20 + uPress * 0.13 + uStretch * 0.08) * minDim;
+    // 2. Strong curved water-meniscus refraction strictly along the outer curved perimeter
+    float bendAmpPx = (0.24 + uPress * 0.14 + uStretch * 0.09) * minDim;
     vec2 edgeBendPx = -normal * (edgePow * bendAmpPx);
 
-    // 3. Concentric water-ripple refraction wave on finger press!
+    // 3. Live concentric water-ripple refraction wave when finger presses down!
     vec2 ripplePx = vec2(0.0);
     if (uPress > 0.01) {
       vec2 centeredNorm = fromCenterPx / max(halfSize, vec2(1.0));
-      float rNorm = length(centeredNorm * vec2(0.8, 1.0));
-      float ring = sin((rNorm - uPress * 0.72) * 16.0) * exp(-abs(rNorm - uPress * 0.72) * 4.5);
+      float rNorm = length(centeredNorm * vec2(0.82, 1.0));
+      float ring = sin((rNorm - uPress * 0.75) * 18.0) * exp(-abs(rNorm - uPress * 0.75) * 4.2);
       vec2 dir = rNorm > 0.001 ? normalize(centeredNorm) : vec2(0.0);
-      ripplePx = dir * (ring * uPress * minDim * 0.045);
+      ripplePx = dir * (ring * uPress * minDim * 0.055);
     }
 
     vec2 targetPx = fragPx + magShiftPx + edgeBendPx + ripplePx;
 
-    // 4. Vivid optical prism RGB chromatic dispersion along the curved water meniscus
-    float dispPx = (1.8 + uPress * 2.4 + uStretch * 1.6) * (edge * edge);
+    // 4. Crisp RGB chromatic prism dispersion strictly at the curved water meniscus
+    float dispPx = (2.4 + uPress * 2.8 + uStretch * 1.8) * (edge * edge);
     vec2 dispVecPx = -normal * dispPx;
     float cR = sampleScreenPx(targetPx + dispVecPx * 1.15).r;
     float cG = sampleScreenPx(targetPx).g;
     float cB = sampleScreenPx(targetPx - dispVecPx * 1.25).b;
     vec3 col = vec3(cR, cG, cB);
 
-    // Subtle crystal clarity boost + delicate sapphire-water tint inside the bead
-    vec3 waterTint = uIsDark > 0.5
-      ? vec3(0.35, 0.62, 1.0)
-      : vec3(0.90, 0.95, 1.0);
-    col = mix(col, waterTint, (uIsDark > 0.5 ? 0.10 : 0.14) + uPress * 0.06);
+    // 5. ZERO milky white fill! Pure physical water-drop optics:
+    //    - Thin curved refractive rim contrast (makes transparent water unmistakably tangible!)
+    //    - Razor-sharp glossy specular arc strictly on the outer 5px top-left water meniscus
+    //    - Subtle sapphire-cyan caustic focus strictly along the outer bottom edge
+    float outerBand = smoothstep(rimThick * 0.36, 0.0, depthIn);
+    float fineRim = smoothstep(4.5, 0.5, depthIn);
+    float topLight = clamp(dot(-normal, normalize(vec2(-0.35, 1.0))), 0.0, 1.0);
+    float botLight = clamp(dot(-normal, normalize(vec2(0.22, -1.0))), 0.0, 1.0);
 
-    // 5. Fresnel glossy rim + curved top water crescent + bottom internal caustic bounce
-    float fresnel = smoothstep(0.48, 0.99, edge);
-    float topSpec = clamp(dot(-normal, normalize(vec2(-0.26, 1.0))), 0.0, 1.0);
-    float botCaustic = clamp(dot(-normal, normalize(vec2(0.18, -1.0))), 0.0, 1.0);
-
-    vec2 specCoord = vec2((localUv.x - 0.5) * 1.55, (localUv.y - 0.16) * 5.2);
-    float crescent = exp(-dot(specCoord, specCoord) * 2.6) * smoothstep(0.34, 0.04, localUv.y);
-
-    vec3 causticColor = uIsDark > 0.5 ? vec3(0.42, 0.76, 1.0) : vec3(0.22, 0.55, 1.0);
-    col += vec3(1.0) * fresnel * ((uIsDark > 0.5 ? 0.50 : 0.72) * topSpec + 0.12 + uPress * 0.20);
-    col += causticColor * fresnel * botCaustic * (0.28 + uPress * 0.24);
-    col += vec3(1.0) * crescent * ((uIsDark > 0.5 ? 0.32 : 0.50) + uPress * 0.18);
-
-    // Crisp specular surface-tension border ring
-    float hairline = smoothstep(-2.4, -0.3, dist);
-    col = mix(col, vec3(1.0), hairline * (uIsDark > 0.5 ? 0.38 : 0.68));
+    if (uIsDark > 0.5) {
+      col += vec3(1.0) * fineRim * (0.55 * topLight + 0.14 + uPress * 0.22);
+      col += vec3(0.35, 0.72, 1.0) * outerBand * botLight * (0.22 + uPress * 0.22);
+    } else {
+      // Realistic clear water bead on light surface:
+      // subtle dark-refraction rim shadow along the bottom/sides + pinpoint white specular top glint!
+      float darkContour = outerBand * (0.11 * botLight + 0.055 * (1.0 - topLight)) * (1.0 + uPress * 0.35);
+      col *= (1.0 - darkContour);
+      // Delicate sapphire-cyan chromatic caustic tint ONLY inside the thin lower refraction rim
+      vec3 causticRim = vec3(0.16, 0.48, 0.96);
+      col = mix(col, causticRim, outerBand * botLight * (0.09 + uPress * 0.10));
+      // Razor-thin pure white glossy highlight ONLY along the outermost 4px upper curve
+      col += vec3(1.0) * fineRim * (0.78 * pow(topLight, 2.2) + 0.18 * botLight + uPress * 0.15);
+    }
 
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
