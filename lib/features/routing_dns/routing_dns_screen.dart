@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -114,7 +116,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
             ),
             const SizedBox(height: 12),
 
-            // Quick Per-App & Chain Proxy Row
+            // Quick Per-App (Android) / Process Split (Windows) & Chain Proxy Row
             Row(
               children: [
                 Expanded(
@@ -122,25 +124,39 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
                     liquidGlass: liquidGlass,
                     borderRadius: 18,
                     padding: const EdgeInsets.all(14),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PerAppProxyScreen(),
-                      ),
-                    ),
+                    onTap: () {
+                      if (Platform.isAndroid) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PerAppProxyScreen(),
+                          ),
+                        );
+                      } else {
+                        _showDesktopProcessRuleSheet(context, ref);
+                      }
+                    },
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.apps_rounded, color: scheme.primary),
+                        Icon(
+                          Platform.isAndroid
+                              ? Icons.apps_rounded
+                              : Icons.terminal_rounded,
+                          color: scheme.primary,
+                        ),
                         const SizedBox(height: 8),
-                        const Text(
-                          '分应用代理',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        Text(
+                          Platform.isAndroid ? '分应用代理' : '按进程分流 (.exe)',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          routing.perAppConfig.mode == PerAppProxyMode.off
-                              ? '当前接管全部应用'
-                              : '已选 ${routing.perAppConfig.packages.length} 个应用',
+                          Platform.isAndroid
+                              ? (routing.perAppConfig.mode ==
+                                      PerAppProxyMode.off
+                                  ? '当前接管全部应用'
+                                  : '已选 ${routing.perAppConfig.packages.length} 个应用')
+                              : '已配置 ${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条进程规则',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -654,6 +670,128 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
             routing.copyWith(customRules: [...routing.customRules, newRule]),
           );
     }
+  }
+
+  Future<void> _showDesktopProcessRuleSheet(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    const presets = <(String, String)>[
+      ('Telegram.exe', 'Telegram 桌面版'),
+      ('Discord.exe', 'Discord 语音/社区'),
+      ('chrome.exe', 'Google Chrome'),
+      ('msedge.exe', 'Microsoft Edge'),
+      ('Code.exe', 'VS Code'),
+      ('Cursor.exe', 'Cursor IDE'),
+      ('steam.exe', 'Steam 客户端'),
+      ('git.exe', 'Git CLI'),
+    ];
+    final customCtrl = TextEditingController();
+    RuleActionType action = RuleActionType.proxy;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('按 Windows 进程名分流'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '点击下方常用进程或输入自定义 .exe 名称即可快速添加高优先级规则（配合 TUN 模式或本地入站生效）：',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                SegmentedButton<RuleActionType>(
+                  segments: const [
+                    ButtonSegment(
+                      value: RuleActionType.proxy,
+                      label: Text('走主代理'),
+                    ),
+                    ButtonSegment(
+                      value: RuleActionType.direct,
+                      label: Text('强制直连'),
+                    ),
+                    ButtonSegment(
+                      value: RuleActionType.reject,
+                      label: Text('阻断联网'),
+                    ),
+                  ],
+                  selected: {action},
+                  onSelectionChanged: (s) => setLocal(() => action = s.first),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final item in presets)
+                      ActionChip(
+                        label: Text('${item.$2} (${item.$1})'),
+                        onPressed: () async {
+                          final routing =
+                              ref.read(appStateProvider).data.routing;
+                          final rule = CustomRouteRule(
+                            id: generateId('proc'),
+                            matchType: RuleMatchType.processName,
+                            value: item.$1,
+                            action: action,
+                            remark: item.$2,
+                          );
+                          await ref
+                              .read(appStateProvider.notifier)
+                              .updateRouting(
+                                routing.copyWith(
+                                  customRules: [...routing.customRules, rule],
+                                ),
+                              );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: customCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '或输入其他进程名（如 qbittorrent.exe）',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('关闭'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final v = customCtrl.text.trim();
+                if (v.isEmpty) return;
+                final routing = ref.read(appStateProvider).data.routing;
+                final rule = CustomRouteRule(
+                  id: generateId('proc'),
+                  matchType: RuleMatchType.processName,
+                  value: v,
+                  action: action,
+                );
+                await ref.read(appStateProvider.notifier).updateRouting(
+                      routing.copyWith(
+                        customRules: [...routing.customRules, rule],
+                      ),
+                    );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('添加进程规则'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

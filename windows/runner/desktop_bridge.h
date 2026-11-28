@@ -1,0 +1,98 @@
+#ifndef RUNNER_DESKTOP_BRIDGE_H_
+#define RUNNER_DESKTOP_BRIDGE_H_
+
+#include <flutter/binary_messenger.h>
+#include <flutter/encodable_value.h>
+#include <flutter/method_channel.h>
+#include <windows.h>
+
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+class DesktopBridge {
+ public:
+  static constexpr UINT kWmTrayCallback = WM_APP + 101;
+  static constexpr UINT kWmWakeExistingWindow = WM_APP + 102;
+  static constexpr UINT kWmCoreProcessExited = WM_APP + 103;
+  static constexpr UINT kWmCoreLogLine = WM_APP + 104;
+  static constexpr int kHotkeyToggleProxyId = 9001;
+
+  DesktopBridge(HWND hwnd,
+                flutter::BinaryMessenger* messenger,
+                bool auto_connect_requested);
+  ~DesktopBridge();
+
+  void ShutdownCleanup();
+  bool close_to_tray() const { return close_to_tray_; }
+
+  bool HandleWindowMessage(HWND hwnd,
+                           UINT message,
+                           WPARAM wparam,
+                           LPARAM lparam,
+                           LRESULT* out_result);
+
+  void EnqueueCoreLogLine(const std::string& line);
+
+  static void CleanupResidualSystemProxyOnStartup();
+  static void ReleaseSingleInstanceMutex();
+  static void SetSingleInstanceMutex(HANDLE mutex_handle);
+
+ private:
+  struct ManagedProcess {
+    HANDLE process_handle = nullptr;
+    HANDLE job_handle = nullptr;
+    HANDLE stdout_read = nullptr;
+    DWORD pid = 0;
+  };
+
+  void RegisterMethodChannel();
+  void SetupTrayIcon();
+  void RemoveTrayIcon();
+  void UpdateTrayTooltip(const std::wstring& tooltip);
+  void ShowTrayContextMenu();
+  void RestoreMainWindow();
+  void NotifyDartEvent(const std::string& action, const std::string& payload);
+
+  // System Proxy (WinINet + Registry)
+  static bool EnableSystemProxyNative(const std::wstring& server,
+                                      const std::wstring& bypass);
+  static bool DisableSystemProxyNative();
+  static bool IsSystemProxyManagedByAxiom();
+
+  // UAC & Boot Auto-Start
+  static bool IsRunningAsAdminNative();
+  bool RelaunchAsAdminNative(const std::wstring& extra_args);
+  static bool IsAutoStartEnabledNative();
+  static bool SetAutoStartEnabledNative(bool enabled);
+
+  // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
+  bool StartHiddenProcess(const std::wstring& exe_path,
+                          const std::wstring& args,
+                          const std::wstring& work_dir,
+                          bool is_ephemeral,
+                          std::string* out_error);
+  void StopHiddenProcess(bool is_ephemeral);
+
+  HWND hwnd_;
+  flutter::BinaryMessenger* messenger_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+
+  bool auto_connect_requested_ = false;
+  bool close_to_tray_ = true;
+  bool is_connected_ = false;
+  std::string current_mode_ = "systemProxy";
+  bool tray_added_ = false;
+  bool hotkey_registered_ = false;
+  NOTIFYICONDATAW nid_{};
+
+  std::mutex proc_mutex_;
+  ManagedProcess main_core_{};
+  ManagedProcess ephemeral_core_{};
+
+  std::mutex log_queue_mutex_;
+  std::vector<std::string> pending_logs_;
+};
+
+#endif  // RUNNER_DESKTOP_BRIDGE_H_

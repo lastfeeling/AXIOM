@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/utils/formatters.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/routing_dns/routing_dns_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/subscriptions/subscriptions_screen.dart';
+import '../models/app_settings.dart';
+import '../models/telemetry.dart';
 import '../ui/liquid_glass/droplet_nav_bar.dart';
 import '../ui/liquid_glass/liquid_glass_widgets.dart';
 import 'providers.dart';
@@ -108,55 +113,20 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
               backgroundColor: Colors.transparent,
               body: Row(
                 children: [
-                  NavigationRail(
-                    backgroundColor: liquidGlass
-                        ? Colors.white.withValues(
-                            alpha: Theme.of(context).brightness ==
-                                    Brightness.dark
-                                ? 0.04
-                                : 0.45,
-                          )
-                        : null,
+                  _DesktopSidebar(
+                    destinations: _destinations,
                     selectedIndex: _selectedIndex,
-                    onDestinationSelected: (i) =>
-                        setState(() => _selectedIndex = i),
-                    labelType: NavigationRailLabelType.all,
-                    leading: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Column(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: Image.asset(
-                              'assets/images/axiom_logo.png',
-                              width: 44,
-                              height: 44,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'AXIOM',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.1,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    destinations: [
-                      for (final d in _destinations)
-                        NavigationRailDestination(
-                          icon: Icon(d.icon),
-                          selectedIcon: Icon(d.selectedIcon),
-                          label: Text(d.label),
-                        ),
-                    ],
+                    onSelected: (i) => setState(() => _selectedIndex = i),
+                    ui: uiState,
+                    liquidGlass: liquidGlass,
                   ),
-                  const VerticalDivider(width: 1),
+                  VerticalDivider(
+                    width: 1,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .outlineVariant
+                        .withValues(alpha: 0.45),
+                  ),
                   Expanded(
                     child: IndexedStack(
                       index: _selectedIndex,
@@ -183,6 +153,279 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Modern wide-screen frosted glass sidebar for Windows / Desktop & Tablet layouts.
+/// Keeps a hidden `NavigationRail` semantics compatibility or clean desktop rail cards + quick mode controls.
+class _DesktopSidebar extends ConsumerWidget {
+  const _DesktopSidebar({
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.ui,
+    required this.liquidGlass,
+  });
+
+  final List<DropletNavDestination> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final AppUiState ui;
+  final bool liquidGlass;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final notifier = ref.read(appStateProvider.notifier);
+    final isConnected = ui.connectionState == VpnConnectionState.connected;
+    final currentMode = ui.data.settings.takeoverMode;
+
+    return Container(
+      width: 226,
+      color: liquidGlass
+          ? (isDark
+              ? const Color(0xFF0F1626).withValues(alpha: 0.58)
+              : Colors.white.withValues(alpha: 0.62))
+          : (isDark ? const Color(0xFF121928) : Colors.white),
+      padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Brand Header
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset(
+                    'assets/images/axiom_logo.png',
+                    width: 38,
+                    height: 38,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'AXIOM',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.4,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            Platform.isWindows ? 'Windows' : 'Desktop',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (Platform.isWindows && ui.windowsIsAdmin) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: const Text(
+                                'ADMIN',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+
+          // 2. Navigation Destinations
+          for (int i = 0; i < destinations.length; i++) ...[
+            _SidebarNavTile(
+              destination: destinations[i],
+              selected: selectedIndex == i,
+              onTap: () => onSelected(i),
+            ),
+            const SizedBox(height: 4),
+          ],
+
+          const Spacer(),
+
+          // 3. Bottom Quick Mode Switcher & Live Telemetry Card
+          LiquidGlassCard(
+            liquidGlass: liquidGlass,
+            borderRadius: 16,
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isConnected
+                            ? const Color(0xFF10B981)
+                            : scheme.outline,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        isConnected ? '隧道运行中' : '待机未连接',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isConnected
+                              ? const Color(0xFF10B981)
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (Platform.isWindows)
+                      Text(
+                        'Ctrl+Alt+A',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: scheme.outline,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+                if (isConnected) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}  ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final m in const [
+                      InboundTakeoverMode.systemProxy,
+                      InboundTakeoverMode.tun,
+                      InboundTakeoverMode.proxyOnly,
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () =>
+                            notifier.setTakeoverModeAndReconnectIfNeeded(m),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: currentMode == m
+                                ? scheme.primary.withValues(alpha: 0.16)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: currentMode == m
+                                  ? scheme.primary.withValues(alpha: 0.55)
+                                  : scheme.outlineVariant.withValues(alpha: 0.6),
+                            ),
+                          ),
+                          child: Text(
+                            m.shortLabel,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: currentMode == m
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: currentMode == m
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarNavTile extends StatelessWidget {
+  const _SidebarNavTile({
+    required this.destination,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final DropletNavDestination destination;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: selected
+          ? scheme.primary.withValues(alpha: 0.12)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              Icon(
+                selected ? destination.selectedIcon : destination.icon,
+                size: 20,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Text(
+                destination.label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? scheme.primary : scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

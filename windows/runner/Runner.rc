@@ -94,7 +94,7 @@ BEGIN
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "AXIOM" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 AXIOM. All rights reserved." "\0"
-            VALUE "OriginalFilename", "mifan.exe" "\0"
+            VALUE "OriginalFilename", "AXIOM.exe" "\0"
             VALUE "ProductName", "AXIOM" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

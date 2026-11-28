@@ -3,28 +3,41 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import 'proxy_core_adapter.dart';
+import 'windows_desktop_bridge.dart';
+
+/// Thrown on Windows when TUN takeover mode is requested while running without Administrator privileges.
+class WindowsUacRequiredException implements Exception {
+  const WindowsUacRequiredException();
+  @override
+  String toString() => 'Windows TUN 虚拟网卡模式需要管理员权限 (UAC)';
+}
 
 /// Bridges Flutter to `sing-box` across platforms:
 /// - Android: MethodChannel/EventChannel -> `MifanVpnService` + `libbox.aar`
-/// - Windows/macOS/Linux: Local `sing-box` process manager (Phase 2 adds WinINet system proxy + UAC TUN)
+/// - Windows: Native Win32 `DesktopBridge` (`CREATE_NO_WINDOW` + `JobObject` + WinINet System Proxy + UAC TUN)
+/// - macOS/Linux/Test fallback: Dart `Process.start`
 class SingBoxCoreAdapter implements ProxyCoreAdapter {
-  SingBoxCoreAdapter({this.desktopBinaryPath});
+  SingBoxCoreAdapter({this.desktopBinaryPath, this.ephemeralInstance = false});
 
   static const _methodChannel = MethodChannel('app.mifan.client/vpn_control');
   static const _statusChannel = EventChannel('app.mifan.client/vpn_status');
 
   final String? desktopBinaryPath;
+  final bool ephemeralInstance;
 
   final _stateController = StreamController<VpnConnectionState>.broadcast();
   final _logController = StreamController<CoreLogEntry>.broadcast();
 
   VpnConnectionState _currentState = VpnConnectionState.disconnected;
   StreamSubscription<dynamic>? _androidEventSub;
+  StreamSubscription<DesktopNativeEvent>? _windowsEventSub;
   Process? _desktopProcess;
+  bool _usingNativeWindowsRunner = false;
 
   @override
   CoreEngineType get engineType => CoreEngineType.singBox;
@@ -34,7 +47,10 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
   @override
   bool get isAvailableOnCurrentPlatform =>
-      Platform.isAndroid || Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+      Platform.isAndroid ||
+      Platform.isWindows ||
+      Platform.isMacOS ||
+      Platform.isLinux;
 
   @override
   Stream<VpnConnectionState> get stateStream => _stateController.stream;
@@ -134,20 +150,98 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
   Future<void> _startDesktopProcess(CoreStartRequest request) async {
     await stop();
-    final exe = _resolveDesktopSingBoxBinary();
+
+    // On Windows with native runner, TUN mode requires Administrator token
+    if (!ephemeralInstance &&
+        Platform.isWindows &&
+        WindowsDesktopBridge.isNativeAvailable &&
+        request.takeoverMode == InboundTakeoverMode.tun) {
+      final isAdmin = await WindowsDesktopBridge.isRunningAsAdmin();
+      if (!isAdmin) {
+        _emitState(VpnConnectionState.disconnected);
+        throw const WindowsUacRequiredException();
+      }
+    }
+
+    final exe = resolveDesktopBinary('sing-box', customPath: desktopBinaryPath);
     if (exe == null) {
       _emitState(VpnConnectionState.error);
       throw StateError(
-        '未找到 sing-box 可执行文件，请运行 scripts/fetch_assets.ps1 下载',
+        '未找到 sing-box 可执行文件，请确保 sing-box.exe 位于程序目录或运行 scripts/fetch_assets.ps1',
       );
     }
 
-    final tmpDir = Directory.systemTemp.createTempSync('mifan_core_');
-    final cfgFile = File('${tmpDir.path}${Platform.pathSeparator}config.json');
+    Directory runtimeDir;
+    try {
+      final support = await getApplicationSupportDirectory();
+      runtimeDir = Directory(
+        '${support.path}${Platform.pathSeparator}${ephemeralInstance ? 'ephemeral_test' : 'runtime'}',
+      )..createSync(recursive: true);
+    } catch (_) {
+      runtimeDir = Directory.systemTemp.createTempSync('axiom_core_');
+    }
+
+    final cfgFile =
+        File('${runtimeDir.path}${Platform.pathSeparator}config.json');
     await cfgFile.writeAsString(request.configJson, flush: true);
 
+    // Prefer native Win32 hidden JobObject process runner when available (ZERO console flash!)
+    if (Platform.isWindows && WindowsDesktopBridge.isNativeAvailable) {
+      if (!ephemeralInstance) {
+        _windowsEventSub ??= WindowsDesktopBridge.events.listen((ev) {
+          if (ev.action == 'coreLog' && ev.payload.isNotEmpty) {
+            final low = ev.payload.toLowerCase();
+            final lv = low.contains('error') || low.contains('fatal')
+                ? 'error'
+                : (low.contains('warn') ? 'warn' : 'info');
+            _emitLog(lv, ev.payload);
+          } else if (ev.action == 'coreExited') {
+            _usingNativeWindowsRunner = false;
+            _emitLog('warn', 'sing-box 内核已退出 (code=${ev.payload})');
+            _emitState(VpnConnectionState.disconnected);
+          }
+        });
+      }
+
+      _emitLog('info', '启动 Windows sing-box 内核: $exe (${request.takeoverMode.shortLabel})');
+      final res = await WindowsDesktopBridge.startCoreProcess(
+        exePath: exe,
+        args: 'run -c "${cfgFile.path}" -D "${runtimeDir.path}"',
+        workingDir: runtimeDir.path,
+        ephemeral: ephemeralInstance,
+      );
+      if (!res.ok) {
+        _emitState(VpnConnectionState.error);
+        throw StateError('启动 sing-box.exe 失败: ${res.error}');
+      }
+      _usingNativeWindowsRunner = true;
+
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (!ephemeralInstance) {
+        if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
+          final proxyOk = await WindowsDesktopBridge.enableSystemProxy(
+            port: request.mixedPort,
+          );
+          _emitLog(
+            proxyOk ? 'info' : 'warn',
+            proxyOk
+                ? '已启用 Windows 系统代理 -> 127.0.0.1:${request.mixedPort}'
+                : '设置 Windows 系统代理未成功，请检查系统权限',
+          );
+        } else {
+          await WindowsDesktopBridge.disableSystemProxy();
+        }
+      }
+      _emitState(VpnConnectionState.connected);
+      return;
+    }
+
+    // Fallback for macOS / Linux / headless VM tests
     _emitLog('info', '启动桌面 sing-box 内核: $exe');
-    final proc = await Process.start(exe, ['run', '-c', cfgFile.path]);
+    final proc = await Process.start(
+      exe,
+      ['run', '-c', cfgFile.path, '-D', runtimeDir.path],
+    );
     _desktopProcess = proc;
 
     proc.stdout
@@ -173,11 +267,16 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     }
   }
 
-  String? _resolveDesktopSingBoxBinary() {
+  static String? resolveDesktopBinary(String baseName, {String? customPath}) {
+    final ext = Platform.isWindows ? '.exe' : '';
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final sep = Platform.pathSeparator;
     final candidates = <String>[
-      ?desktopBinaryPath,
-      '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}sing-box${Platform.isWindows ? '.exe' : ''}',
-      'tools${Platform.pathSeparator}sing-box${Platform.pathSeparator}sing-box${Platform.isWindows ? '.exe' : ''}',
+      ?customPath,
+      '$exeDir$sep$baseName$ext',
+      '$exeDir${sep}cores$sep$baseName$ext',
+      'tools$sep$baseName$sep$baseName$ext',
+      'tools${sep}cores$sep$baseName$ext',
     ];
     for (final path in candidates) {
       if (File(path).existsSync()) return path;
@@ -195,6 +294,13 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         _emitLog('warn', '停止 VPN 通道提示: $e');
       }
     } else {
+      if (!ephemeralInstance && Platform.isWindows) {
+        await WindowsDesktopBridge.disableSystemProxy();
+      }
+      if (_usingNativeWindowsRunner) {
+        _usingNativeWindowsRunner = false;
+        await WindowsDesktopBridge.stopCoreProcess(ephemeral: ephemeralInstance);
+      }
       final proc = _desktopProcess;
       _desktopProcess = null;
       if (proc != null) {
@@ -229,7 +335,6 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     return _currentState;
   }
 
-  /// Android-only helper: queries installed applications for Per-App Proxy UI.
   static Future<List<InstalledAppInfo>> queryAndroidInstalledApps({
     bool includeSystemApps = true,
   }) async {
@@ -245,7 +350,6 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         .toList();
   }
 
-  /// Android-only helper: updates live speed text & node name in the persistent VPN notification.
   static Future<void> updateAndroidNotificationTraffic({
     required String speedText,
     required String totalText,
@@ -261,7 +365,6 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     } catch (_) {}
   }
 
-  /// Android-only helper: updates the active node name in the persistent notification immediately.
   static Future<void> updateAndroidActiveNodeName(String nodeDisplayName) async {
     if (!Platform.isAndroid) return;
     try {
@@ -271,7 +374,6 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     } catch (_) {}
   }
 
-  /// Android-only helper: runs a TUN-free user-space sing-box instance for disconnected HTTP 204 URLTest.
   static Future<bool> startAndroidEphemeralCore(String configJson) async {
     if (!Platform.isAndroid) return false;
     try {
@@ -292,7 +394,6 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     } catch (_) {}
   }
 
-  /// Android-only helper: checks if `libbox.aar` native library is embedded in the APK.
   static Future<bool> isAndroidLibboxAvailable() async {
     if (!Platform.isAndroid) return false;
     try {
@@ -306,42 +407,93 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   @override
   Future<void> dispose() async {
     await _androidEventSub?.cancel();
+    await _windowsEventSub?.cancel();
     await _stateController.close();
     await _logController.close();
   }
 }
 
-/// Phase 2 Desktop placeholder adapter demonstrating multi-core pluggability.
-class FutureDesktopCoreAdapter implements ProxyCoreAdapter {
-  FutureDesktopCoreAdapter(this.engineType);
+/// Phase 2 Desktop pluggable external core adapter (`mihomo.exe` / `xray.exe`).
+/// Demonstrates multi-core architecture: users can drop `mihomo.exe` or `xray.exe` into `cores/`.
+class DesktopExternalCoreAdapter implements ProxyCoreAdapter {
+  DesktopExternalCoreAdapter(this.engineType);
 
   @override
   final CoreEngineType engineType;
+
+  final _stateController = StreamController<VpnConnectionState>.broadcast();
+  final _logController = StreamController<CoreLogEntry>.broadcast();
+  VpnConnectionState _state = VpnConnectionState.disconnected;
+
+  String get _binaryBaseName =>
+      engineType == CoreEngineType.mihomo ? 'mihomo' : 'xray';
 
   @override
   String get displayName => engineType.displayName;
 
   @override
-  bool get isAvailableOnCurrentPlatform => false;
+  bool get isAvailableOnCurrentPlatform =>
+      !Platform.isAndroid &&
+      !Platform.isIOS &&
+      SingBoxCoreAdapter.resolveDesktopBinary(_binaryBaseName) != null;
 
   @override
-  Stream<VpnConnectionState> get stateStream => const Stream.empty();
+  Stream<VpnConnectionState> get stateStream => _stateController.stream;
 
   @override
-  Stream<CoreLogEntry> get bootstrapLogStream => const Stream.empty();
+  Stream<CoreLogEntry> get bootstrapLogStream => _logController.stream;
 
   @override
-  Future<void> start(CoreStartRequest request) {
-    throw UnsupportedError('$displayName 将在 Phase 2 Windows 桌面端阶段接入，请先使用 sing-box 内核');
+  Future<void> start(CoreStartRequest request) async {
+    final exe = SingBoxCoreAdapter.resolveDesktopBinary(_binaryBaseName);
+    if (exe == null) {
+      throw StateError(
+        '未检测到 $_binaryBaseName.exe，请将其放入程序目录的 cores/ 文件夹，或切换回内置 sing-box 内核',
+      );
+    }
+    _state = VpnConnectionState.connecting;
+    _stateController.add(_state);
+
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory('${support.path}${Platform.pathSeparator}ext_core')
+      ..createSync(recursive: true);
+    final cfgPath = '${dir.path}${Platform.pathSeparator}config.json';
+    await File(cfgPath).writeAsString(request.configJson, flush: true);
+
+    final args = engineType == CoreEngineType.mihomo
+        ? '-d "${dir.path}" -f "$cfgPath"'
+        : 'run -c "$cfgPath"';
+    final res = await WindowsDesktopBridge.startCoreProcess(
+      exePath: exe,
+      args: args,
+      workingDir: dir.path,
+    );
+    if (!res.ok) {
+      _state = VpnConnectionState.error;
+      _stateController.add(_state);
+      throw StateError('启动 $_binaryBaseName 失败: ${res.error}');
+    }
+    if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
+      await WindowsDesktopBridge.enableSystemProxy(port: request.mixedPort);
+    }
+    _state = VpnConnectionState.connected;
+    _stateController.add(_state);
   }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    await WindowsDesktopBridge.disableSystemProxy();
+    await WindowsDesktopBridge.stopCoreProcess();
+    _state = VpnConnectionState.disconnected;
+    if (!_stateController.isClosed) _stateController.add(_state);
+  }
 
   @override
-  Future<VpnConnectionState> queryStatus() async =>
-      VpnConnectionState.disconnected;
+  Future<VpnConnectionState> queryStatus() async => _state;
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    await _stateController.close();
+    await _logController.close();
+  }
 }

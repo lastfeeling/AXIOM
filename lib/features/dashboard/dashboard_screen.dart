@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/parser/profile_structure_parser.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
 import '../../models/routing_config.dart';
@@ -181,8 +184,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   }
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
+            itemBuilder: (_) => [
+              const PopupMenuItem(
                 value: 'clipboard',
                 child: ListTile(
                   dense: true,
@@ -191,16 +194,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   title: Text('从剪贴板一键导入'),
                 ),
               ),
-              PopupMenuItem(
-                value: 'qr',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.qr_code_scanner_rounded),
-                  title: Text('扫描二维码 / 相册识图'),
+              if (Platform.isAndroid || Platform.isIOS)
+                const PopupMenuItem(
+                  value: 'qr',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.qr_code_scanner_rounded),
+                    title: Text('扫描二维码 / 相册识图'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: 'subs',
                 child: ListTile(
                   dense: true,
@@ -209,7 +213,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   title: Text('管理远程订阅 / 配置档'),
                 ),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: 'manual',
                 child: ListTile(
                   dense: true,
@@ -218,7 +222,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   title: Text('手动新建节点'),
                 ),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: 'paste_full',
                 child: ListTile(
                   dense: true,
@@ -227,7 +231,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   title: Text('导入 Clash YAML / sing-box JSON'),
                 ),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: 'chain',
                 child: ListTile(
                   dense: true,
@@ -846,11 +850,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     icon: const Icon(Icons.content_paste_go_rounded),
                     label: const Text('剪贴板导入'),
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openQrScanner(context),
-                    icon: const Icon(Icons.qr_code_scanner_rounded),
-                    label: const Text('扫码导入'),
-                  ),
+                  if (Platform.isAndroid || Platform.isIOS)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _openQrScanner(context),
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('扫码导入'),
+                    )
+                  else
+                    FilledButton.tonalIcon(
+                      onPressed: () => _openRawTextImportDialog(context),
+                      icon: const Icon(Icons.data_object_rounded),
+                      label: const Text('粘贴配置 / 订阅'),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () => _openNodeEditor(context, null),
                     icon: const Icon(Icons.add_rounded),
@@ -865,6 +876,40 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
 
     final selectedId = ui.activeNode?.id;
+    final isDesktopGrid = MediaQuery.sizeOf(context).width >= 960;
+    if (isDesktopGrid) {
+      return SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        sliver: SliverGrid.builder(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 480,
+            mainAxisExtent: 74,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 10,
+          ),
+          itemCount: nodes.length,
+          itemBuilder: (context, idx) {
+            final node = nodes[idx];
+            return _NodeGlassCard(
+              node: node,
+              relayNode: node.detourNodeId != null
+                  ? allNodesById[node.detourNodeId]
+                  : null,
+              selected: node.id == selectedId,
+              liquidGlass: liquidGlass,
+              onSelect: () {
+                HapticFeedback.selectionClick();
+                notifier.selectNode(node.id);
+              },
+              onEdit: () => _openNodeEditor(context, node),
+              onShare: () => _showQrShare(context, node),
+              onDelete: () => notifier.deleteNode(node.id),
+            );
+          },
+        ),
+      );
+    }
+
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       sliver: SliverList.separated(
@@ -1104,6 +1149,43 @@ class _HeroConnectionCard extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    if (!Platform.isAndroid && !Platform.isIOS) ...[
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: () {
+                          const modes = [
+                            InboundTakeoverMode.systemProxy,
+                            InboundTakeoverMode.tun,
+                            InboundTakeoverMode.proxyOnly,
+                          ];
+                          final nextMode = modes[
+                              (modes.indexOf(ui.data.settings.takeoverMode) +
+                                      1) %
+                                  modes.length];
+                          notifier.setTakeoverModeAndReconnectIfNeeded(
+                            nextMode,
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.tertiary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            ui.data.settings.takeoverMode.shortLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.tertiary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),

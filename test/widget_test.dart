@@ -208,8 +208,8 @@ rules:
     expect(tgRule['outbound'], 'Telegram');
   });
 
-  testWidgets('adapts to NavigationRail on wide screens', (tester) async {
-    tester.view.physicalSize = const Size(1100, 760);
+  testWidgets('adapts to Desktop Glass Sidebar on wide screens', (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
@@ -223,8 +223,9 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(DropletLiquidGlassNavBar), findsNothing);
+    expect(find.text('系统代理'), findsAtLeastNWidgets(1));
+    expect(find.text('TUN 网卡'), findsAtLeastNWidgets(1));
   });
 
   test('AppRepository persists liquidGlassEnabled and selectedGroupOverrides', () async {

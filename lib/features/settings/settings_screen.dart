@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/adapter/singbox_adapter.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
@@ -160,6 +161,108 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
 
+              // 2.5 Windows Desktop System Integration (Tray, UAC TUN, Boot Auto-Start, Hotkey)
+              if (Platform.isWindows) ...[
+                LiquidGlassCard(
+                  liquidGlass: liquidGlass,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Windows 桌面与系统集成',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: (ui.windowsIsAdmin
+                                      ? const Color(0xFF10B981)
+                                      : Theme.of(context).colorScheme.primary)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              ui.windowsIsAdmin ? '管理员权限 (TUN 就绪)' : '标准用户权限',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: ui.windowsIsAdmin
+                                    ? const Color(0xFF10B981)
+                                    : Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('关闭主窗口时最小化到系统托盘'),
+                        subtitle: const Text('后台保持代理运行，可通过右下角托盘图标唤醒或右键切换'),
+                        value: settings.closeToTray,
+                        onChanged: (v) => notifier.updateSettings(
+                          settings.copyWith(closeToTray: v),
+                        ),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('开机自动启动 AXIOM'),
+                        subtitle: const Text('写入当前用户启动项，无需后台系统服务'),
+                        value: ui.windowsAutoStart,
+                        onChanged: notifier.setWindowsAutoStart,
+                      ),
+                      const ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.keyboard_command_key_rounded),
+                        title: Text('全局快捷键'),
+                        subtitle: Text('按 Ctrl + Alt + A 可在任意窗口一键连接 / 断开代理'),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          if (!ui.windowsIsAdmin)
+                            FilledButton.tonalIcon(
+                              onPressed: notifier.relaunchWindowsAsAdmin,
+                              icon: const Icon(
+                                Icons.admin_panel_settings_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('以管理员身份重启 (用于 TUN 模式)'),
+                            ),
+                          OutlinedButton.icon(
+                            onPressed: notifier.exitWindowsAppCleanly,
+                            icon: Icon(
+                              Icons.power_settings_new_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                            label: Text(
+                              '断开并彻底退出 AXIOM',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
               // 3. Multi-Core Engine Selection
               LiquidGlassCard(
                 liquidGlass: liquidGlass,
@@ -193,7 +296,7 @@ class SettingsScreen extends ConsumerWidget {
                     RadioGroup<CoreEngineType>(
                       groupValue: settings.activeCore,
                       onChanged: (v) {
-                        if (v == CoreEngineType.singBox) {
+                        if (v != null) {
                           notifier.updateSettings(
                             settings.copyWith(activeCore: v),
                           );
@@ -202,11 +305,31 @@ class SettingsScreen extends ConsumerWidget {
                       child: Column(
                         children: [
                           for (final core in CoreEngineType.values)
-                            RadioListTile<CoreEngineType>(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(core.displayName),
-                              value: core,
-                              enabled: core == CoreEngineType.singBox,
+                            Builder(
+                              builder: (context) {
+                                final canUse = core == CoreEngineType.singBox ||
+                                    (Platform.isWindows &&
+                                        SingBoxCoreAdapter.resolveDesktopBinary(
+                                              core == CoreEngineType.mihomo
+                                                  ? 'mihomo'
+                                                  : 'xray',
+                                            ) !=
+                                            null);
+                                return RadioListTile<CoreEngineType>(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(core.displayName),
+                                  subtitle: (!Platform.isAndroid &&
+                                          core != CoreEngineType.singBox &&
+                                          !canUse)
+                                      ? Text(
+                                          '将 ${core == CoreEngineType.mihomo ? 'mihomo.exe' : 'xray.exe'} 放入程序目录 cores/ 文件夹后即可启用',
+                                          style: const TextStyle(fontSize: 11.5),
+                                        )
+                                      : null,
+                                  value: core,
+                                  enabled: canUse,
+                                );
+                              },
                             ),
                         ],
                       ),

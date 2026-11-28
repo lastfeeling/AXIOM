@@ -25,11 +25,16 @@ class AppDataSnapshot {
       name: '默认分组',
       orderIndex: 0,
     );
-    return const AppDataSnapshot(
-      groups: [defaultGroup],
-      nodes: [],
-      routing: RoutingAndDnsConfig(),
-      settings: AppSettings(selectedGroupId: 'default'),
+    return AppDataSnapshot(
+      groups: const [defaultGroup],
+      nodes: const [],
+      routing: const RoutingAndDnsConfig(),
+      settings: AppSettings(
+        selectedGroupId: 'default',
+        takeoverMode: Platform.isWindows
+            ? InboundTakeoverMode.systemProxy
+            : InboundTakeoverMode.tun,
+      ),
     );
   }
 

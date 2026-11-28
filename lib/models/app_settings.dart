@@ -7,8 +7,8 @@ enum CoreEngineType {
 
   String get displayName => switch (this) {
         CoreEngineType.singBox => 'sing-box (主力全协议内核)',
-        CoreEngineType.xray => 'Xray-core (Phase 2 桌面扩展)',
-        CoreEngineType.mihomo => 'Mihomo (Phase 2 桌面扩展)',
+        CoreEngineType.xray => 'Xray-core (桌面扩展内核)',
+        CoreEngineType.mihomo => 'Mihomo / Clash Meta (桌面扩展内核)',
       };
 
   static CoreEngineType fromString(String? value) {
@@ -28,6 +28,12 @@ enum InboundTakeoverMode {
         InboundTakeoverMode.tun => 'VPN / TUN 虚拟网卡',
         InboundTakeoverMode.systemProxy => '系统代理（HTTP/SOCKS）',
         InboundTakeoverMode.proxyOnly => '仅本地代理端口',
+      };
+
+  String get shortLabel => switch (this) {
+        InboundTakeoverMode.tun => 'TUN 网卡',
+        InboundTakeoverMode.systemProxy => '系统代理',
+        InboundTakeoverMode.proxyOnly => '仅本地端口',
       };
 
   static InboundTakeoverMode fromString(String? value) {
@@ -93,6 +99,7 @@ class AppSettings {
     this.urlTestConcurrency = 12,
     this.themePreference = ThemePreference.system,
     this.liquidGlassEnabled = true,
+    this.closeToTray = true,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.logLevel = 'info',
@@ -111,6 +118,7 @@ class AppSettings {
   final int urlTestConcurrency;
   final ThemePreference themePreference;
   final bool liquidGlassEnabled;
+  final bool closeToTray;
   final String selectedGroupId;
   final String? selectedNodeId;
   final String logLevel;
@@ -129,6 +137,7 @@ class AppSettings {
     int? urlTestConcurrency,
     ThemePreference? themePreference,
     bool? liquidGlassEnabled,
+    bool? closeToTray,
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
@@ -148,6 +157,7 @@ class AppSettings {
       urlTestConcurrency: urlTestConcurrency ?? this.urlTestConcurrency,
       themePreference: themePreference ?? this.themePreference,
       liquidGlassEnabled: liquidGlassEnabled ?? this.liquidGlassEnabled,
+      closeToTray: closeToTray ?? this.closeToTray,
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
@@ -169,6 +179,7 @@ class AppSettings {
         'urlTestConcurrency': urlTestConcurrency,
         'themePreference': themePreference.name,
         'liquidGlassEnabled': liquidGlassEnabled,
+        'closeToTray': closeToTray,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
         'logLevel': logLevel,
@@ -192,6 +203,7 @@ class AppSettings {
       themePreference:
           ThemePreference.fromString(json['themePreference']?.toString()),
       liquidGlassEnabled: json['liquidGlassEnabled'] != false,
+      closeToTray: json['closeToTray'] != false,
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
       logLevel: json['logLevel']?.toString() ?? 'info',

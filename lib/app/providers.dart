@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/adapter/proxy_core_adapter.dart';
 import '../core/adapter/singbox_adapter.dart';
+import '../core/adapter/windows_desktop_bridge.dart';
 import '../core/clash_api/clash_api_client.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
@@ -35,6 +36,8 @@ class AppUiState {
     this.lastError,
     this.lastCompiledConfigJson,
     this.androidLibboxAvailable = false,
+    this.windowsIsAdmin = false,
+    this.windowsAutoStart = false,
   });
 
   final AppDataSnapshot data;
@@ -49,6 +52,8 @@ class AppUiState {
   final String? lastError;
   final String? lastCompiledConfigJson;
   final bool androidLibboxAvailable;
+  final bool windowsIsAdmin;
+  final bool windowsAutoStart;
 
   SubscriptionGroup get activeGroup {
     return data.groups.firstWhere(
@@ -132,6 +137,8 @@ class AppUiState {
     bool clearError = false,
     String? lastCompiledConfigJson,
     bool? androidLibboxAvailable,
+    bool? windowsIsAdmin,
+    bool? windowsAutoStart,
   }) {
     return AppUiState(
       data: data ?? this.data,
@@ -149,6 +156,8 @@ class AppUiState {
           lastCompiledConfigJson ?? this.lastCompiledConfigJson,
       androidLibboxAvailable:
           androidLibboxAvailable ?? this.androidLibboxAvailable,
+      windowsIsAdmin: windowsIsAdmin ?? this.windowsIsAdmin,
+      windowsAutoStart: windowsAutoStart ?? this.windowsAutoStart,
     );
   }
 }
@@ -168,6 +177,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   StreamSubscription<CoreLogEntry>? _coreLogSub;
   StreamSubscription<({List<ActiveConnection> connections, int totalUp, int totalDown})>?
       _connSub;
+  StreamSubscription<DesktopNativeEvent>? _desktopEventSub;
 
   @override
   AppUiState build() {
@@ -189,18 +199,69 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final libboxOk = await SingBoxCoreAdapter.isAndroidLibboxAvailable();
     final initialVpnState = await _coreAdapter!.queryStatus();
 
+    var winAdmin = false;
+    var winAutoStart = false;
+    var shouldAutoConnect = false;
+    if (Platform.isWindows) {
+      final desktopInit = await WindowsDesktopBridge.getInitialDesktopState();
+      winAdmin = desktopInit.isAdmin;
+      winAutoStart = desktopInit.autoStart;
+      shouldAutoConnect = desktopInit.autoConnect;
+      await WindowsDesktopBridge.setCloseToTray(loaded.settings.closeToTray);
+      _attachWindowsDesktopEvents();
+    }
+
     state = state.copyWith(
       data: loaded,
       initialized: true,
       connectionState: initialVpnState,
       androidLibboxAvailable: libboxOk,
+      windowsIsAdmin: winAdmin,
+      windowsAutoStart: winAutoStart,
+    );
+    _syncWindowsTray();
+
+    if (shouldAutoConnect) {
+      unawaited(connect());
+    }
+  }
+
+  void _attachWindowsDesktopEvents() {
+    _desktopEventSub?.cancel();
+    _desktopEventSub = WindowsDesktopBridge.events.listen((ev) async {
+      switch (ev.action) {
+        case 'toggleConnect':
+          await toggleConnect();
+        case 'setMode':
+          final mode = InboundTakeoverMode.fromString(ev.payload);
+          await setTakeoverModeAndReconnectIfNeeded(mode);
+        case 'requestExit':
+          await exitWindowsAppCleanly();
+      }
+    });
+  }
+
+  void _syncWindowsTray({String? speedLine}) {
+    if (!Platform.isWindows) return;
+    final connected = state.connectionState == VpnConnectionState.connected;
+    final mode = state.data.settings.takeoverMode;
+    final node = state.activeDisplayNodeName;
+    final tip = connected
+        ? 'AXIOM · ${mode.shortLabel}: $node${speedLine != null ? '\n$speedLine' : ''}'
+        : 'AXIOM · 未连接 (${mode.shortLabel})';
+    unawaited(
+      WindowsDesktopBridge.updateTrayStatus(
+        connected: connected,
+        mode: mode.name,
+        tooltip: tip,
+      ),
     );
   }
 
   ProxyCoreAdapter _createCoreAdapter(CoreEngineType engine) => switch (engine) {
         CoreEngineType.singBox => SingBoxCoreAdapter(),
-        CoreEngineType.xray => FutureDesktopCoreAdapter(CoreEngineType.xray),
-        CoreEngineType.mihomo => FutureDesktopCoreAdapter(CoreEngineType.mihomo),
+        CoreEngineType.xray => DesktopExternalCoreAdapter(CoreEngineType.xray),
+        CoreEngineType.mihomo => DesktopExternalCoreAdapter(CoreEngineType.mihomo),
       };
 
   void _attachCoreStreams() {
@@ -339,7 +400,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
         port: compiled.clashApiPort,
         secret: compiled.clashSecret,
       );
+      _syncWindowsTray();
       unawaited(_attachTelemetryStreams());
+    } on WindowsUacRequiredException {
+      _appendLog(
+        CoreLogEntry(
+          timestamp: DateTime.now(),
+          level: 'warn',
+          message: 'TUN 虚拟网卡需要管理员权限，正在请求 Windows UAC 提权重启...',
+        ),
+      );
+      final relaunched = await WindowsDesktopBridge.relaunchAsAdmin();
+      if (!relaunched) {
+        state = state.copyWith(
+          connectionState: VpnConnectionState.disconnected,
+          lastError: '已取消 UAC 管理员授权；您也可以切换为免管理员的「系统代理」模式直接连接',
+        );
+      }
     } catch (e) {
       state = state.copyWith(
         connectionState: VpnConnectionState.error,
@@ -364,6 +441,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       connections: const [],
       proxyGroups: const [],
     );
+    _syncWindowsTray();
   }
 
   Future<void> _attachTelemetryStreams() async {
@@ -409,12 +487,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
           downBytesPerSec: pair.$2,
         );
         state = state.copyWith(traffic: next);
+        final speedStr =
+            '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}';
         SingBoxCoreAdapter.updateAndroidNotificationTraffic(
-          speedText: '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}',
+          speedText: speedStr,
           totalText:
               '累计 ↑${formatBytes(next.totalUpBytes)} ↓${formatBytes(next.totalDownBytes)}',
           nodeDisplayName: state.activeDisplayNodeName,
         );
+        _syncWindowsTray(speedLine: speedStr);
       },
       onError: (_) {},
     );
@@ -1005,9 +1086,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
         }
       }
 
-      // Case 3: Disconnected on Desktop -> spawn ephemeral sing-box binary
+      // Case 3: Disconnected on Desktop -> spawn ephemeral hidden sing-box binary
       if (!Platform.isAndroid) {
-        final ephemeral = SingBoxCoreAdapter();
+        final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
         try {
           await ephemeral.start(
             CoreStartRequest(
@@ -1086,13 +1167,52 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> updateSettings(AppSettings settings) async {
     final engineChanged = settings.activeCore != state.data.settings.activeCore;
+    final closeTrayChanged =
+        settings.closeToTray != state.data.settings.closeToTray;
     await _persist(state.data.copyWith(settings: settings));
+    if (Platform.isWindows && closeTrayChanged) {
+      await WindowsDesktopBridge.setCloseToTray(settings.closeToTray);
+    }
+    _syncWindowsTray();
     if (engineChanged) {
       await disconnect();
       await _coreAdapter?.dispose();
       _coreAdapter = _createCoreAdapter(settings.activeCore);
       _attachCoreStreams();
     }
+  }
+
+  Future<void> setTakeoverModeAndReconnectIfNeeded(
+    InboundTakeoverMode mode,
+  ) async {
+    if (state.data.settings.takeoverMode == mode) return;
+    final wasConnected = state.connectionState.isActive;
+    await updateSettings(state.data.settings.copyWith(takeoverMode: mode));
+    if (wasConnected) {
+      await disconnect();
+      await connect();
+    }
+  }
+
+  Future<void> setWindowsAutoStart(bool enabled) async {
+    final ok = await WindowsDesktopBridge.setAutoStart(enabled);
+    if (ok) {
+      state = state.copyWith(windowsAutoStart: enabled);
+    }
+  }
+
+  Future<bool> relaunchWindowsAsAdmin() async {
+    return WindowsDesktopBridge.relaunchAsAdmin(
+      args: state.connectionState.isActive
+          ? '--elevated-relaunch --auto-connect'
+          : '--elevated-relaunch',
+    );
+  }
+
+  Future<void> exitWindowsAppCleanly() async {
+    await disconnect();
+    await WindowsDesktopBridge.disableSystemProxy();
+    await WindowsDesktopBridge.exitApp();
   }
 
   // ==================== Connections, Logs & Backup ====================
@@ -1124,6 +1244,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _detachTelemetryStreams();
     _stateSub?.cancel();
     _bootstrapLogSub?.cancel();
+    _desktopEventSub?.cancel();
     _coreAdapter?.dispose();
   }
 }

@@ -1,0 +1,817 @@
+#include "desktop_bridge.h"
+
+#include <flutter/standard_method_codec.h>
+#include <shellapi.h>
+#include <wininet.h>
+
+#include "resource.h"
+
+namespace {
+
+constexpr const wchar_t kInternetSettingsKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+constexpr const wchar_t kAxiomGuardKey[] = L"Software\\AXIOM\\ProxyGuard";
+constexpr const wchar_t kAutoRunKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr const wchar_t kAutoRunValueName[] = L"AXIOM";
+
+constexpr UINT kCmdTrayShow = 40001;
+constexpr UINT kCmdTrayToggleConnect = 40002;
+constexpr UINT kCmdTrayModeSystemProxy = 40003;
+constexpr UINT kCmdTrayModeTun = 40004;
+constexpr UINT kCmdTrayModeProxyOnly = 40005;
+constexpr UINT kCmdTrayExit = 40006;
+
+HANDLE g_single_instance_mutex = nullptr;
+
+struct PipeReaderContext {
+  DesktopBridge* bridge;
+  HANDLE read_pipe;
+  HWND target_hwnd;
+  bool forward_logs;
+};
+
+struct ProcessWaitContext {
+  HANDLE process_handle;
+  DWORD pid;
+  HWND target_hwnd;
+};
+
+DWORD WINAPI PipeReaderThreadProc(LPVOID param) {
+  auto* ctx = static_cast<PipeReaderContext*>(param);
+  char buffer[2048];
+  std::string leftover;
+  DWORD bytes_read = 0;
+  while (ReadFile(ctx->read_pipe, buffer, sizeof(buffer) - 1, &bytes_read,
+                  nullptr) &&
+         bytes_read > 0) {
+    if (!ctx->forward_logs) {
+      continue;
+    }
+    buffer[bytes_read] = '\0';
+    leftover.append(buffer, bytes_read);
+    size_t pos = 0;
+    while ((pos = leftover.find('\n')) != std::string::npos) {
+      std::string line = leftover.substr(0, pos);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      leftover.erase(0, pos + 1);
+      if (!line.empty() && ctx->target_hwnd != nullptr &&
+          IsWindow(ctx->target_hwnd)) {
+        ctx->bridge->EnqueueCoreLogLine(line);
+        PostMessageW(ctx->target_hwnd, DesktopBridge::kWmCoreLogLine, 0, 0);
+      }
+    }
+  }
+  CloseHandle(ctx->read_pipe);
+  delete ctx;
+  return 0;
+}
+
+DWORD WINAPI ProcessWaitThreadProc(LPVOID param) {
+  auto* ctx = static_cast<ProcessWaitContext*>(param);
+  WaitForSingleObject(ctx->process_handle, INFINITE);
+  DWORD code = 0;
+  GetExitCodeProcess(ctx->process_handle, &code);
+  CloseHandle(ctx->process_handle);
+  if (ctx->target_hwnd != nullptr && IsWindow(ctx->target_hwnd)) {
+    PostMessageW(ctx->target_hwnd, DesktopBridge::kWmCoreProcessExited,
+                 static_cast<WPARAM>(ctx->pid), static_cast<LPARAM>(code));
+  }
+  delete ctx;
+  return 0;
+}
+
+std::wstring WideFromUtf8(const std::string& utf8) {
+  if (utf8.empty()) return std::wstring();
+  int count = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                                  static_cast<int>(utf8.size()), nullptr, 0);
+  if (count <= 0) return std::wstring();
+  std::wstring out(static_cast<size_t>(count), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
+                      &out[0], count);
+  return out;
+}
+
+const std::string* GetStringArg(const flutter::EncodableMap& map,
+                                const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return nullptr;
+  return std::get_if<std::string>(&it->second);
+}
+
+const bool* GetBoolArg(const flutter::EncodableMap& map, const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return nullptr;
+  return std::get_if<bool>(&it->second);
+}
+
+const int32_t* GetIntArg(const flutter::EncodableMap& map, const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return nullptr;
+  return std::get_if<int32_t>(&it->second);
+}
+
+void RefreshWinInet() {
+  InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
+  InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
+}
+
+}  // namespace
+
+void DesktopBridge::SetSingleInstanceMutex(HANDLE mutex_handle) {
+  g_single_instance_mutex = mutex_handle;
+}
+
+void DesktopBridge::ReleaseSingleInstanceMutex() {
+  if (g_single_instance_mutex != nullptr) {
+    ReleaseMutex(g_single_instance_mutex);
+    CloseHandle(g_single_instance_mutex);
+    g_single_instance_mutex = nullptr;
+  }
+}
+
+void DesktopBridge::CleanupResidualSystemProxyOnStartup() {
+  if (IsSystemProxyManagedByAxiom()) {
+    DisableSystemProxyNative();
+  }
+}
+
+void DesktopBridge::EnqueueCoreLogLine(const std::string& line) {
+  std::lock_guard<std::mutex> lock(log_queue_mutex_);
+  if (pending_logs_.size() < 200) {
+    pending_logs_.push_back(line);
+  }
+}
+
+DesktopBridge::DesktopBridge(HWND hwnd,
+                             flutter::BinaryMessenger* messenger,
+                             bool auto_connect_requested)
+    : hwnd_(hwnd),
+      messenger_(messenger),
+      auto_connect_requested_(auto_connect_requested) {
+  RegisterMethodChannel();
+  SetupTrayIcon();
+  if (RegisterHotKey(hwnd_, kHotkeyToggleProxyId,
+                     MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'A')) {
+    hotkey_registered_ = true;
+  }
+}
+
+DesktopBridge::~DesktopBridge() {
+  ShutdownCleanup();
+}
+
+void DesktopBridge::ShutdownCleanup() {
+  if (hotkey_registered_ && hwnd_ != nullptr) {
+    UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
+    hotkey_registered_ = false;
+  }
+  RemoveTrayIcon();
+  StopHiddenProcess(false);
+  StopHiddenProcess(true);
+  if (IsSystemProxyManagedByAxiom()) {
+    DisableSystemProxyNative();
+  }
+}
+
+void DesktopBridge::RegisterMethodChannel() {
+  channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      messenger_, "app.mifan.client/desktop_control",
+      &flutter::StandardMethodCodec::GetInstance());
+
+  channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const std::string& method = call.method_name();
+        const auto* args =
+            call.arguments()
+                ? std::get_if<flutter::EncodableMap>(call.arguments())
+                : nullptr;
+
+        if (method == "getInitialDesktopState") {
+          flutter::EncodableMap res;
+          res[flutter::EncodableValue("isAdmin")] =
+              flutter::EncodableValue(IsRunningAsAdminNative());
+          res[flutter::EncodableValue("autoStart")] =
+              flutter::EncodableValue(IsAutoStartEnabledNative());
+          res[flutter::EncodableValue("autoConnect")] =
+              flutter::EncodableValue(auto_connect_requested_);
+          auto_connect_requested_ = false;
+          result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "enableSystemProxy") {
+          std::string host = "127.0.0.1";
+          int32_t port = 7890;
+          std::string bypass =
+              "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;"
+              "172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;"
+              "172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
+          if (args != nullptr) {
+            if (const auto* h = GetStringArg(*args, "host")) host = *h;
+            if (const auto* p = GetIntArg(*args, "port")) port = *p;
+            if (const auto* b = GetStringArg(*args, "bypass")) bypass = *b;
+          }
+          std::wstring server =
+              WideFromUtf8(host + ":" + std::to_string(port));
+          bool ok = EnableSystemProxyNative(server, WideFromUtf8(bypass));
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+
+        if (method == "disableSystemProxy") {
+          bool ok = DisableSystemProxyNative();
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+
+        if (method == "isRunningAsAdmin") {
+          result->Success(flutter::EncodableValue(IsRunningAsAdminNative()));
+          return;
+        }
+
+        if (method == "relaunchAsAdmin") {
+          std::wstring extra = L"--elevated-relaunch --auto-connect";
+          if (args != nullptr) {
+            if (const auto* a = GetStringArg(*args, "args")) {
+              extra = WideFromUtf8(*a);
+            }
+          }
+          bool launched = RelaunchAsAdminNative(extra);
+          result->Success(flutter::EncodableValue(launched));
+          return;
+        }
+
+        if (method == "setAutoStart") {
+          bool enabled = false;
+          if (args != nullptr) {
+            if (const auto* e = GetBoolArg(*args, "enabled")) enabled = *e;
+          }
+          bool ok = SetAutoStartEnabledNative(enabled);
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+
+        if (method == "setCloseToTray") {
+          if (args != nullptr) {
+            if (const auto* c = GetBoolArg(*args, "enabled")) {
+              close_to_tray_ = *c;
+            }
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        if (method == "updateTrayStatus") {
+          if (args != nullptr) {
+            if (const auto* c = GetBoolArg(*args, "connected")) {
+              is_connected_ = *c;
+            }
+            if (const auto* m = GetStringArg(*args, "mode")) {
+              current_mode_ = *m;
+            }
+            if (const auto* t = GetStringArg(*args, "tooltip")) {
+              UpdateTrayTooltip(WideFromUtf8(*t));
+            }
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        if (method == "startCoreProcess") {
+          if (args == nullptr) {
+            result->Error("INVALID_ARGS", "Missing arguments");
+            return;
+          }
+          const auto* exe = GetStringArg(*args, "exePath");
+          const auto* cmd_args = GetStringArg(*args, "args");
+          const auto* work_dir = GetStringArg(*args, "workingDir");
+          const auto* ephem = GetBoolArg(*args, "ephemeral");
+          if (exe == nullptr || cmd_args == nullptr) {
+            result->Error("INVALID_ARGS", "Missing exePath or args");
+            return;
+          }
+          std::string err;
+          bool ok = StartHiddenProcess(
+              WideFromUtf8(*exe), WideFromUtf8(*cmd_args),
+              work_dir ? WideFromUtf8(*work_dir) : L"",
+              ephem != nullptr && *ephem, &err);
+          flutter::EncodableMap res;
+          res[flutter::EncodableValue("ok")] = flutter::EncodableValue(ok);
+          res[flutter::EncodableValue("error")] = flutter::EncodableValue(err);
+          result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "stopCoreProcess") {
+          bool ephem = false;
+          if (args != nullptr) {
+            if (const auto* e = GetBoolArg(*args, "ephemeral")) ephem = *e;
+          }
+          StopHiddenProcess(ephem);
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        if (method == "showWindow") {
+          RestoreMainWindow();
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        if (method == "hideWindow") {
+          if (hwnd_ != nullptr) {
+            ShowWindow(hwnd_, SW_HIDE);
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        if (method == "exitApp") {
+          close_to_tray_ = false;
+          ShutdownCleanup();
+          if (hwnd_ != nullptr) {
+            DestroyWindow(hwnd_);
+          } else {
+            PostQuitMessage(0);
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
+        result->NotImplemented();
+      });
+}
+
+void DesktopBridge::SetupTrayIcon() {
+  if (hwnd_ == nullptr || tray_added_) return;
+  ZeroMemory(&nid_, sizeof(nid_));
+  nid_.cbSize = sizeof(NOTIFYICONDATAW);
+  nid_.hWnd = hwnd_;
+  nid_.uID = 1;
+  nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid_.uCallbackMessage = kWmTrayCallback;
+  nid_.hIcon =
+      LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(nid_.szTip, L"AXIOM · 未连接");
+  if (Shell_NotifyIconW(NIM_ADD, &nid_)) {
+    tray_added_ = true;
+  }
+}
+
+void DesktopBridge::RemoveTrayIcon() {
+  if (tray_added_) {
+    Shell_NotifyIconW(NIM_DELETE, &nid_);
+    tray_added_ = false;
+  }
+}
+
+void DesktopBridge::UpdateTrayTooltip(const std::wstring& tooltip) {
+  if (!tray_added_) return;
+  wcsncpy_s(nid_.szTip, tooltip.c_str(), _TRUNCATE);
+  nid_.uFlags = NIF_TIP;
+  Shell_NotifyIconW(NIM_MODIFY, &nid_);
+}
+
+void DesktopBridge::RestoreMainWindow() {
+  if (hwnd_ == nullptr) return;
+  if (!IsWindowVisible(hwnd_)) {
+    ShowWindow(hwnd_, SW_SHOW);
+  }
+  if (IsIconic(hwnd_)) {
+    ShowWindow(hwnd_, SW_RESTORE);
+  }
+  SetForegroundWindow(hwnd_);
+}
+
+void DesktopBridge::ShowTrayContextMenu() {
+  if (hwnd_ == nullptr) return;
+  HMENU menu = CreatePopupMenu();
+  if (menu == nullptr) return;
+
+  AppendMenuW(menu, MF_STRING, kCmdTrayShow, L"显示 AXIOM 主窗口");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdTrayToggleConnect,
+              is_connected_ ? L"断开代理连接 (Ctrl+Alt+A)"
+                            : L"启动代理连接 (Ctrl+Alt+A)");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(
+      menu,
+      MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
+      kCmdTrayModeSystemProxy, L"接管模式：系统代理");
+  AppendMenuW(menu,
+              MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
+              kCmdTrayModeTun, L"接管模式：TUN 虚拟网卡");
+  AppendMenuW(
+      menu,
+      MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
+      kCmdTrayModeProxyOnly, L"接管模式：仅本地端口");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kCmdTrayExit, L"断开并彻底退出");
+
+  POINT pt;
+  GetCursorPos(&pt);
+  SetForegroundWindow(hwnd_);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd_,
+                 nullptr);
+  PostMessageW(hwnd_, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+}
+
+void DesktopBridge::NotifyDartEvent(const std::string& action,
+                                    const std::string& payload) {
+  if (!channel_) return;
+  flutter::EncodableMap args;
+  args[flutter::EncodableValue("action")] = flutter::EncodableValue(action);
+  args[flutter::EncodableValue("payload")] = flutter::EncodableValue(payload);
+  channel_->InvokeMethod("onDesktopEvent",
+                         std::make_unique<flutter::EncodableValue>(args));
+}
+
+bool DesktopBridge::HandleWindowMessage(HWND hwnd,
+                                        UINT message,
+                                        WPARAM wparam,
+                                        LPARAM lparam,
+                                        LRESULT* out_result) {
+  switch (message) {
+    case WM_CLOSE:
+      if (close_to_tray_) {
+        ShowWindow(hwnd, SW_HIDE);
+        *out_result = 0;
+        return true;
+      }
+      ShutdownCleanup();
+      return false;
+
+    case kWmWakeExistingWindow:
+      RestoreMainWindow();
+      *out_result = 0;
+      return true;
+
+    case kWmTrayCallback:
+      if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+        RestoreMainWindow();
+      } else if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
+        ShowTrayContextMenu();
+      }
+      *out_result = 0;
+      return true;
+
+    case WM_COMMAND: {
+      UINT cmd = LOWORD(wparam);
+      if (cmd == kCmdTrayShow) {
+        RestoreMainWindow();
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayToggleConnect) {
+        NotifyDartEvent("toggleConnect", "");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayModeSystemProxy) {
+        NotifyDartEvent("setMode", "systemProxy");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayModeTun) {
+        NotifyDartEvent("setMode", "tun");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayModeProxyOnly) {
+        NotifyDartEvent("setMode", "proxyOnly");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayExit) {
+        NotifyDartEvent("requestExit", "");
+        *out_result = 0;
+        return true;
+      }
+      break;
+    }
+
+    case WM_HOTKEY:
+      if (static_cast<int>(wparam) == kHotkeyToggleProxyId) {
+        NotifyDartEvent("toggleConnect", "");
+        *out_result = 0;
+        return true;
+      }
+      break;
+
+    case kWmCoreLogLine: {
+      std::vector<std::string> batch;
+      {
+        std::lock_guard<std::mutex> lock(log_queue_mutex_);
+        batch.swap(pending_logs_);
+      }
+      for (const auto& line : batch) {
+        NotifyDartEvent("coreLog", line);
+      }
+      *out_result = 0;
+      return true;
+    }
+
+    case kWmCoreProcessExited: {
+      DWORD exited_pid = static_cast<DWORD>(wparam);
+      int exit_code = static_cast<int>(lparam);
+      bool was_active_main = false;
+      {
+        std::lock_guard<std::mutex> lock(proc_mutex_);
+        if (main_core_.pid != 0 && main_core_.pid == exited_pid) {
+          if (main_core_.process_handle != nullptr) {
+            CloseHandle(main_core_.process_handle);
+            main_core_.process_handle = nullptr;
+          }
+          if (main_core_.job_handle != nullptr) {
+            CloseHandle(main_core_.job_handle);
+            main_core_.job_handle = nullptr;
+          }
+          main_core_.pid = 0;
+          was_active_main = true;
+        }
+      }
+      if (was_active_main) {
+        if (IsSystemProxyManagedByAxiom()) {
+          DisableSystemProxyNative();
+        }
+        NotifyDartEvent("coreExited", std::to_string(exit_code));
+      }
+      *out_result = 0;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
+                                            const std::wstring& bypass) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kInternetSettingsKey, 0, KEY_SET_VALUE,
+                    &key) != ERROR_SUCCESS) {
+    return false;
+  }
+
+  DWORD enable = 1;
+  LSTATUS s1 = RegSetValueExW(key, L"ProxyEnable", 0, REG_DWORD,
+                              reinterpret_cast<const BYTE*>(&enable),
+                              sizeof(enable));
+  LSTATUS s2 = RegSetValueExW(
+      key, L"ProxyServer", 0, REG_SZ,
+      reinterpret_cast<const BYTE*>(server.c_str()),
+      static_cast<DWORD>((server.size() + 1) * sizeof(wchar_t)));
+  LSTATUS s3 = RegSetValueExW(
+      key, L"ProxyOverride", 0, REG_SZ,
+      reinterpret_cast<const BYTE*>(bypass.c_str()),
+      static_cast<DWORD>((bypass.size() + 1) * sizeof(wchar_t)));
+  RegCloseKey(key);
+
+  HKEY guard_key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kAxiomGuardKey, 0, nullptr, 0,
+                      KEY_SET_VALUE, nullptr, &guard_key,
+                      nullptr) == ERROR_SUCCESS) {
+    DWORD managed = 1;
+    RegSetValueExW(guard_key, L"ManagedByAxiom", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&managed), sizeof(managed));
+    RegCloseKey(guard_key);
+  }
+
+  RefreshWinInet();
+  return s1 == ERROR_SUCCESS && s2 == ERROR_SUCCESS && s3 == ERROR_SUCCESS;
+}
+
+bool DesktopBridge::DisableSystemProxyNative() {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kInternetSettingsKey, 0, KEY_SET_VALUE,
+                    &key) != ERROR_SUCCESS) {
+    return false;
+  }
+  DWORD enable = 0;
+  LSTATUS s1 = RegSetValueExW(key, L"ProxyEnable", 0, REG_DWORD,
+                              reinterpret_cast<const BYTE*>(&enable),
+                              sizeof(enable));
+  RegCloseKey(key);
+
+  HKEY guard_key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kAxiomGuardKey, 0, nullptr, 0,
+                      KEY_SET_VALUE, nullptr, &guard_key,
+                      nullptr) == ERROR_SUCCESS) {
+    DWORD managed = 0;
+    RegSetValueExW(guard_key, L"ManagedByAxiom", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&managed), sizeof(managed));
+    RegCloseKey(guard_key);
+  }
+
+  RefreshWinInet();
+  return s1 == ERROR_SUCCESS;
+}
+
+bool DesktopBridge::IsSystemProxyManagedByAxiom() {
+  DWORD managed = 0;
+  DWORD sz = sizeof(managed);
+  if (RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"ManagedByAxiom",
+                   RRF_RT_REG_DWORD, nullptr, &managed, &sz) == ERROR_SUCCESS) {
+    return managed == 1;
+  }
+  return false;
+}
+
+bool DesktopBridge::IsRunningAsAdminNative() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD size = sizeof(TOKEN_ELEVATION);
+  BOOL ok = GetTokenInformation(token, TokenElevation, &elevation,
+                                sizeof(elevation), &size);
+  CloseHandle(token);
+  return ok && elevation.TokenIsElevated != 0;
+}
+
+bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
+  wchar_t exe_path[MAX_PATH] = {0};
+  if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) {
+    return false;
+  }
+
+  SHELLEXECUTEINFOW sei{};
+  sei.cbSize = sizeof(sei);
+  sei.lpVerb = L"runas";
+  sei.lpFile = exe_path;
+  sei.lpParameters = extra_args.c_str();
+  sei.nShow = SW_SHOWNORMAL;
+
+  if (!ShellExecuteExW(&sei)) {
+    return false;
+  }
+
+  close_to_tray_ = false;
+  ShutdownCleanup();
+  ReleaseSingleInstanceMutex();
+  if (hwnd_ != nullptr) {
+    DestroyWindow(hwnd_);
+  } else {
+    PostQuitMessage(0);
+  }
+  return true;
+}
+
+bool DesktopBridge::IsAutoStartEnabledNative() {
+  wchar_t buf[MAX_PATH * 2] = {0};
+  DWORD sz = sizeof(buf);
+  return RegGetValueW(HKEY_CURRENT_USER, kAutoRunKey, kAutoRunValueName,
+                      RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS &&
+         buf[0] != L'\0';
+}
+
+bool DesktopBridge::SetAutoStartEnabledNative(bool enabled) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kAutoRunKey, 0, KEY_SET_VALUE, &key) !=
+      ERROR_SUCCESS) {
+    return false;
+  }
+  bool ok = false;
+  if (enabled) {
+    wchar_t exe_path[MAX_PATH] = {0};
+    GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+    std::wstring quoted = std::wstring(L"\"") + exe_path + L"\"";
+    ok = RegSetValueExW(
+             key, kAutoRunValueName, 0, REG_SZ,
+             reinterpret_cast<const BYTE*>(quoted.c_str()),
+             static_cast<DWORD>((quoted.size() + 1) * sizeof(wchar_t))) ==
+         ERROR_SUCCESS;
+  } else {
+    LSTATUS st = RegDeleteValueW(key, kAutoRunValueName);
+    ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+  }
+  RegCloseKey(key);
+  return ok;
+}
+
+bool DesktopBridge::StartHiddenProcess(const std::wstring& exe_path,
+                                       const std::wstring& args,
+                                       const std::wstring& work_dir,
+                                       bool is_ephemeral,
+                                       std::string* out_error) {
+  StopHiddenProcess(is_ephemeral);
+
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+
+  HANDLE read_pipe = nullptr;
+  HANDLE write_pipe = nullptr;
+  if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) {
+    if (out_error) *out_error = "CreatePipe failed";
+    return false;
+  }
+  SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job != nullptr) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+    jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli,
+                            sizeof(jeli));
+  }
+
+  std::wstring cmd_line = L"\"" + exe_path + L"\" " + args;
+  std::vector<wchar_t> mutable_cmd(cmd_line.begin(), cmd_line.end());
+  mutable_cmd.push_back(L'\0');
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdOutput = write_pipe;
+  si.hStdError = write_pipe;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+
+  PROCESS_INFORMATION pi{};
+  BOOL created = CreateProcessW(
+      exe_path.c_str(), mutable_cmd.data(), nullptr, nullptr, TRUE,
+      CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr,
+      work_dir.empty() ? nullptr : work_dir.c_str(), &si, &pi);
+
+  CloseHandle(write_pipe);
+
+  if (!created) {
+    DWORD err_code = GetLastError();
+    CloseHandle(read_pipe);
+    if (job != nullptr) CloseHandle(job);
+    if (out_error) {
+      *out_error = "CreateProcessW failed with code " + std::to_string(err_code);
+    }
+    return false;
+  }
+
+  if (job != nullptr) {
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  CloseHandle(pi.hThread);
+
+  DWORD spawned_pid = pi.dwProcessId;
+  HANDLE proc_handle_for_wait = nullptr;
+  if (!is_ephemeral) {
+    DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(),
+                    &proc_handle_for_wait, 0, FALSE, DUPLICATE_SAME_ACCESS);
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(proc_mutex_);
+    ManagedProcess& slot = is_ephemeral ? ephemeral_core_ : main_core_;
+    slot.process_handle = pi.hProcess;
+    slot.job_handle = job;
+    slot.stdout_read = read_pipe;
+    slot.pid = spawned_pid;
+  }
+
+  auto* reader_ctx =
+      new PipeReaderContext{this, read_pipe, hwnd_, !is_ephemeral};
+  HANDLE reader_thread =
+      CreateThread(nullptr, 0, PipeReaderThreadProc, reader_ctx, 0, nullptr);
+  if (reader_thread != nullptr) {
+    CloseHandle(reader_thread);
+  } else {
+    CloseHandle(read_pipe);
+    delete reader_ctx;
+  }
+
+  if (!is_ephemeral && proc_handle_for_wait != nullptr) {
+    auto* wait_ctx =
+        new ProcessWaitContext{proc_handle_for_wait, spawned_pid, hwnd_};
+    HANDLE wait_thread =
+        CreateThread(nullptr, 0, ProcessWaitThreadProc, wait_ctx, 0, nullptr);
+    if (wait_thread != nullptr) {
+      CloseHandle(wait_thread);
+    } else {
+      CloseHandle(proc_handle_for_wait);
+      delete wait_ctx;
+    }
+  }
+
+  return true;
+}
+
+void DesktopBridge::StopHiddenProcess(bool is_ephemeral) {
+  ManagedProcess local{};
+  {
+    std::lock_guard<std::mutex> lock(proc_mutex_);
+    ManagedProcess& slot = is_ephemeral ? ephemeral_core_ : main_core_;
+    local = slot;
+    slot = ManagedProcess{};
+  }
+
+  if (local.process_handle != nullptr) {
+    TerminateProcess(local.process_handle, 0);
+    WaitForSingleObject(local.process_handle, 1500);
+    CloseHandle(local.process_handle);
+  }
+  if (local.job_handle != nullptr) {
+    CloseHandle(local.job_handle);
+  }
+}

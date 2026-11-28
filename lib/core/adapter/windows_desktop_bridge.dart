@@ -1,0 +1,213 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+class DesktopNativeEvent {
+  const DesktopNativeEvent({required this.action, required this.payload});
+  final String action;
+  final String payload;
+}
+
+class InitialDesktopState {
+  const InitialDesktopState({
+    this.isAdmin = false,
+    this.autoStart = false,
+    this.autoConnect = false,
+    this.nativeAvailable = false,
+  });
+
+  final bool isAdmin;
+  final bool autoStart;
+  final bool autoConnect;
+  final bool nativeAvailable;
+}
+
+/// Typed Dart bridge to `windows/runner/desktop_bridge.cpp` (`app.mifan.client/desktop_control`).
+/// Gracefully degrades when running inside headless `flutter test` VM without the Win32 runner.
+class WindowsDesktopBridge {
+  WindowsDesktopBridge._();
+
+  static const _channel = MethodChannel('app.mifan.client/desktop_control');
+  static final _eventController =
+      StreamController<DesktopNativeEvent>.broadcast();
+  static bool _handlerRegistered = false;
+  static bool _nativeAvailable = false;
+
+  static bool get isNativeAvailable => _nativeAvailable;
+
+  static Stream<DesktopNativeEvent> get events {
+    _ensureHandler();
+    return _eventController.stream;
+  }
+
+  static void _ensureHandler() {
+    if (_handlerRegistered || !Platform.isWindows) return;
+    _handlerRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onDesktopEvent' && call.arguments is Map) {
+        final map = call.arguments as Map<Object?, Object?>;
+        final action = map['action']?.toString() ?? '';
+        final payload = map['payload']?.toString() ?? '';
+        if (action.isNotEmpty && !_eventController.isClosed) {
+          _eventController.add(
+            DesktopNativeEvent(action: action, payload: payload),
+          );
+        }
+      }
+    });
+  }
+
+  static Future<InitialDesktopState> getInitialDesktopState() async {
+    if (!Platform.isWindows) return const InitialDesktopState();
+    _ensureHandler();
+    try {
+      final res =
+          await _channel.invokeMethod<Map<Object?, Object?>>('getInitialDesktopState');
+      if (res != null) {
+        _nativeAvailable = true;
+        return InitialDesktopState(
+          isAdmin: res['isAdmin'] == true,
+          autoStart: res['autoStart'] == true,
+          autoConnect: res['autoConnect'] == true,
+          nativeAvailable: true,
+        );
+      }
+    } on MissingPluginException {
+      _nativeAvailable = false;
+    } catch (_) {}
+    return const InitialDesktopState();
+  }
+
+  static Future<bool> enableSystemProxy({
+    required int port,
+    String host = '127.0.0.1',
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('enableSystemProxy', {
+            'host': host,
+            'port': port,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> disableSystemProxy() async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('disableSystemProxy') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> isRunningAsAdmin() async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isRunningAsAdmin') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> relaunchAsAdmin({
+    String args = '--elevated-relaunch --auto-connect',
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('relaunchAsAdmin', {
+            'args': args,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setAutoStart(bool enabled) async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('setAutoStart', {
+            'enabled': enabled,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setCloseToTray(bool enabled) async {
+    if (!Platform.isWindows || !_nativeAvailable) return;
+    try {
+      await _channel.invokeMethod<bool>('setCloseToTray', {
+        'enabled': enabled,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> updateTrayStatus({
+    required bool connected,
+    required String mode,
+    required String tooltip,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) return;
+    try {
+      await _channel.invokeMethod<bool>('updateTrayStatus', {
+        'connected': connected,
+        'mode': mode,
+        'tooltip': tooltip,
+      });
+    } catch (_) {}
+  }
+
+  static Future<({bool ok, String error})> startCoreProcess({
+    required String exePath,
+    required String args,
+    String? workingDir,
+    bool ephemeral = false,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) {
+      return (ok: false, error: 'native_unavailable');
+    }
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'startCoreProcess',
+        {
+          'exePath': exePath,
+          'args': args,
+          'workingDir': workingDir ?? '',
+          'ephemeral': ephemeral,
+        },
+      );
+      return (
+        ok: res?['ok'] == true,
+        error: res?['error']?.toString() ?? '',
+      );
+    } catch (e) {
+      return (ok: false, error: e.toString());
+    }
+  }
+
+  static Future<void> stopCoreProcess({bool ephemeral = false}) async {
+    if (!Platform.isWindows || !_nativeAvailable) return;
+    try {
+      await _channel.invokeMethod<bool>('stopCoreProcess', {
+        'ephemeral': ephemeral,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> exitApp() async {
+    if (!Platform.isWindows || !_nativeAvailable) {
+      exit(0);
+    }
+    try {
+      await _channel.invokeMethod<bool>('exitApp');
+    } catch (_) {
+      exit(0);
+    }
+  }
+}

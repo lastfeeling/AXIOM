@@ -1,4 +1,4 @@
-name: Build Windows Desktop
+name: Build AXIOM Windows Desktop
 
 on:
   workflow_dispatch:
@@ -11,38 +11,43 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout Mifan
+      - name: Checkout AXIOM
         uses: actions/checkout@v4
 
-      - name: Fetch sing-box.exe & .srs rulesets
+      - name: Fetch sing-box.exe & 20 .srs rulesets
         shell: pwsh
         run: |
           ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ github.event.inputs.sing_box_version || '1.14.6' }}"
 
-      - name: Setup Flutter
+      - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.1'
           channel: 'stable'
           cache: true
 
-      - name: Analyze & test
+      - name: Analyze & run unit/widget tests
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos
           flutter test
 
-      - name: Build Windows Release
-        run: |
-          flutter build windows --release
-          Copy-Item "tools/sing-box/sing-box.exe" "build/windows/x64/runner/Release/sing-box.exe"
-
-      - name: Package Windows ZIP
+      - name: Build AXIOM Windows x64 Release
         shell: pwsh
         run: |
-          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "mifan-windows-x64.zip" -Force
+          flutter build windows --release
+          $rel = "build/windows/x64/runner/Release"
+          Copy-Item "tools/sing-box/sing-box.exe" "$rel/sing-box.exe" -Force
+          New-Item -ItemType Directory -Path "$rel/cores" -Force | Out-Null
+          Set-Content -Path "$rel/cores/README.txt" -Value "Drop optional mihomo.exe or xray.exe into this folder to unlock additional cores in AXIOM Settings." -Encoding UTF8
 
-      - name: Upload Windows Release
+      - name: Package AXIOM-Windows-x64.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "AXIOM-Windows-x64.zip" -Force
+
+      - name: Upload AXIOM Windows Release Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mifan-windows-x64
-          path: mifan-windows-x64.zip
+          name: AXIOM-Windows-x64
+          path: AXIOM-Windows-x64.zip
