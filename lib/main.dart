@@ -7,11 +7,13 @@ import 'app/theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: MifanApp()));
+  runApp(const ProviderScope(child: AxiomApp()));
 }
 
-class MifanApp extends ConsumerWidget {
-  const MifanApp({super.key});
+typedef MifanApp = AxiomApp;
+
+class AxiomApp extends ConsumerWidget {
+  const AxiomApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -19,7 +21,7 @@ class MifanApp extends ConsumerWidget {
       appStateProvider.select((s) => s.data.settings),
     );
     return MaterialApp(
-      title: 'Mifan',
+      title: 'AXIOM',
       debugShowCheckedModeBanner: false,
       theme: MifanTheme.light(liquidGlass: settings.liquidGlassEnabled),
       darkTheme: MifanTheme.dark(liquidGlass: settings.liquidGlassEnabled),

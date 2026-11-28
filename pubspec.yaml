@@ -1,5 +1,5 @@
 name: mifan
-description: "Mifan - Multi-platform proxy client (sing-box multi-core, Android & Windows)"
+description: "AXIOM - Universal Liquid Glass proxy client (sing-box multi-core, Android & Windows)"
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -26,3 +26,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/rulesets/
+    - assets/images/

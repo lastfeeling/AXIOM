@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "app.mifan" "\0"
-            VALUE "FileDescription", "mifan" "\0"
+            VALUE "CompanyName", "AXIOM" "\0"
+            VALUE "FileDescription", "AXIOM Proxy Client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "mifan" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 app.mifan. All rights reserved." "\0"
+            VALUE "InternalName", "AXIOM" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 AXIOM. All rights reserved." "\0"
             VALUE "OriginalFilename", "mifan.exe" "\0"
-            VALUE "ProductName", "mifan" "\0"
+            VALUE "ProductName", "AXIOM" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

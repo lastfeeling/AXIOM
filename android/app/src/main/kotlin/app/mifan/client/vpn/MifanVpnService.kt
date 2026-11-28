@@ -13,35 +13,40 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.mifan.client.MainActivity
+import app.mifan.client.R
 import java.io.File
 import java.lang.reflect.Proxy
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
- * Independent foreground Android VpnService bridging Mifan Flutter UI to sing-box v1.14.6 `libbox.aar`.
- * Verified against `io.nekohasekai.libbox` v1.14.6 CommandServer + PlatformInterface APIs:
- * - Libbox.setup(SetupOptions)
- * - CommandServer = Libbox.newCommandServer(CommandServerHandler, PlatformInterface)
- * - commandServer.start() -> commandServer.startOrReloadService(configJson, OverrideOptions())
- * - PlatformInterface: openTun, autoDetectInterfaceControl, findConnectionOwner, interface monitor
+ * Independent foreground Android VpnService bridging AXIOM UI to sing-box v1.14.6 `libbox.aar`.
+ * - Immediate foreground notification (`FOREGROUND_SERVICE_IMMEDIATE`) showing active node & live speed.
+ * - Self-updating native TrafficStats ticker so speed updates even when UI is closed.
+ * - Dual-stack IPv4 + IPv6 TUN capture preventing carrier IPv6 leaks (critical for Telegram Android).
  */
 class MifanVpnService : VpnService() {
 
     companion object {
-        private const val TAG = "MifanVpnService"
-        private const val CHANNEL_ID = "mifan_vpn_channel"
+        private const val TAG = "AxiomVpnService"
+        private const val CHANNEL_ID = "axiom_vpn_status_v2"
         private const val NOTIFICATION_ID = 1001
 
         const val ACTION_START = "app.mifan.client.vpn.ACTION_START"
         const val ACTION_STOP = "app.mifan.client.vpn.ACTION_STOP"
         const val ACTION_UPDATE_TRAFFIC = "app.mifan.client.vpn.ACTION_UPDATE_TRAFFIC"
+        const val ACTION_UPDATE_NODE = "app.mifan.client.vpn.ACTION_UPDATE_NODE"
 
         const val EXTRA_CONFIG_JSON = "configJson"
         const val EXTRA_NODE_NAME = "nodeDisplayName"
@@ -68,15 +73,52 @@ class MifanVpnService : VpnService() {
                 false
             }
         }
+
+        @Synchronized
+        fun ensureLibboxSetupStatic(context: Context) {
+            if (libboxInitialized) return
+            val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
+            val baseDir = File(context.filesDir, "singbox").apply { mkdirs() }
+            val workingDir = File(baseDir, "working").apply { mkdirs() }
+            val tempDir = File(context.cacheDir, "singbox_tmp").apply { mkdirs() }
+
+            val setupOptsClass = Class.forName("io.nekohasekai.libbox.SetupOptions")
+            val opts = setupOptsClass.getDeclaredConstructor().newInstance()
+            setupOptsClass.getMethod("setBasePath", String::class.java)
+                .invoke(opts, baseDir.absolutePath)
+            setupOptsClass.getMethod("setWorkingPath", String::class.java)
+                .invoke(opts, workingDir.absolutePath)
+            setupOptsClass.getMethod("setTempPath", String::class.java)
+                .invoke(opts, tempDir.absolutePath)
+            setupOptsClass.getMethod("setFixAndroidStack", Boolean::class.javaPrimitiveType)
+                .invoke(opts, true)
+            setupOptsClass.getMethod("setLogMaxLines", Long::class.javaPrimitiveType)
+                .invoke(opts, 300L)
+
+            libboxClass.getMethod("setup", setupOptsClass).invoke(null, opts)
+            libboxInitialized = true
+        }
     }
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val tickerExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor()
+    private var tickerFuture: ScheduledFuture<*>? = null
+
     private var tunPfd: ParcelFileDescriptor? = null
     private var commandServer: Any? = null
-    private var activeNodeName: String = "Mifan"
+
+    @Volatile
+    private var activeNodeName: String = "AXIOM"
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private var baseTxBytes: Long = 0L
+    private var baseRxBytes: Long = 0L
+    private var lastTxBytes: Long = 0L
+    private var lastRxBytes: Long = 0L
+    private var lastClashUpdateMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -86,19 +128,36 @@ class MifanVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                worker.execute {
-                    stopTunnel(notify = true)
-                }
+                worker.execute { stopTunnel(notify = true) }
                 return START_NOT_STICKY
+            }
+
+            ACTION_UPDATE_NODE -> {
+                val newName = intent.getStringExtra(EXTRA_NODE_NAME)
+                if (!newName.isNullOrBlank()) {
+                    activeNodeName = newName
+                    if (currentState == "connected") {
+                        updateNotification(
+                            title = "AXIOM · $activeNodeName",
+                            content = "已切换节点 · 正在统计速率..."
+                        )
+                    }
+                }
+                return START_STICKY
             }
 
             ACTION_UPDATE_TRAFFIC -> {
                 val speed = intent.getStringExtra(EXTRA_SPEED_TEXT) ?: ""
                 val total = intent.getStringExtra(EXTRA_TOTAL_TEXT) ?: ""
-                if (currentState == "connected") {
+                val newNode = intent.getStringExtra(EXTRA_NODE_NAME)
+                if (!newNode.isNullOrBlank()) {
+                    activeNodeName = newNode
+                }
+                if (currentState == "connected" && speed.isNotEmpty()) {
+                    lastClashUpdateMs = System.currentTimeMillis()
                     updateNotification(
-                        title = "Mifan · $activeNodeName",
-                        content = if (total.isNotEmpty()) "$speed  ($total)" else speed
+                        title = "AXIOM · $activeNodeName",
+                        content = if (total.isNotEmpty()) "$speed  ·  $total" else speed
                     )
                 }
                 return START_STICKY
@@ -106,7 +165,7 @@ class MifanVpnService : VpnService() {
 
             ACTION_START, null -> {
                 val configJson = intent?.getStringExtra(EXTRA_CONFIG_JSON)
-                activeNodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "Mifan"
+                activeNodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "AXIOM"
                 perAppMode = intent?.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
                 perAppPackages =
                     intent?.getStringArrayListExtra(EXTRA_PER_APP_PACKAGES) ?: emptyList()
@@ -119,13 +178,11 @@ class MifanVpnService : VpnService() {
 
                 startForegroundCompat(
                     buildNotification(
-                        title = "Mifan · 正在连接 $activeNodeName",
-                        content = "正在初始化 sing-box 内核..."
+                        title = "AXIOM · $activeNodeName",
+                        content = "正在建立加密隧道..."
                     )
                 )
-                worker.execute {
-                    startTunnelInternal(configJson)
-                }
+                worker.execute { startTunnelInternal(configJson) }
                 return START_STICKY
             }
         }
@@ -138,34 +195,33 @@ class MifanVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        stopNativeTrafficTicker()
         stopCoreObjectsOnly()
+        tickerExecutor.shutdownNow()
         worker.shutdownNow()
         super.onDestroy()
     }
 
     private fun startTunnelInternal(configJson: String) {
+        stopNativeTrafficTicker()
         stopCoreObjectsOnly()
         emitState("connecting", "正在启动 sing-box VPN 隧道...")
 
         if (!isLibboxAvailable()) {
-            emitState(
-                "error",
-                "当前 APK 尚未内置 android/app/libs/libbox.aar（请从 GitHub Actions build-libbox.yml 下载放入后重新构建）"
-            )
+            emitState("error", "APK 未内置 libbox.aar")
             stopSelf()
             return
         }
 
         try {
             val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
-            ensureLibboxSetup(libboxClass)
+            ensureLibboxSetupStatic(applicationContext)
 
             val version = try {
-                libboxClass.getMethod("version").invoke(null)?.toString() ?: "unknown"
+                libboxClass.getMethod("version").invoke(null)?.toString() ?: "1.14"
             } catch (_: Throwable) {
-                "unknown"
+                "1.14"
             }
-            Log.i(TAG, "Starting libbox v$version")
 
             val platformInterfaceClass =
                 Class.forName("io.nekohasekai.libbox.PlatformInterface")
@@ -195,11 +251,12 @@ class MifanVpnService : VpnService() {
             ).invoke(server, configJson, overrideOpts)
 
             commandServer = server
-            emitState("connected", "sing-box v$version VPN 隧道已建立 ($activeNodeName)")
+            emitState("connected", "AXIOM 隧道已连接 ($activeNodeName · sing-box $version)")
             updateNotification(
-                title = "Mifan · $activeNodeName",
-                content = "sing-box v$version 运行中 · 等待流量..."
+                title = "AXIOM · $activeNodeName",
+                content = "↑ 0 B/s   ↓ 0 B/s"
             )
+            startNativeTrafficTicker()
         } catch (t: Throwable) {
             val root = unwrapInvocationException(t)
             Log.e(TAG, "Failed to start libbox service", root)
@@ -209,35 +266,67 @@ class MifanVpnService : VpnService() {
         }
     }
 
+    /**
+     * Native 1s fallback traffic speed monitor using Android UID TrafficStats.
+     * Ensures the status bar notification ALWAYS displays live speed & node name,
+     * even when Flutter UI is in background or Clash WS hasn't pushed recently.
+     */
+    private fun startNativeTrafficTicker() {
+        stopNativeTrafficTicker()
+        val uid = Process.myUid()
+        baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        baseRxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        lastTxBytes = baseTxBytes
+        lastRxBytes = baseRxBytes
+
+        tickerFuture = tickerExecutor.scheduleAtFixedRate({
+            try {
+                if (currentState != "connected") return@scheduleAtFixedRate
+                val now = System.currentTimeMillis()
+                // If Flutter Clash API pushed an update within the last 1.8s, skip to avoid double notify
+                if (now - lastClashUpdateMs < 1800L) return@scheduleAtFixedRate
+
+                val curTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(lastTxBytes)
+                val curRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(lastRxBytes)
+                val upRate = (curTx - lastTxBytes).coerceAtLeast(0L)
+                val downRate = (curRx - lastRxBytes).coerceAtLeast(0L)
+                val totalUp = (curTx - baseTxBytes).coerceAtLeast(0L)
+                val totalDown = (curRx - baseRxBytes).coerceAtLeast(0L)
+                lastTxBytes = curTx
+                lastRxBytes = curRx
+
+                updateNotification(
+                    title = "AXIOM · $activeNodeName",
+                    content = "↑ ${fmtBytes(upRate)}/s   ↓ ${fmtBytes(downRate)}/s  ·  累计 ↓${fmtBytes(totalDown)}"
+                )
+            } catch (_: Throwable) {
+            }
+        }, 1L, 1L, TimeUnit.SECONDS)
+    }
+
+    private fun stopNativeTrafficTicker() {
+        tickerFuture?.cancel(false)
+        tickerFuture = null
+    }
+
+    private fun fmtBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format("%.2f MB", mb)
+        val gb = mb / 1024.0
+        return String.format("%.2f GB", gb)
+    }
+
     private fun unwrapInvocationException(t: Throwable): Throwable {
         var cur: Throwable = t
-        while (cur.cause != null && (cur is java.lang.reflect.InvocationTargetException || cur.message == null)) {
+        while (cur.cause != null &&
+            (cur is java.lang.reflect.InvocationTargetException || cur.message == null)
+        ) {
             cur = cur.cause!!
         }
         return cur
-    }
-
-    private fun ensureLibboxSetup(libboxClass: Class<*>) {
-        if (libboxInitialized) return
-        val baseDir = File(filesDir, "singbox").apply { mkdirs() }
-        val workingDir = File(baseDir, "working").apply { mkdirs() }
-        val tempDir = File(cacheDir, "singbox_tmp").apply { mkdirs() }
-
-        val setupOptsClass = Class.forName("io.nekohasekai.libbox.SetupOptions")
-        val opts = setupOptsClass.getDeclaredConstructor().newInstance()
-        setupOptsClass.getMethod("setBasePath", String::class.java)
-            .invoke(opts, baseDir.absolutePath)
-        setupOptsClass.getMethod("setWorkingPath", String::class.java)
-            .invoke(opts, workingDir.absolutePath)
-        setupOptsClass.getMethod("setTempPath", String::class.java)
-            .invoke(opts, tempDir.absolutePath)
-        setupOptsClass.getMethod("setFixAndroidStack", Boolean::class.javaPrimitiveType)
-            .invoke(opts, true)
-        setupOptsClass.getMethod("setLogMaxLines", Long::class.javaPrimitiveType)
-            .invoke(opts, 300L)
-
-        libboxClass.getMethod("setup", setupOptsClass).invoke(null, opts)
-        libboxInitialized = true
     }
 
     private fun createCommandServerHandlerProxy(handlerClass: Class<*>): Any {
@@ -299,59 +388,70 @@ class MifanVpnService : VpnService() {
                 }
                 "startNeighborMonitor", "closeNeighborMonitor" -> null
                 "findConnectionOwner" -> findConnectionOwnerObj(args)
-                "getInterfaces" -> createEmptyIterator("io.nekohasekai.libbox.NetworkInterfaceIterator")
+                "getInterfaces" ->
+                    createEmptyIterator("io.nekohasekai.libbox.NetworkInterfaceIterator")
                 "readWIFIState" -> null
                 "localDNSTransport" -> null
                 "sendNotification", "cancelNotification", "registerMyInterface" -> null
-                "tailscaleHostname" -> "mifan-android"
+                "tailscaleHostname" -> "axiom-android"
                 else -> defaultReturnValue(method.returnType)
             }
         }
     }
 
     private fun openTunFromLibboxOptions(options: Any?): Int {
+        val mtu = readIntOption(options, "getMTU", 1400).coerceIn(1280, 1500)
         val builder = Builder()
-            .setSession("Mifan")
-            .setMtu(readIntOption(options, "getMTU", 9000))
+            .setSession("AXIOM")
+            .setMtu(mtu)
 
-        // Read IPv4 & IPv6 addresses from libbox TunOptions
-        var addedAddress = false
+        // Read IPv4 & IPv6 addresses; ALWAYS ensure both IPv4 and IPv6 TUN addresses exist
+        // so dual-stack Android carriers never leak Telegram IPv6 outside the VPN!
+        var addedV4Addr = false
+        var addedV6Addr = false
         try {
             val inet4Iter = options?.javaClass?.getMethod("getInet4Address")?.invoke(options)
-            addedAddress = applyPrefixIterator(inet4Iter) { addr, prefix ->
+            addedV4Addr = applyPrefixIterator(inet4Iter) { addr, prefix ->
                 builder.addAddress(addr, prefix)
-            } || addedAddress
-
+            }
             val inet6Iter = options?.javaClass?.getMethod("getInet6Address")?.invoke(options)
-            applyPrefixIterator(inet6Iter) { addr, prefix ->
+            addedV6Addr = applyPrefixIterator(inet6Iter) { addr, prefix ->
                 builder.addAddress(addr, prefix)
             }
         } catch (e: Throwable) {
-            Log.w(TAG, "Reading TunOptions addresses failed, using default: ${e.message}")
+            Log.w(TAG, "TunOptions address fallback: ${e.message}")
         }
-        if (!addedAddress) {
+        if (!addedV4Addr) {
             builder.addAddress("172.19.0.1", 30)
         }
+        if (!addedV6Addr) {
+            builder.addAddress("fdfe:dcba:9876::1", 126)
+        }
 
-        // Read routes
-        var addedRoute = false
+        // Read routes from both RouteAddress AND RouteRange (sing-box v1.14 auto_route uses RouteRange);
+        // Always guarantee both 0.0.0.0/0 and ::/0 are captured into TUN!
+        var addedV4Route = false
+        var addedV6Route = false
         try {
-            val route4Iter = options?.javaClass?.getMethod("getInet4RouteAddress")?.invoke(options)
-            addedRoute = applyPrefixIterator(route4Iter) { addr, prefix ->
-                builder.addRoute(addr, prefix)
-            } || addedRoute
+            val r4a = options?.javaClass?.getMethod("getInet4RouteAddress")?.invoke(options)
+            val r4r = options?.javaClass?.getMethod("getInet4RouteRange")?.invoke(options)
+            addedV4Route = applyPrefixIterator(r4a) { a, p -> builder.addRoute(a, p) } ||
+                applyPrefixIterator(r4r) { a, p -> builder.addRoute(a, p) }
 
-            val route6Iter = options?.javaClass?.getMethod("getInet6RouteAddress")?.invoke(options)
-            applyPrefixIterator(route6Iter) { addr, prefix ->
-                builder.addRoute(addr, prefix)
-            }
+            val r6a = options?.javaClass?.getMethod("getInet6RouteAddress")?.invoke(options)
+            val r6r = options?.javaClass?.getMethod("getInet6RouteRange")?.invoke(options)
+            addedV6Route = applyPrefixIterator(r6a) { a, p -> builder.addRoute(a, p) } ||
+                applyPrefixIterator(r6r) { a, p -> builder.addRoute(a, p) }
         } catch (_: Throwable) {
         }
-        if (!addedRoute) {
+        if (!addedV4Route) {
             builder.addRoute("0.0.0.0", 0)
         }
+        if (!addedV6Route) {
+            builder.addRoute("::", 0)
+        }
 
-        // Read DNS servers (v1.14+ returns StringIterator)
+        // DNS servers inside TUN
         var addedDns = false
         try {
             val dnsIter = options?.javaClass?.getMethod("getDNSServerAddress")?.invoke(options)
@@ -366,8 +466,7 @@ class MifanVpnService : VpnService() {
                     }
                 }
             }
-        } catch (e: Throwable) {
-            Log.w(TAG, "Reading TunOptions DNS failed, using default: ${e.message}")
+        } catch (_: Throwable) {
         }
         if (!addedDns) {
             builder.addDnsServer("172.19.0.2")
@@ -377,7 +476,7 @@ class MifanVpnService : VpnService() {
             builder.setMetered(false)
         }
 
-        // Per-App Proxy enforcement (always keep self excluded to prevent routing loops)
+        // Per-App Proxy enforcement (always exclude self to prevent routing loops)
         when (perAppMode) {
             "allowSelected" -> {
                 if (perAppPackages.isNotEmpty()) {
@@ -408,7 +507,7 @@ class MifanVpnService : VpnService() {
         }
 
         val pfd = builder.establish()
-            ?: throw IllegalStateException("Android VpnService.Builder.establish() 返回 null（未授予 VPN 权限）")
+            ?: throw IllegalStateException("Android VpnService.Builder.establish() 返回 null")
         tunPfd = pfd
         return pfd.fd
     }
@@ -424,10 +523,14 @@ class MifanVpnService : VpnService() {
         while (hasNext.invoke(iter) == true) {
             val prefixObj = next.invoke(iter) ?: continue
             val addr = prefixObj.javaClass.getMethod("address").invoke(prefixObj)?.toString()
-            val prefixLen = (prefixObj.javaClass.getMethod("prefix").invoke(prefixObj) as? Number)?.toInt()
+            val prefixLen =
+                (prefixObj.javaClass.getMethod("prefix").invoke(prefixObj) as? Number)?.toInt()
             if (!addr.isNullOrBlank() && prefixLen != null) {
-                consumer(addr, prefixLen)
-                count++
+                try {
+                    consumer(addr, prefixLen)
+                    count++
+                } catch (_: Throwable) {
+                }
             }
         }
         return count > 0
@@ -499,8 +602,7 @@ class MifanVpnService : VpnService() {
             .build()
         try {
             cm.registerNetworkCallback(req, callback)
-        } catch (e: Throwable) {
-            Log.w(TAG, "registerNetworkCallback warning: ${e.message}")
+        } catch (_: Throwable) {
         }
     }
 
@@ -518,7 +620,8 @@ class MifanVpnService : VpnService() {
         } catch (_: Throwable) {
             0
         }
-        val isExpensive = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val isExpensive =
+            caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         try {
             invokeUpdateDefault(listener, updateMethod, ifaceName, ifaceIdx, isExpensive, false)
         } catch (_: Throwable) {
@@ -617,6 +720,7 @@ class MifanVpnService : VpnService() {
     }
 
     private fun stopTunnel(notify: Boolean) {
+        stopNativeTrafficTicker()
         stopCoreObjectsOnly()
         if (notify) {
             emitState("disconnected", "VPN 隧道已断开")
@@ -634,11 +738,13 @@ class MifanVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Mifan 代理服务",
+                "AXIOM 隧道状态与实时网速",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "显示代理连接状态与实时上下行网速"
+                description = "常驻展示当前连接的代理节点与上下行实时网速"
                 setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
@@ -667,13 +773,18 @@ class MifanVpnService : VpnService() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setSmallIcon(R.drawable.ic_stat_axiom)
             .setContentTitle(title)
             .setContentText(content)
+            .setSubText("VPN 运行中")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "断开", stopPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "断开连接", stopPending)
             .build()
     }
 

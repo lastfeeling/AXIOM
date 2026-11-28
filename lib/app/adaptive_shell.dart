@@ -69,15 +69,28 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     if (!uiState.initialized) {
       return LiquidGlassBackdrop(
         enabled: liquidGlass,
-        child: const Scaffold(
+        child: Scaffold(
           backgroundColor: Colors.transparent,
           body: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                CircularProgressIndicator(),
-                SizedBox(height: 16),
-                Text('正在初始化 Mifan 代理引擎...'),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.asset(
+                    'assets/images/axiom_logo.png',
+                    width: 64,
+                    height: 64,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                ),
+                const SizedBox(height: 12),
+                const Text('正在初始化 AXIOM 代理引擎...'),
               ],
             ),
           ),
@@ -112,30 +125,24 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       child: Column(
                         children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  Theme.of(context).colorScheme.primary,
-                                  Theme.of(context).colorScheme.tertiary,
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: const Icon(
-                              Icons.shield_rounded,
-                              color: Colors.white,
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.asset(
+                              'assets/images/axiom_logo.png',
+                              width: 44,
+                              height: 44,
                             ),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Mifan',
+                            'AXIOM',
                             style: Theme.of(context)
                                 .textTheme
                                 .labelMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.1,
+                                ),
                           ),
                         ],
                       ),

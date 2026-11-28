@@ -60,6 +60,7 @@ class SpeedTester {
     String testUrl = 'https://www.gstatic.com/generate_204',
     int timeoutMs = 5000,
     int concurrency = 10,
+    String Function(ProxyNode node)? outboundTagResolver,
     void Function(String nodeId, int ms)? onResult,
   }) async {
     final results = <String, int>{};
@@ -69,8 +70,11 @@ class SpeedTester {
       while (true) {
         if (nextIndex >= nodes.length) return;
         final node = nodes[nextIndex++];
+        final outboundTag = outboundTagResolver != null
+            ? outboundTagResolver(node)
+            : node.tag;
         final ms = await clashApi.testOutboundDelay(
-          outboundTag: node.tag,
+          outboundTag: outboundTag,
           testUrl: testUrl,
           timeoutMs: timeoutMs,
         );

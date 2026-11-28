@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 class DropletNavDestination {
@@ -15,8 +17,11 @@ class DropletNavDestination {
   final IconData selectedIcon;
 }
 
-/// CoolApk / iOS 26 inspired floating Liquid Glass Bottom Bar with an interactive
-/// sliding water-droplet bubble (`水滴气泡`) that stretches organically as you drag or switch tabs.
+/// CoolApk / iOS 26 Liquid Glass Bottom Dock with a crystal-clear transparent
+/// refractive water-droplet lens (`透明折射水滴透镜`) featuring:
+/// - Instant tactile press-down water bead swell + ripple + convex icon magnification (`按下水滴鼓起与折射放大`)
+/// - Velocity-coupled surface-tension teardrop stretch while sliding across tabs
+/// - Underdamped `SpringSimulation` liquid bounce on release
 class DropletLiquidGlassNavBar extends StatefulWidget {
   const DropletLiquidGlassNavBar({
     super.key,
@@ -37,68 +42,140 @@ class DropletLiquidGlassNavBar extends StatefulWidget {
 }
 
 class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _animController;
-  late double _fromPos;
-  late double _toPos;
-  double _currentPos = 0.0;
-  bool _isDragging = false;
-  double _dragVelocityNorm = 0.0;
+    with TickerProviderStateMixin {
+  late final AnimationController _posController;
+  late final AnimationController _pressController;
+
+  bool _pointerActive = false;
+  int? _activePointerId;
+  double _targetSlotPos = 0.0;
+  double _slideVelocityNorm = 0.0;
+  double _lastPointerDx = 0.0;
+
+  static const _spring = SpringDescription(
+    mass: 1.0,
+    stiffness: 430.0,
+    damping: 23.5,
+  );
 
   @override
   void initState() {
     super.initState();
-    _fromPos = widget.selectedIndex.toDouble();
-    _toPos = widget.selectedIndex.toDouble();
-    _currentPos = _toPos;
-    _animController = AnimationController(
+    _posController = AnimationController.unbounded(
       vsync: this,
-      duration: const Duration(milliseconds: 360),
+      value: widget.selectedIndex.toDouble(),
     )..addListener(() {
-        if (!_isDragging) {
-          final t = Curves.easeOutBack.transform(_animController.value);
-          setState(() {
-            _currentPos = _fromPos + (_toPos - _fromPos) * t;
-          });
-        }
+        if (mounted) setState(() {});
+      });
+
+    _pressController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 115),
+      reverseDuration: const Duration(milliseconds: 280),
+    )..addListener(() {
+        if (mounted) setState(() {});
       });
   }
 
   @override
   void didUpdateWidget(covariant DropletLiquidGlassNavBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedIndex != widget.selectedIndex && !_isDragging) {
-      _animateTo(widget.selectedIndex.toDouble());
+    if (oldWidget.selectedIndex != widget.selectedIndex && !_pointerActive) {
+      _springTo(widget.selectedIndex.toDouble());
     }
   }
 
-  void _animateTo(double target) {
-    _fromPos = _currentPos;
-    _toPos = target;
-    _animController
-      ..reset()
-      ..forward();
+  void _springTo(double target, {double initialVelocity = 0.0}) {
+    final sim = SpringSimulation(
+      _spring,
+      _posController.value,
+      target,
+      initialVelocity,
+    );
+    _posController.animateWith(sim);
   }
 
   @override
   void dispose() {
-    _animController.dispose();
+    _posController.dispose();
+    _pressController.dispose();
     super.dispose();
   }
 
-  void _handleDragUpdate(DragUpdateDetails details, double slotWidth) {
+  double _localXToSlotPos(
+    double localX,
+    double hPadding,
+    double slotWidth,
+    int count,
+  ) {
+    final raw = (localX - hPadding) / slotWidth - 0.5;
+    return raw.clamp(0.0, (count - 1).toDouble());
+  }
+
+  void _onPointerDown(
+    PointerDownEvent event,
+    double hPadding,
+    double slotWidth,
+  ) {
+    if (_activePointerId != null) return;
     final count = widget.destinations.length;
-    if (slotWidth <= 0 || count <= 1) return;
+    if (count <= 0 || slotWidth <= 0) return;
 
-    final deltaPos = details.delta.dx / slotWidth;
-    final nextPos = (_currentPos + deltaPos).clamp(0.0, (count - 1).toDouble());
-    final nearest = nextPos.round();
-    final velocityBoost = (details.delta.dx.abs() / 16.0).clamp(0.0, 1.0);
+    _activePointerId = event.pointer;
+    _pointerActive = true;
+    _lastPointerDx = event.localPosition.dx;
 
+    // Immediately swell the crystal water droplet on finger touch!
+    HapticFeedback.lightImpact();
+    _pressController.forward();
+
+    final targetPos = _localXToSlotPos(
+      event.localPosition.dx,
+      hPadding,
+      slotWidth,
+      count,
+    );
+    _targetSlotPos = targetPos;
+    final tappedIdx = targetPos.round().clamp(0, count - 1);
+
+    // Pull the swollen water droplet toward the pressed position with surface tension
+    final distance = (targetPos - _posController.value).abs();
     setState(() {
-      _isDragging = true;
-      _currentPos = nextPos;
-      _dragVelocityNorm = (_dragVelocityNorm * 0.65) + (velocityBoost * 0.35);
+      _slideVelocityNorm = (distance * 0.45).clamp(0.0, 0.85);
+    });
+    _springTo(targetPos, initialVelocity: (targetPos - _posController.value) * 4.0);
+
+    if (tappedIdx != widget.selectedIndex) {
+      widget.onSelected(tappedIdx);
+    }
+  }
+
+  void _onPointerMove(
+    PointerMoveEvent event,
+    double hPadding,
+    double slotWidth,
+  ) {
+    if (event.pointer != _activePointerId) return;
+    final count = widget.destinations.length;
+    if (count <= 1 || slotWidth <= 0) return;
+
+    final dx = event.localPosition.dx - _lastPointerDx;
+    _lastPointerDx = event.localPosition.dx;
+
+    final nextPos = _localXToSlotPos(
+      event.localPosition.dx,
+      hPadding,
+      slotWidth,
+      count,
+    );
+    _targetSlotPos = nextPos;
+    final nearest = nextPos.round().clamp(0, count - 1);
+    final velBoost = (dx.abs() / 12.0).clamp(0.0, 1.0);
+
+    _posController.stop();
+    _posController.value = nextPos;
+    setState(() {
+      _slideVelocityNorm = (_slideVelocityNorm * 0.60) + (velBoost * 0.40);
     });
 
     if (nearest != widget.selectedIndex) {
@@ -107,18 +184,24 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     }
   }
 
-  void _handleDragEnd(DragEndDetails details) {
-    final target =
-        _currentPos.round().clamp(0, widget.destinations.length - 1);
+  void _onPointerFinish(PointerEvent event) {
+    if (event.pointer != _activePointerId) return;
+    final count = widget.destinations.length;
+    final snapIdx = _targetSlotPos.round().clamp(0, count - 1);
+
+    _activePointerId = null;
+    _pointerActive = false;
+    _pressController.reverse();
+
     setState(() {
-      _isDragging = false;
-      _dragVelocityNorm = 0.0;
+      _slideVelocityNorm = 0.0;
     });
-    if (target != widget.selectedIndex) {
+
+    if (snapIdx != widget.selectedIndex) {
       HapticFeedback.selectionClick();
-      widget.onSelected(target);
+      widget.onSelected(snapIdx);
     }
-    _animateTo(target.toDouble());
+    _springTo(snapIdx.toDouble());
   }
 
   @override
@@ -126,63 +209,47 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final count = widget.destinations.length;
+    final pos = _posController.value;
+    final pressT = Curves.easeOutCubic.transform(_pressController.value);
 
-    // Organic droplet stretch during slide or spring transition
-    final animMotion = _animController.isAnimating
-        ? (1.0 - (_animController.value - 0.5).abs() * 2.0).clamp(0.0, 1.0)
-        : 0.0;
-    final stretchFactor =
-        _isDragging ? (0.08 + _dragVelocityNorm * 0.16) : (animMotion * 0.12);
-    final dropletScaleX = 1.0 + stretchFactor;
-    final dropletScaleY = 1.0 - (stretchFactor * 0.38);
+    // Combine spring flight velocity + finger drag velocity + press-down water swell!
+    final springVelNorm = (_posController.velocity.abs() / 9.0).clamp(0.0, 1.0);
+    final horizontalStretch = _pointerActive
+        ? (_slideVelocityNorm * 0.24)
+        : (springVelNorm * 0.16);
 
-    final dockRadius = BorderRadius.circular(32);
+    // Pressing down swells the droplet like a plump convex bead of water (`按下水滴膨胀`)
+    final pressSwellX = pressT * 0.14;
+    final pressSwellY = pressT * 0.17;
+    final dropletScaleX = 1.0 + pressSwellX + horizontalStretch;
+    final dropletScaleY =
+        (1.0 + pressSwellY - (horizontalStretch * 0.42)).clamp(0.84, 1.24);
 
-    Widget buildInner(double maxWidth) {
-      const hPadding = 6.0;
+    final dockRadius = BorderRadius.circular(34);
+
+    Widget buildInteractiveDock(double maxWidth) {
+      const hPadding = 7.0;
       const vPadding = 5.0;
       const barHeight = 64.0;
-      final usableWidth = (maxWidth - hPadding * 2).clamp(120.0, 460.0);
+      final usableWidth = (maxWidth - hPadding * 2).clamp(160.0, 440.0);
       final slotWidth = usableWidth / count;
-      final dropletLeft = hPadding + (_currentPos * slotWidth);
+      final clampedVisualPos = pos.clamp(-0.14, (count - 1) + 0.14);
+      final dropletLeft = hPadding + (clampedVisualPos * slotWidth);
 
-      return GestureDetector(
+      return Listener(
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: (_) {
-          _animController.stop();
-          setState(() {
-            _isDragging = true;
-            _dragVelocityNorm = 0.25;
-          });
-          HapticFeedback.lightImpact();
-        },
-        onHorizontalDragUpdate: (d) => _handleDragUpdate(d, slotWidth),
-        onHorizontalDragEnd: _handleDragEnd,
+        onPointerDown: (e) => _onPointerDown(e, hPadding, slotWidth),
+        onPointerMove: (e) => _onPointerMove(e, hPadding, slotWidth),
+        onPointerUp: _onPointerFinish,
+        onPointerCancel: _onPointerFinish,
         child: SizedBox(
           width: usableWidth + hPadding * 2,
           height: barHeight,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              // Sliding Water-Droplet Bubble
-              Positioned(
-                left: dropletLeft,
-                top: vPadding,
-                width: slotWidth,
-                height: barHeight - vPadding * 2,
-                child: Transform.scale(
-                  scaleX: dropletScaleX,
-                  scaleY: dropletScaleY,
-                  child: _WaterDropletBubble(
-                    liquidGlass: widget.liquidGlass,
-                    isDragging: _isDragging,
-                    isDark: isDark,
-                    primary: scheme.primary,
-                  ),
-                ),
-              ),
-
-              // Foreground Tab Icons + Short Labels
+              // 1. Background Tab Icons & Labels (rendered beneath the transparent water lens
+              //    AND magnified optically as the water droplet passes over them!)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: hPadding),
                 child: Row(
@@ -191,18 +258,37 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                       Expanded(
                         child: _DropletTabItem(
                           destination: widget.destinations[i],
-                          proximity:
-                              (1.0 - (_currentPos - i).abs()).clamp(0.0, 1.0),
-                          onTap: () {
-                            if (i != widget.selectedIndex) {
-                              HapticFeedback.selectionClick();
-                              widget.onSelected(i);
-                            }
-                            _animateTo(i.toDouble());
-                          },
+                          proximity: (1.0 - (pos - i).abs()).clamp(0.0, 1.0),
+                          pressProgress: pressT,
+                          liquidGlass: widget.liquidGlass,
                         ),
                       ),
                   ],
+                ),
+              ),
+
+              // 2. Crystal-Clear Transparent Refractive Water-Droplet Lens OVERLAY!
+              //    Because real water is transparent, placing the crystal lens with zero center
+              //    opacity + specular meniscus + cyan caustic rim OVER the active item creates
+              //    authentic CoolApk / iOS 26 optical water refraction!
+              Positioned(
+                left: dropletLeft,
+                top: vPadding,
+                width: slotWidth,
+                height: barHeight - vPadding * 2,
+                child: IgnorePointer(
+                  child: Transform.scale(
+                    scaleX: dropletScaleX,
+                    scaleY: dropletScaleY,
+                    child: _CrystalWaterDropLens(
+                      liquidGlass: widget.liquidGlass,
+                      pressProgress: pressT,
+                      stretchAmount: horizontalStretch,
+                      isDark: isDark,
+                      primary: scheme.primary,
+                      tertiary: scheme.tertiary,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -215,28 +301,28 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
         ? BoxDecoration(
             borderRadius: dockRadius,
             gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
               colors: isDark
                   ? [
-                      Colors.white.withValues(alpha: 0.14),
-                      Colors.white.withValues(alpha: 0.06),
+                      const Color(0xFF162032).withValues(alpha: 0.56),
+                      const Color(0xFF0B111E).withValues(alpha: 0.66),
                     ]
                   : [
-                      Colors.white.withValues(alpha: 0.78),
-                      Colors.white.withValues(alpha: 0.52),
+                      Colors.white.withValues(alpha: 0.62),
+                      const Color(0xFFEFF6FF).withValues(alpha: 0.48),
                     ],
             ),
             border: Border.all(
               color: isDark
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : Colors.white.withValues(alpha: 0.92),
-              width: 1.2,
+                  ? Colors.white.withValues(alpha: 0.18)
+                  : Colors.white.withValues(alpha: 0.85),
+              width: 1.0,
             ),
             boxShadow: [
               BoxShadow(
                 color: isDark
-                    ? Colors.black.withValues(alpha: 0.45)
+                    ? Colors.black.withValues(alpha: 0.48)
                     : const Color(0xFF0F172A).withValues(alpha: 0.12),
                 blurRadius: 28,
                 offset: const Offset(0, 12),
@@ -246,7 +332,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
         : BoxDecoration(
             borderRadius: dockRadius,
             color: isDark
-                ? const Color(0xFF1C222D)
+                ? const Color(0xFF1A2230)
                 : scheme.surfaceContainerHighest,
             border: Border.all(
               color: scheme.outlineVariant.withValues(alpha: 0.5),
@@ -263,25 +349,39 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final container = Container(
-              decoration: barDecoration,
-              child: buildInner(constraints.maxWidth),
-            );
+            if (!widget.liquidGlass) {
+              return Center(
+                heightFactor: 1,
+                child: Container(
+                  decoration: barDecoration,
+                  child: buildInteractiveDock(constraints.maxWidth),
+                ),
+              );
+            }
 
+            // Keep Stack clipBehavior: Clip.none OUTSIDE the BackdropFilter so the
+            // swollen water droplet can bulge freely beyond the dock pill when pressed!
             return Center(
               heightFactor: 1,
-              child: widget.liquidGlass
-                  ? ClipRRect(
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: ClipRRect(
                       borderRadius: dockRadius,
                       child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                        child: container,
+                        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                        child: DecoratedBox(decoration: barDecoration),
                       ),
-                    )
-                  : container,
+                    ),
+                  ),
+                  buildInteractiveDock(constraints.maxWidth),
+                ],
+              ),
             );
           },
         ),
@@ -290,88 +390,246 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
   }
 }
 
-class _WaterDropletBubble extends StatelessWidget {
-  const _WaterDropletBubble({
+/// Crystal-transparent water-droplet optical lens (`透明水滴光学透镜`):
+/// Completely transparent center with curved top meniscus reflection, chromatic
+/// dispersion fresnel edge, internal bottom caustic light arc, and press-down water ripple!
+class _CrystalWaterDropLens extends StatelessWidget {
+  const _CrystalWaterDropLens({
     required this.liquidGlass,
-    required this.isDragging,
+    required this.pressProgress,
+    required this.stretchAmount,
     required this.isDark,
     required this.primary,
+    required this.tertiary,
   });
 
   final bool liquidGlass;
-  final bool isDragging;
+  final double pressProgress;
+  final double stretchAmount;
   final bool isDark;
   final Color primary;
+  final Color tertiary;
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(27);
+    final radius = BorderRadius.circular(28);
 
     if (!liquidGlass) {
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
+      return DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: radius,
-          color: primary.withValues(alpha: isDark ? 0.28 : 0.16),
+          color: primary.withValues(alpha: isDark ? 0.22 : 0.14),
+          border: Border.all(
+            color: primary.withValues(alpha: 0.35 + pressProgress * 0.35),
+            width: 1.1,
+          ),
         ),
       );
     }
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isDark
-              ? [
-                  Colors.white.withValues(alpha: isDragging ? 0.34 : 0.25),
-                  primary.withValues(alpha: isDragging ? 0.38 : 0.28),
-                  primary.withValues(alpha: 0.14),
-                ]
-              : [
-                  Colors.white.withValues(alpha: 0.96),
-                  primary.withValues(alpha: isDragging ? 0.24 : 0.16),
-                  Colors.white.withValues(alpha: 0.65),
-                ],
-        ),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: isDragging ? 0.62 : 0.42)
-              : Colors.white.withValues(alpha: 0.98),
-          width: isDragging ? 1.5 : 1.1,
-        ),
         boxShadow: [
+          // Soft outer shadow cast by the elevated water bead
+          BoxShadow(
+            color: Colors.black.withValues(
+              alpha: isDark
+                  ? (0.28 + pressProgress * 0.16)
+                  : (0.09 + pressProgress * 0.08),
+            ),
+            blurRadius: 12 + pressProgress * 8,
+            offset: Offset(0, 4 + pressProgress * 3),
+          ),
+          // Focused cyan caustic glow beneath the water droplet
           BoxShadow(
             color: primary.withValues(
-              alpha: isDark
-                  ? (isDragging ? 0.38 : 0.22)
-                  : (isDragging ? 0.25 : 0.14),
+              alpha: (isDark ? 0.18 : 0.14) + pressProgress * 0.22,
             ),
-            blurRadius: isDragging ? 18 : 12,
-            spreadRadius: isDragging ? 1 : 0,
+            blurRadius: 14 + pressProgress * 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: Container(
-          margin: const EdgeInsets.only(top: 3, left: 14, right: 14),
-          height: 5,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            gradient: LinearGradient(
-              colors: [
-                Colors.white.withValues(alpha: 0.0),
-                Colors.white.withValues(alpha: isDark ? 0.48 : 0.85),
-                Colors.white.withValues(alpha: 0.0),
-              ],
-            ),
-          ),
+      child: CustomPaint(
+        painter: _WaterDropOpticsPainter(
+          pressProgress: pressProgress,
+          stretchAmount: stretchAmount,
+          isDark: isDark,
+          primary: primary,
+          tertiary: tertiary,
         ),
       ),
     );
+  }
+}
+
+class _WaterDropOpticsPainter extends CustomPainter {
+  const _WaterDropOpticsPainter({
+    required this.pressProgress,
+    required this.stretchAmount,
+    required this.isDark,
+    required this.primary,
+    required this.tertiary,
+  });
+
+  final double pressProgress;
+  final double stretchAmount;
+  final bool isDark;
+  final Color primary;
+  final Color tertiary;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final radius = Radius.circular(size.height * 0.52);
+    final rrect = RRect.fromRectAndRadius(rect, radius);
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // 1. Crystal-clear water interior with subtle peripheral fresnel refraction
+    //    (center alpha = 0.00 -> pure transparent water!)
+    final lensFill = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.0, -0.18),
+        radius: 0.96,
+        colors: [
+          Colors.white.withValues(alpha: 0.0),
+          Colors.white.withValues(alpha: 0.015 + pressProgress * 0.03),
+          primary.withValues(
+            alpha: (isDark ? 0.10 : 0.07) + pressProgress * 0.10,
+          ),
+          Colors.white.withValues(
+            alpha: (isDark ? 0.22 : 0.34) + pressProgress * 0.18,
+          ),
+        ],
+        stops: const [0.0, 0.58, 0.84, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, lensFill);
+
+    // 2. Press-down expanding water-ripple ring (`按下水波纹扩散`)
+    if (pressProgress > 0.01) {
+      final rippleRadius =
+          (size.longestSide * 0.22) + (size.longestSide * 0.36 * pressProgress);
+      final ripplePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6 * (1.0 - pressProgress * 0.35)
+        ..color = Colors.white.withValues(
+          alpha: (isDark ? 0.38 : 0.55) * (1.0 - pressProgress * 0.45),
+        );
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: rect.center,
+          width: rippleRadius * 1.45,
+          height: rippleRadius * 0.95,
+        ),
+        ripplePaint,
+      );
+    }
+
+    // 3. Bottom internal caustic light arc (focused light passing through the convex water drop)
+    final causticRect = Rect.fromLTWH(
+      size.width * 0.12,
+      size.height * 0.62,
+      size.width * 0.76,
+      size.height * 0.34,
+    );
+    final causticPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.0, 0.85),
+        radius: 0.85,
+        colors: [
+          Color.lerp(primary, Colors.white, 0.55)!.withValues(
+            alpha: (isDark ? 0.30 : 0.36) + pressProgress * 0.20,
+          ),
+          tertiary.withValues(alpha: 0.08 + pressProgress * 0.08),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(causticRect);
+    canvas.drawOval(causticRect, causticPaint);
+
+    // 4. Top glossy curved water meniscus specular highlight (`水滴顶部高光弯月面`)
+    final highlightWidth = size.width * (0.64 + pressProgress * 0.08);
+    final highlightLeft = (size.width - highlightWidth) / 2;
+    final highlightPath = Path()
+      ..moveTo(highlightLeft, size.height * 0.19)
+      ..quadraticBezierTo(
+        size.width * 0.5,
+        size.height * 0.04,
+        highlightLeft + highlightWidth,
+        size.height * 0.19,
+      )
+      ..quadraticBezierTo(
+        size.width * 0.5,
+        size.height * (0.13 + pressProgress * 0.03),
+        highlightLeft,
+        size.height * 0.19,
+      )
+      ..close();
+
+    final specularPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          Colors.white.withValues(alpha: 0.05),
+          Colors.white.withValues(
+            alpha: (isDark ? 0.78 : 0.95) + (pressProgress * 0.05),
+          ),
+          Colors.white.withValues(alpha: 0.05),
+        ],
+      ).createShader(
+        Rect.fromLTWH(highlightLeft, 0, highlightWidth, size.height * 0.24),
+      );
+    canvas.drawPath(highlightPath, specularPaint);
+
+    // Secondary micro-glint dot on top-left of the water drop (classic liquid bead reflection)
+    final glintPaint = Paint()
+      ..color = Colors.white.withValues(
+        alpha: (isDark ? 0.58 : 0.82) + pressProgress * 0.15,
+      );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(size.width * 0.24, size.height * 0.20),
+        width: 5.5 + pressProgress * 1.5,
+        height: 2.6 + pressProgress * 0.8,
+      ),
+      glintPaint,
+    );
+
+    canvas.restore();
+
+    // 5. Chromatic refractive water-surface tension rim (iridescent glass/water edge)
+    final borderRect = rect.deflate(0.7);
+    final borderRRect = RRect.fromRectAndRadius(
+      borderRect,
+      Radius.circular((size.height - 1.4) * 0.52),
+    );
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25 + pressProgress * 0.55
+      ..shader = SweepGradient(
+        center: Alignment.center,
+        transform: GradientRotation(-math.pi / 2 + stretchAmount * 0.4),
+        colors: [
+          Colors.white.withValues(alpha: isDark ? 0.82 : 0.98),
+          primary.withValues(alpha: (isDark ? 0.58 : 0.48) + pressProgress * 0.25),
+          Colors.white.withValues(alpha: isDark ? 0.32 : 0.68),
+          tertiary.withValues(alpha: (isDark ? 0.52 : 0.42) + pressProgress * 0.25),
+          Colors.white.withValues(alpha: isDark ? 0.82 : 0.98),
+        ],
+        stops: const [0.0, 0.25, 0.50, 0.75, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(borderRRect, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WaterDropOpticsPainter oldDelegate) {
+    return oldDelegate.pressProgress != pressProgress ||
+        oldDelegate.stretchAmount != stretchAmount ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.primary != primary;
   }
 }
 
@@ -379,48 +637,55 @@ class _DropletTabItem extends StatelessWidget {
   const _DropletTabItem({
     required this.destination,
     required this.proximity,
-    required this.onTap,
+    required this.pressProgress,
+    required this.liquidGlass,
   });
 
   final DropletNavDestination destination;
   final double proximity;
-  final VoidCallback onTap;
+  final double pressProgress;
+  final bool liquidGlass;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final active = proximity > 0.5;
     final color = Color.lerp(
-      scheme.onSurfaceVariant.withValues(alpha: 0.78),
+      scheme.onSurfaceVariant.withValues(alpha: 0.76),
       scheme.primary,
       proximity,
     )!;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Transform.scale(
-              scale: 1.0 + (proximity * 0.10),
-              child: Icon(
+    // Convex water-lens magnification: icons underneath the droplet magnify optically,
+    // and pressing down magnifies them even more (`凸透镜折射放大效果`)!
+    final lensMagnification =
+        1.0 + (proximity * 0.12) + (proximity * pressProgress * 0.12);
+    final verticalLift = -1.5 * proximity - (1.5 * proximity * pressProgress);
+
+    return Center(
+      child: Transform.translate(
+        offset: Offset(0, verticalLift),
+        child: Transform.scale(
+          scale: lensMagnification,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
                 active ? destination.selectedIcon : destination.icon,
                 size: 22,
                 color: color,
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              destination.label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: color,
+              const SizedBox(height: 2),
+              Text(
+                destination.label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: color,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

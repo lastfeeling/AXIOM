@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/providers.dart';
+import 'package:mifan/core/compiler/full_clash_compiler.dart';
+import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/main.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
 import 'package:mifan/models/proxy_protocol.dart';
+import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
 
@@ -104,18 +107,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. Streamlined 4-tab CoolApk-style DropletLiquidGlassNavBar
+    // 1. AXIOM branding + CoolApk-style Crystal Water-Droplet Nav Bar
+    expect(find.text('AXIOM'), findsOneWidget);
     expect(find.byType(DropletLiquidGlassNavBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('JP-Tokyo-REALITY'), findsAtLeastNWidgets(1));
 
-    // 2. Switch to Full Profile group BEFORE connecting -> immediately shows policy groups & rules!
+    // 2. Switch to Full Profile group BEFORE connecting -> immediately shows policy groups,测真延迟 & rules!
     await tester.tap(find.text('机场完整配置'));
     await tester.pumpAndSettle();
     expect(find.text('节点选择'), findsOneWidget);
     expect(find.text('AI 专用'), findsOneWidget);
+    expect(find.text('测真延迟'), findsOneWidget);
 
-    // Pre-select US-01 offline inside 节点选择
+    // Pre-select US-01 offline inside 节点选择 -> activeDisplayNodeName updates to US-01!
     await tester.tap(find.text('US-01').first);
     await tester.pumpAndSettle();
 
@@ -124,18 +129,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('openai.com'), findsOneWidget);
 
-    // 3. Switch to Built-in Curated Rules tab via droplet bar
-    await tester.tap(find.text('分流'));
+    // 3. Test press-down swell + spring slide on Crystal Water-Droplet Nav Bar (`分流` tab)
+    final routeTabCenter = tester.getCenter(find.text('分流'));
+    final gesture = await tester.startGesture(routeTabCenter);
+    await tester.pump(const Duration(milliseconds: 80));
+    await gesture.up();
     await tester.pumpAndSettle();
     expect(find.text('AI 大模型服务'), findsOneWidget);
     expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
 
-    // 4. Switch to Settings and toggle Liquid Glass off
+    // 4. Switch to Settings and verify AXIOM branding + Liquid Glass toggle
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('液态玻璃界面 (Liquid Glass)'), findsOneWidget);
     await tester.tap(find.text('液态玻璃界面 (Liquid Glass)'));
     await tester.pumpAndSettle();
+  });
+
+  test('FullClashProfileCompiler & SingBoxConfigCompiler enforce Telegram CIDRs and safe Android MTU', () {
+    const clashWithRuleSet = '''
+proxies:
+  - name: "HK-01"
+    type: trojan
+    server: hk.example.com
+    port: 443
+    password: pw
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies: [HK-01]
+  - name: "Telegram"
+    type: select
+    proxies: [HK-01]
+rules:
+  - RULE-SET,telegramcidr,Telegram
+  - MATCH,DIRECT
+''';
+    final compiled = FullClashProfileCompiler.compile(
+      yamlText: clashWithRuleSet,
+      routing: const RoutingAndDnsConfig(ipv6Enabled: false),
+      settings: const AppSettings(tunMtu: 9000),
+      rulesetPaths: const RulesetPaths(),
+      clashSecret: 'sec',
+      includeTun: true,
+      isAndroid: true,
+    );
+    final inbounds = compiled.configMap['inbounds'] as List<dynamic>;
+    final tun = inbounds.firstWhere(
+      (e) => (e as Map<String, dynamic>)['type'] == 'tun',
+    ) as Map<String, dynamic>;
+    // Legacy 9000 MTU must be clamped to 1400 on Android, and dual-stack IPv6 TUN address included!
+    expect(tun['mtu'], 1400);
+    expect((tun['address'] as List<dynamic>), contains('fdfe:dcba:9876::1/126'));
+
+    final rules =
+        (compiled.configMap['route'] as Map<String, dynamic>)['rules']
+            as List<dynamic>;
+    final tgRule = rules.whereType<Map<String, dynamic>>().firstWhere(
+      (r) =>
+          r['ip_cidr'] != null &&
+          (r['ip_cidr'] as List<dynamic>).contains('149.154.160.0/20'),
+    );
+    expect(tgRule['outbound'], 'Telegram');
   });
 
   testWidgets('adapts to NavigationRail on wide screens', (tester) async {

@@ -7,7 +7,8 @@ import '../parser/clash_yaml_parser.dart';
 import 'singbox_config_compiler.dart';
 
 /// Compiles a complete Clash / Mihomo YAML profile (preserving `proxy-groups`, `rules`,
-/// AND applying user's offline `selectedGroupOverrides`) into a modern sing-box v1.14+ config.
+/// `RULE-SET` mappings, Telegram DC CIDRs, AND applying user's offline `selectedGroupOverrides`)
+/// into a modern sing-box v1.14+ config.
 class FullClashProfileCompiler {
   static CompiledSingBoxConfig compile({
     required String yamlText,
@@ -86,7 +87,6 @@ class FullClashProfileCompiler {
             'tolerance': (g['tolerance'] as num?)?.toInt() ?? 50,
           });
         } else {
-          // Apply user's offline pre-selected member if valid!
           final rawOverride = selectedGroupOverrides[name];
           final normalizedOverride =
               rawOverride == 'DIRECT' ? 'direct' : rawOverride;
@@ -105,7 +105,20 @@ class FullClashProfileCompiler {
       }
     }
 
-    final primaryTag = groupNames.isNotEmpty ? groupNames.first : nodes.first.name;
+    final primaryTag =
+        groupNames.isNotEmpty ? groupNames.first : nodes.first.name;
+    final telegramGroupTag = groupNames.firstWhere(
+      (g) {
+        final low = g.toLowerCase();
+        return low.contains('telegram') ||
+            low.contains('电报') ||
+            low == 'tg' ||
+            low.contains('tg ') ||
+            low.contains('讯息');
+      },
+      orElse: () => primaryTag,
+    );
+
     final outbounds = <Map<String, dynamic>>[
       ...groupOutbounds,
       ...nodeOutbounds,
@@ -113,14 +126,30 @@ class FullClashProfileCompiler {
     ];
 
     final routeRules = <Map<String, dynamic>>[
-      if (routing.sniffEnabled) {'action': 'sniff'},
+      if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ];
 
     final neededRuleSets = <String>{};
+    bool hasExplicitTelegramRule = false;
     String finalOutbound = primaryTag;
     final rawRules = doc['rules'];
+
+    void addResolvedRule(
+      Map<String, dynamic> matchMap, {
+      required bool isReject,
+      required String resolvedOut,
+    }) {
+      final copy = Map<String, dynamic>.from(matchMap);
+      if (isReject) {
+        copy['action'] = 'reject';
+      } else {
+        copy['outbound'] = resolvedOut;
+      }
+      routeRules.add(copy);
+    }
+
     if (rawRules is YamlList) {
       for (final rawRule in rawRules) {
         final line = rawRule.toString().trim();
@@ -143,50 +172,177 @@ class FullClashProfileCompiler {
         final resolvedOut =
             _resolveTarget(target, validOutboundTags, primaryTag);
 
-        Map<String, dynamic>? ruleMap;
         switch (ruleType) {
           case 'DOMAIN':
-            ruleMap = {'domain': [payload]};
+            addResolvedRule(
+              {'domain': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'DOMAIN-SUFFIX':
-            ruleMap = {'domain_suffix': [payload]};
+            if (payload.toLowerCase().contains('telegram') ||
+                payload.toLowerCase() == 't.me') {
+              hasExplicitTelegramRule = true;
+            }
+            addResolvedRule(
+              {'domain_suffix': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'DOMAIN-KEYWORD':
-            ruleMap = {'domain_keyword': [payload]};
+            if (payload.toLowerCase().contains('telegram')) {
+              hasExplicitTelegramRule = true;
+            }
+            addResolvedRule(
+              {'domain_keyword': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'IP-CIDR':
           case 'IP-CIDR6':
-            ruleMap = {'ip_cidr': [payload]};
+            if (payload.startsWith('91.108.') ||
+                payload.startsWith('149.154.')) {
+              hasExplicitTelegramRule = true;
+            }
+            addResolvedRule(
+              {'ip_cidr': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'DST-PORT':
             final p = int.tryParse(payload);
-            if (p != null) ruleMap = {'port': [p]};
+            if (p != null) {
+              addResolvedRule(
+                {'port': [p]},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+            }
           case 'PROCESS-NAME':
-            ruleMap = {'process_name': [payload]};
+            addResolvedRule(
+              {'process_name': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'GEOIP':
             final geoKey = payload.toLowerCase();
+            if (geoKey == 'telegram') {
+              hasExplicitTelegramRule = true;
+              addResolvedRule(
+                {'ip_cidr': SingBoxConfigCompiler.telegramCidrs},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+            }
             if (geoKey == 'lan' || geoKey == 'private') {
-              ruleMap = {'ip_is_private': true};
+              addResolvedRule(
+                {'ip_is_private': true},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
             } else {
               final tag = 'geoip-$geoKey';
               if (rulesetPaths.has(tag)) {
                 neededRuleSets.add(tag);
-                ruleMap = {'rule_set': [tag]};
+                addResolvedRule(
+                  {'rule_set': [tag]},
+                  isReject: isReject,
+                  resolvedOut: resolvedOut,
+                );
               }
             }
           case 'GEOSITE':
-            final tag = 'geosite-${payload.toLowerCase()}';
+            final gsKey = payload.toLowerCase();
+            if (gsKey == 'telegram') {
+              hasExplicitTelegramRule = true;
+            }
+            final tag = 'geosite-$gsKey';
             if (rulesetPaths.has(tag)) {
               neededRuleSets.add(tag);
-              ruleMap = {'rule_set': [tag]};
+              addResolvedRule(
+                {'rule_set': [tag]},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+            }
+          case 'RULE-SET':
+            final low = payload.toLowerCase();
+            if (low.contains('telegram') || low == 'tg' || low.contains('tgcidr')) {
+              hasExplicitTelegramRule = true;
+              addResolvedRule(
+                {'ip_cidr': SingBoxConfigCompiler.telegramCidrs},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+              addResolvedRule(
+                {'domain_suffix': SingBoxConfigCompiler.telegramDomains},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+              if (isAndroid) {
+                addResolvedRule(
+                  {'package_name': SingBoxConfigCompiler.telegramAndroidPackages},
+                  isReject: isReject,
+                  resolvedOut: resolvedOut,
+                );
+              }
+            }
+            if (low == 'lan' || low == 'lancidr' || low == 'private') {
+              addResolvedRule(
+                {'ip_is_private': true},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+              continue;
+            }
+            final mappedTags = _mapRuleProviderToBundledSrs(low)
+                .where(rulesetPaths.has)
+                .toList();
+            if (mappedTags.isNotEmpty) {
+              neededRuleSets.addAll(mappedTags);
+              addResolvedRule(
+                {'rule_set': mappedTags},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
             }
         }
-
-        if (ruleMap != null) {
-          if (isReject) {
-            ruleMap['action'] = 'reject';
-          } else {
-            ruleMap['outbound'] = resolvedOut;
-          }
-          routeRules.add(ruleMap);
-        }
       }
+    }
+
+    // Guarantee Telegram connectivity even if the Clash profile used custom unmapped RULE-SETs
+    // or omitted Telegram IPv6 CIDRs!
+    if (!hasExplicitTelegramRule) {
+      routeRules.insert(
+        routeRules.length > 3 ? 3 : routeRules.length,
+        {
+          'ip_cidr': SingBoxConfigCompiler.telegramCidrs,
+          'outbound': telegramGroupTag,
+        },
+      );
+      routeRules.insert(
+        routeRules.length > 4 ? 4 : routeRules.length,
+        {
+          'domain_suffix': SingBoxConfigCompiler.telegramDomains,
+          'outbound': telegramGroupTag,
+        },
+      );
+      if (isAndroid) {
+        routeRules.insert(
+          routeRules.length > 5 ? 5 : routeRules.length,
+          {
+            'package_name': SingBoxConfigCompiler.telegramAndroidPackages,
+            'outbound': telegramGroupTag,
+          },
+        );
+      }
+    } else if (isAndroid) {
+      // Even when IPv4 CIDRs were present in the Clash YAML, many older Clash YAMLs omit
+      // Telegram IPv6 CIDRs (`2001:b28:f23f::/48`, `2001:67c:4e8::/48`); ensure they never hit DIRECT!
+      routeRules.add({
+        'ip_cidr': SingBoxConfigCompiler.telegramCidrs,
+        'outbound': telegramGroupTag,
+      });
     }
 
     final ruleSets = <Map<String, dynamic>>[
@@ -199,6 +355,12 @@ class FullClashProfileCompiler {
             'path': rulesetPaths.pathFor(tag)!,
           },
     ];
+
+    final effectiveMtu = isAndroid
+        ? ((settings.tunMtu >= 1280 && settings.tunMtu <= 1500)
+            ? settings.tunMtu
+            : 1400)
+        : settings.tunMtu;
 
     final inbounds = <Map<String, dynamic>>[
       {
@@ -213,9 +375,9 @@ class FullClashProfileCompiler {
           'tag': 'tun-in',
           'address': [
             '172.19.0.1/30',
-            if (routing.ipv6Enabled) 'fdfe:dcba:9876::1/126',
+            if (routing.ipv6Enabled || isAndroid) 'fdfe:dcba:9876::1/126',
           ],
-          'mtu': settings.tunMtu,
+          'mtu': effectiveMtu,
           'auto_route': true,
           'strict_route': settings.strictRoute,
           'stack': settings.tunStack.singBoxValue,
@@ -253,6 +415,7 @@ class FullClashProfileCompiler {
               'tag': 'dns_fakeip',
               'type': 'fakeip',
               'inet4_range': routing.fakeIpIpv4Range,
+              if (routing.ipv6Enabled) 'inet6_range': routing.fakeIpIpv6Range,
             },
         ],
         'rules': [
@@ -300,6 +463,82 @@ class FullClashProfileCompiler {
       clashApiPort: settings.clashApiPort,
       mixedPort: settings.mixedPort,
     );
+  }
+
+  static List<String> _mapRuleProviderToBundledSrs(String low) {
+    if (low.contains('telegram') || low == 'tg' || low.contains('tgcidr')) {
+      return const ['geosite-telegram', 'geoip-telegram'];
+    }
+    if (low.contains('openai') ||
+        low.contains('chatgpt') ||
+        low.contains('claude') ||
+        low.contains('anthropic') ||
+        low == 'ai' ||
+        low.contains('ai_') ||
+        low.contains('ai-')) {
+      return const ['geosite-openai', 'geosite-anthropic'];
+    }
+    if (low.contains('gemini')) {
+      return const ['geosite-google-gemini'];
+    }
+    if (low.contains('youtube')) {
+      return const ['geosite-youtube'];
+    }
+    if (low.contains('netflix')) {
+      return const ['geosite-netflix', 'geoip-netflix'];
+    }
+    if (low.contains('disney')) {
+      return const ['geosite-disney'];
+    }
+    if (low.contains('spotify')) {
+      return const ['geosite-spotify'];
+    }
+    if (low.contains('tiktok') || low.contains('bytedance')) {
+      return const ['geosite-tiktok'];
+    }
+    if (low.contains('bilibili') || low.contains('bili')) {
+      return const ['geosite-bilibili'];
+    }
+    if (low.contains('github') || low.contains('git')) {
+      return const ['geosite-github'];
+    }
+    if (low.contains('google')) {
+      return const ['geosite-google', 'geoip-google'];
+    }
+    if (low.contains('apple') || low.contains('icloud')) {
+      return const ['geosite-apple'];
+    }
+    if (low.contains('microsoft') || low.contains('onedrive')) {
+      return const ['geosite-microsoft'];
+    }
+    if (low.contains('steam') || low.contains('game')) {
+      return const ['geosite-steam'];
+    }
+    if (low.contains('reject') ||
+        low.contains('advertising') ||
+        low == 'ad' ||
+        low.contains('adblock') ||
+        low.contains('ban') ||
+        low.contains('privacy')) {
+      return const ['geosite-category-ads-all'];
+    }
+    if (low == 'cncidr' || low == 'chinaip') {
+      return const ['geoip-cn'];
+    }
+    if (low == 'cn' ||
+        low == 'china' ||
+        low == 'chinadomain' ||
+        low == 'direct' ||
+        low == 'applications') {
+      return const ['geosite-cn', 'geoip-cn'];
+    }
+    if (low == 'proxy' ||
+        low == 'gfw' ||
+        low.contains('greatfire') ||
+        low.contains('tld-not-cn')) {
+      return const ['geosite-geolocation-!cn'];
+    }
+    return const [];
   }
 
   static String _resolveTarget(

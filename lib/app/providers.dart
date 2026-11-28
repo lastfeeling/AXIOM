@@ -10,6 +10,7 @@ import '../core/clash_api/clash_api_client.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
+import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
 import '../core/storage/app_repository.dart';
 import '../core/storage/ruleset_manager.dart';
@@ -70,6 +71,51 @@ class AppUiState {
     }
     final groupNodes = activeGroupNodes;
     return groupNodes.isNotEmpty ? groupNodes.first : null;
+  }
+
+  /// Resolves the human-readable leaf node name currently in effect for both
+  /// Node Mode and Full Profile Mode (used in Hero card & Android status bar notification).
+  String get activeDisplayNodeName {
+    final group = activeGroup;
+    if (!group.isFullProfile) {
+      return activeNode?.name ?? group.name;
+    }
+
+    final liveMap = {for (final pg in proxyGroups) pg.name: pg};
+    final structure = ProfileStructureParser.parse(group);
+    final staticMap = {for (final pg in structure.policyGroups) pg.name: pg};
+
+    String? cursor;
+    if (connectionState == VpnConnectionState.connected &&
+        proxyGroups.isNotEmpty) {
+      cursor = proxyGroups.first.name;
+    } else if (structure.policyGroups.isNotEmpty) {
+      cursor = structure.policyGroups.first.name;
+    }
+
+    final visited = <String>{};
+    while (cursor != null && cursor.isNotEmpty && !visited.contains(cursor)) {
+      visited.add(cursor);
+      if (connectionState == VpnConnectionState.connected &&
+          liveMap.containsKey(cursor)) {
+        final next = liveMap[cursor]!.now;
+        if (next.isEmpty) break;
+        if (!liveMap.containsKey(next) && !staticMap.containsKey(next)) {
+          return next == 'direct' ? 'DIRECT' : next;
+        }
+        cursor = next;
+      } else if (staticMap.containsKey(cursor)) {
+        final sg = staticMap[cursor]!;
+        final next = group.selectedGroupOverrides[cursor] ?? sg.defaultMember;
+        if (!staticMap.containsKey(next)) {
+          return next;
+        }
+        cursor = next;
+      } else {
+        return cursor;
+      }
+    }
+    return cursor ?? group.name;
   }
 
   AppUiState copyWith({
@@ -222,7 +268,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (group.isFullProfile &&
           group.rawContent != null &&
           group.rawContent!.trim().isNotEmpty) {
-        displayName = group.name;
+        displayName = state.activeDisplayNodeName;
         if (group.rawFormat == RawProfileFormat.clashYaml) {
           compiled = FullClashProfileCompiler.compile(
             yamlText: group.rawContent!,
@@ -345,10 +391,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       return;
     }
 
-    // Load proxy groups immediately
+    // Load proxy groups immediately and sync leaf node name to Android notification
     try {
       final groups = await api.getProxyGroups();
       state = state.copyWith(proxyGroups: groups);
+      unawaited(
+        SingBoxCoreAdapter.updateAndroidActiveNodeName(
+          state.activeDisplayNodeName,
+        ),
+      );
     } catch (_) {}
 
     _trafficSub = api.watchTraffic().listen(
@@ -362,6 +413,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           speedText: '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}',
           totalText:
               '累计 ↑${formatBytes(next.totalUpBytes)} ↓${formatBytes(next.totalDownBytes)}',
+          nodeDisplayName: state.activeDisplayNodeName,
         );
       },
       onError: (_) {},
@@ -421,6 +473,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         _clashApi != null) {
       try {
         await _clashApi!.selectProxy('proxy', target.tag);
+        unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(target.name));
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
@@ -458,6 +511,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
         await api.selectProxy(groupName, effectiveTarget);
         final groups = await api.getProxyGroups();
         state = state.copyWith(proxyGroups: groups);
+        unawaited(
+          SingBoxCoreAdapter.updateAndroidActiveNodeName(
+            state.activeDisplayNodeName,
+          ),
+        );
       } catch (_) {}
     }
   }
@@ -818,9 +876,28 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   // ==================== Latency Testing ====================
 
+  /// Ensures Full Profile groups always have hydrated ProxyNode items for disconnected/connected testing.
+  Future<List<ProxyNode>> _ensureActiveGroupNodesHydrated() async {
+    final existing = state.activeGroupNodes;
+    if (existing.isNotEmpty) return existing;
+    final group = state.activeGroup;
+    final raw = group.rawContent?.trim() ?? '';
+    if (group.isFullProfile && raw.isNotEmpty) {
+      final parsed = SubscriptionParser.parseContent(raw, groupId: group.id);
+      if (parsed.nodes.isNotEmpty) {
+        await _persist(
+          state.data.copyWith(nodes: [...state.data.nodes, ...parsed.nodes]),
+        );
+        return parsed.nodes;
+      }
+    }
+    return existing;
+  }
+
   Future<void> runTcpPingForActiveGroup() async {
-    final targets = state.activeGroupNodes;
-    if (targets.isEmpty || state.isTestingLatency) return;
+    if (state.isTestingLatency) return;
+    final targets = await _ensureActiveGroupNodesHydrated();
+    if (targets.isEmpty) return;
     state = state.copyWith(isTestingLatency: true);
     try {
       await SpeedTester.batchTcpPing(
@@ -841,17 +918,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<String?> runUrlTestForActiveGroup() async {
-    final targets = state.activeGroupNodes;
-    if (targets.isEmpty || state.isTestingLatency) return null;
+    if (state.isTestingLatency) return null;
+    final targets = await _ensureActiveGroupNodesHydrated();
+    if (targets.isEmpty) return '当前分组没有可测速节点';
     state = state.copyWith(isTestingLatency: true);
     try {
+      final group = state.activeGroup;
       final api = _clashApi;
+
+      // Case 1: VPN is already connected -> test directly via active Clash API!
+      // Note: In Full Profile Mode, outbounds are tagged by `node.name`; in Node Mode, by `node.tag`.
       if (state.connectionState == VpnConnectionState.connected &&
           api != null &&
           await api.ping()) {
         await SpeedTester.batchUrlTest(
           clashApi: api,
           nodes: targets,
+          outboundTagResolver: (n) => group.isFullProfile ? n.name : n.tag,
           testUrl: state.data.settings.urlTestUrl,
           timeoutMs: state.data.settings.urlTestTimeoutMs,
           concurrency: state.data.settings.urlTestConcurrency,
@@ -864,19 +947,65 @@ class AppStateNotifier extends Notifier<AppUiState> {
           },
         );
         await _repository?.save(state.data);
-        return null;
+        return '已完成 ${targets.length} 个节点的 HTTP 204 真连接延迟测速';
       }
 
-      // If disconnected on Desktop and sing-box binary is available, spawn ephemeral test core
-      if (!Platform.isAndroid) {
-        final testPort = state.data.settings.clashApiPort + 17;
-        final secret = generateId('t');
-        final cfg = SingBoxConfigCompiler.compileEphemeralTestConfig(
-          targetNodes: targets,
-          allNodes: state.data.nodes,
-          clashApiPort: testPort,
-          clashSecret: secret,
+      final testPort = state.data.settings.clashApiPort + 17;
+      final secret = generateId('t');
+      final cfg = SingBoxConfigCompiler.compileEphemeralTestConfig(
+        targetNodes: targets,
+        allNodes: state.data.nodes,
+        clashApiPort: testPort,
+        clashSecret: secret,
+      );
+
+      // Case 2: Disconnected on Android -> spin up TUN-free user-space libbox CommandServer!
+      if (Platform.isAndroid && state.androidLibboxAvailable) {
+        final started = await SingBoxCoreAdapter.startAndroidEphemeralCore(
+          cfg.toPrettyJson(),
         );
+        if (started) {
+          try {
+            final testApi = ClashApiClient(port: testPort, secret: secret);
+            bool ready = false;
+            for (int i = 0; i < 12; i++) {
+              if (await testApi.ping()) {
+                ready = true;
+                break;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 150));
+            }
+            if (ready) {
+              await SpeedTester.batchUrlTest(
+                clashApi: testApi,
+                nodes: targets,
+                testUrl: state.data.settings.urlTestUrl,
+                timeoutMs: state.data.settings.urlTestTimeoutMs,
+                concurrency: state.data.settings.urlTestConcurrency,
+                onResult: (nodeId, ms) {
+                  final updated = state.data.nodes.map((n) {
+                    if (n.id != nodeId) return n;
+                    return n.copyWith(
+                      latencyMs: ms,
+                      lastTestedAt: DateTime.now(),
+                    );
+                  }).toList();
+                  state = state.copyWith(
+                    data: state.data.copyWith(nodes: updated),
+                  );
+                },
+              );
+              await _repository?.save(state.data);
+              return '未连接状态下已完成 ${targets.length} 个节点真延迟测速 (HTTP 204)';
+            }
+          } finally {
+            await SingBoxCoreAdapter.stopAndroidEphemeralCore();
+          }
+        }
+      }
+
+      // Case 3: Disconnected on Desktop -> spawn ephemeral sing-box binary
+      if (!Platform.isAndroid) {
         final ephemeral = SingBoxCoreAdapter();
         try {
           await ephemeral.start(
@@ -906,14 +1035,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
             },
           );
           await _repository?.save(state.data);
-          return null;
+          return '未连接状态下已完成 ${targets.length} 个节点真延迟测速 (HTTP 204)';
         } finally {
           await ephemeral.stop();
           await ephemeral.dispose();
         }
       }
 
-      // Fallback on Android when VPN is off: run TCP ping & inform user
+      // Fallback if libbox is unavailable
       await SpeedTester.batchTcpPing(
         targets,
         concurrency: state.data.settings.urlTestConcurrency,
@@ -926,7 +1055,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         },
       );
       await _repository?.save(state.data);
-      return '当前未连接内核，已自动完成 TCP 握手测速；连接后可执行 HTTP 204 真连接延迟测速';
+      return '已完成 TCP 握手测速';
     } finally {
       state = state.copyWith(isTestingLatency: false);
     }

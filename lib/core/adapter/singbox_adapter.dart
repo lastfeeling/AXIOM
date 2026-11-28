@@ -245,17 +245,50 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         .toList();
   }
 
-  /// Android-only helper: updates live speed text shown in the persistent VPN notification.
+  /// Android-only helper: updates live speed text & node name in the persistent VPN notification.
   static Future<void> updateAndroidNotificationTraffic({
     required String speedText,
     required String totalText,
+    String? nodeDisplayName,
   }) async {
     if (!Platform.isAndroid) return;
     try {
       await _methodChannel.invokeMethod<void>('updateNotificationTraffic', {
         'speedText': speedText,
         'totalText': totalText,
+        'nodeDisplayName': ?nodeDisplayName,
       });
+    } catch (_) {}
+  }
+
+  /// Android-only helper: updates the active node name in the persistent notification immediately.
+  static Future<void> updateAndroidActiveNodeName(String nodeDisplayName) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _methodChannel.invokeMethod<void>('updateActiveNodeName', {
+        'nodeDisplayName': nodeDisplayName,
+      });
+    } catch (_) {}
+  }
+
+  /// Android-only helper: runs a TUN-free user-space sing-box instance for disconnected HTTP 204 URLTest.
+  static Future<bool> startAndroidEphemeralCore(String configJson) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'startEphemeralCore',
+        {'configJson': configJson},
+      );
+      return res?['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> stopAndroidEphemeralCore() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _methodChannel.invokeMethod<void>('stopEphemeralCore');
     } catch (_) {}
   }
 

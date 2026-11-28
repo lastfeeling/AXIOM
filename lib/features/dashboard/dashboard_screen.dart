@@ -64,7 +64,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ),
                 onChanged: (v) => setState(() => _searchQuery = v),
               )
-            : const Text('Mifan'),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset(
+                      'assets/images/axiom_logo.png',
+                      width: 28,
+                      height: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  const Text(
+                    'AXIOM',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.4,
+                    ),
+                  ),
+                ],
+              ),
         actions: [
           IconButton(
             tooltip: _searching ? '关闭搜索' : '搜索节点',
@@ -352,6 +372,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final structure = ProfileStructureParser.parse(group);
     final liveGroupMap = {for (final pg in ui.proxyGroups) pg.name: pg};
     final scheme = Theme.of(context).colorScheme;
+    final latencyByNodeName = <String, int?>{
+      for (final n in ui.activeGroupNodes) n.name: (n.latencyMs ?? n.tcpPingMs),
+    };
+    final fullProfileFilteredNodes = ui.activeGroupNodes.where((n) {
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.toLowerCase();
+      return n.name.toLowerCase().contains(q) ||
+          n.server.toLowerCase().contains(q) ||
+          n.protocol.displayName.toLowerCase().contains(q);
+    }).toList();
+    final allNodesById = {for (final n in ui.data.nodes) n.id: n};
 
     // Collect distinct rule targets for quick filtering
     final topTargets = structure.ruleCountByTarget.entries.toList()
@@ -405,10 +436,42 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '已解析 ${structure.policyGroups.length} 个策略组 · ${structure.rules.length} 条分流规则（未连接也可预选节点）',
+                            '${structure.policyGroups.length} 个策略组 · ${structure.rules.length} 条分流规则（未连接可预选与测真延迟）',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: ui.isTestingLatency
+                          ? null
+                          : () async {
+                              final note =
+                                  await notifier.runUrlTestForActiveGroup();
+                              if (note != null && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(note)),
+                                );
+                              }
+                            },
+                      icon: ui.isTestingLatency
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bolt_rounded, size: 16),
+                      label: const Text(
+                        '测真延迟',
+                        style: TextStyle(fontSize: 12),
                       ),
                     ),
                   ],
@@ -418,15 +481,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               SizedBox(
                 width: double.infinity,
                 child: SegmentedButton<int>(
+                  showSelectedIcon: false,
                   segments: [
                     ButtonSegment(
                       value: 0,
-                      icon: const Icon(Icons.account_tree_rounded, size: 17),
-                      label: Text('分流策略组 (${structure.policyGroups.length})'),
+                      icon: const Icon(Icons.account_tree_rounded, size: 16),
+                      label: Text('策略组 (${structure.policyGroups.length})'),
+                    ),
+                    ButtonSegment(
+                      value: 2,
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text('节点 (${ui.activeGroupNodes.length})'),
                     ),
                     ButtonSegment(
                       value: 1,
-                      icon: const Icon(Icons.rule_folder_rounded, size: 17),
+                      icon: const Icon(Icons.rule_folder_rounded, size: 16),
                       label: Text('分流规则 (${structure.rules.length})'),
                     ),
                   ],
@@ -440,7 +509,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
       ),
 
-      // Sub-tab 0: Policy Groups with immediate offline/online node selection
+      // Sub-tab 0: Policy Groups with immediate offline/online node selection + live latency badges!
       if (_fullProfileViewTab == 0)
         if (structure.policyGroups.isEmpty)
           SliverToBoxAdapter(
@@ -541,18 +610,45 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               runSpacing: 8,
                               children: [
                                 for (final member in pg.members)
-                                  ChoiceChip(
-                                    label: Text(member),
-                                    selected: currentSelected == member,
-                                    onSelected: pg.isSelectable
-                                        ? (_) {
-                                            HapticFeedback.selectionClick();
-                                            notifier.selectClashGroupProxy(
-                                              pg.name,
-                                              member,
-                                            );
-                                          }
-                                        : null,
+                                  Builder(
+                                    builder: (context) {
+                                      final memberDelay =
+                                          latencyByNodeName[member];
+                                      return ChoiceChip(
+                                        label: memberDelay == null
+                                            ? Text(member)
+                                            : Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(member),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    formatLatency(memberDelay),
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: MifanTheme
+                                                          .latencyColor(
+                                                        memberDelay,
+                                                        context,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                        selected: currentSelected == member,
+                                        onSelected: pg.isSelectable
+                                            ? (_) {
+                                                HapticFeedback.selectionClick();
+                                                notifier.selectClashGroupProxy(
+                                                  pg.name,
+                                                  member,
+                                                );
+                                              }
+                                            : null,
+                                      );
+                                    },
                                   ),
                               ],
                             ),
@@ -565,6 +661,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               },
             ),
           )
+      else if (_fullProfileViewTab == 2)
+        _buildNodeListSliver(
+          context,
+          ui,
+          notifier,
+          fullProfileFilteredNodes,
+          allNodesById,
+          liquidGlass,
+        )
       else ...[
         // Sub-tab 1: Full Profile Rules Viewer & Filter
         SliverToBoxAdapter(
@@ -930,7 +1035,7 @@ class _HeroConnectionCard extends ConsumerWidget {
         ui.connectionState == VpnConnectionState.disconnecting;
 
     final activeTitle = ui.activeGroup.isFullProfile
-        ? ui.activeGroup.name
+        ? ui.activeDisplayNodeName
         : (ui.activeNode?.name ?? '未选择节点');
 
     return LiquidGlassCard(

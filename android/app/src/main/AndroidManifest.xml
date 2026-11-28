@@ -12,7 +12,7 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
-        android:label="Mifan"
+        android:label="AXIOM"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 

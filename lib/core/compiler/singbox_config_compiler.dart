@@ -85,8 +85,44 @@ class ChainProxyValidator {
   }
 }
 
-/// Compiles Mifan domain models into a modern sing-box v1.12–v1.14+ JSON configuration.
+/// Compiles AXIOM domain models into a modern sing-box v1.12–v1.14+ JSON configuration.
 class SingBoxConfigCompiler {
+  /// Official Telegram DC IPv4 & IPv6 CIDR blocks (Telegram Android connects by raw IP without DNS).
+  static const List<String> telegramCidrs = <String>[
+    '91.108.4.0/22',
+    '91.108.8.0/22',
+    '91.108.12.0/22',
+    '91.108.16.0/22',
+    '91.108.20.0/22',
+    '91.108.56.0/22',
+    '91.105.192.0/23',
+    '95.161.64.0/20',
+    '149.154.160.0/20',
+    '185.76.151.0/24',
+    '2001:b28:f23d::/48',
+    '2001:b28:f23f::/48',
+    '2001:b28:f23c::/48',
+    '2001:67c:4e8::/48',
+    '2a0a:f280::/32',
+  ];
+
+  static const List<String> telegramDomains = <String>[
+    'telegram.org',
+    't.me',
+    'tdesktop.com',
+    'telegra.ph',
+    'telesco.pe',
+    'telegram.me',
+  ];
+
+  static const List<String> telegramAndroidPackages = <String>[
+    'org.telegram.messenger',
+    'org.telegram.messenger.web',
+    'org.thunderdog.challegram',
+    'tw.nekomimi.nekogram',
+    'uz.unnarsx.cherrygram',
+    'it.octogram.android',
+  ];
   static CompiledSingBoxConfig compileNodeMode({
     required ProxyNode activeNode,
     required List<ProxyNode> allNodes,
@@ -561,13 +597,18 @@ class SingBoxConfigCompiler {
     if (includeTun) {
       final addresses = <String>[
         '172.19.0.1/30',
-        if (routing.ipv6Enabled) 'fdfe:dcba:9876::1/126',
+        if (routing.ipv6Enabled || isAndroid) 'fdfe:dcba:9876::1/126',
       ];
+      final effectiveMtu = isAndroid
+          ? ((settings.tunMtu >= 1280 && settings.tunMtu <= 1500)
+              ? settings.tunMtu
+              : 1400)
+          : settings.tunMtu;
       final tun = <String, dynamic>{
         'type': 'tun',
         'tag': 'tun-in',
         'address': addresses,
-        'mtu': settings.tunMtu,
+        'mtu': effectiveMtu,
         'auto_route': true,
         'strict_route': settings.strictRoute,
         'stack': settings.tunStack.singBoxValue,
@@ -792,7 +833,7 @@ class SingBoxConfigCompiler {
     required Set<String> usedRuleSetTags,
   }) {
     final rules = <Map<String, dynamic>>[
-      if (routing.sniffEnabled) {'action': 'sniff'},
+      if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ];
@@ -810,30 +851,46 @@ class SingBoxConfigCompiler {
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
       final isAd = policy.category == BuiltInRuleCategory.adBlock;
+      final hasSpecificNode = policy.action == RuleActionType.specificNode &&
+          policy.targetNodeId != null &&
+          byId.containsKey(policy.targetNodeId);
       if (!isAd &&
+          !hasSpecificNode &&
           (routing.preset == RoutingPreset.globalProxy ||
               routing.preset == RoutingPreset.directAll)) {
         continue;
       }
+
+      Map<String, dynamic> attachAction(Map<String, dynamic> base) {
+        switch (policy.action) {
+          case RuleActionType.reject:
+            return {...base, 'action': 'reject'};
+          case RuleActionType.direct:
+            return {...base, 'outbound': 'direct'};
+          case RuleActionType.proxy:
+            return {...base, 'outbound': 'proxy'};
+          case RuleActionType.specificNode:
+            final target =
+                policy.targetNodeId != null ? byId[policy.targetNodeId] : null;
+            return {...base, 'outbound': target?.tag ?? 'proxy'};
+        }
+      }
+
+      // Guarantee Telegram raw DC IPv4/IPv6 CIDRs, domains & Android client packages match
+      // immediately even before .srs lookup or in GFW-only mode!
+      if (policy.category == BuiltInRuleCategory.messaging) {
+        rules.add(attachAction({'ip_cidr': telegramCidrs}));
+        rules.add(attachAction({'domain_suffix': telegramDomains}));
+        if (isAndroid) {
+          rules.add(attachAction({'package_name': telegramAndroidPackages}));
+        }
+      }
+
       final availableTags =
           policy.category.ruleSetTags.where(rulesetPaths.has).toList();
       if (availableTags.isEmpty) continue;
       usedRuleSetTags.addAll(availableTags);
-
-      final map = <String, dynamic>{'rule_set': availableTags};
-      switch (policy.action) {
-        case RuleActionType.reject:
-          map['action'] = 'reject';
-        case RuleActionType.direct:
-          map['outbound'] = 'direct';
-        case RuleActionType.proxy:
-          map['outbound'] = 'proxy';
-        case RuleActionType.specificNode:
-          final target =
-              policy.targetNodeId != null ? byId[policy.targetNodeId] : null;
-          map['outbound'] = target?.tag ?? 'proxy';
-      }
-      rules.add(map);
+      rules.add(attachAction({'rule_set': availableTags}));
     }
 
     // 3. Preset base rules & final outbound
