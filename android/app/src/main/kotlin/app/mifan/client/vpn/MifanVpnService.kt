@@ -25,10 +25,12 @@ import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 
 /**
- * Independent foreground Android VpnService bridging Mifan Flutter UI to sing-box `libbox.aar`.
- * - Keeps VPN alive even when the UI Activity is swiped away.
- * - Renders live traffic speeds in a persistent notification with a one-tap Stop button.
- * - Enforces Per-App Proxy (whitelist / blacklist) and self-exclusion to prevent routing loops.
+ * Independent foreground Android VpnService bridging Mifan Flutter UI to sing-box v1.14.6 `libbox.aar`.
+ * Verified against `io.nekohasekai.libbox` v1.14.6 CommandServer + PlatformInterface APIs:
+ * - Libbox.setup(SetupOptions)
+ * - CommandServer = Libbox.newCommandServer(CommandServerHandler, PlatformInterface)
+ * - commandServer.start() -> commandServer.startOrReloadService(configJson, OverrideOptions())
+ * - PlatformInterface: openTun, autoDetectInterfaceControl, findConnectionOwner, interface monitor
  */
 class MifanVpnService : VpnService() {
 
@@ -55,6 +57,9 @@ class MifanVpnService : VpnService() {
         @Volatile
         var statusListener: ((state: String, message: String?) -> Unit)? = null
 
+        @Volatile
+        private var libboxInitialized = false
+
         fun isLibboxAvailable(): Boolean {
             return try {
                 Class.forName("io.nekohasekai.libbox.Libbox")
@@ -67,7 +72,7 @@ class MifanVpnService : VpnService() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private var tunPfd: ParcelFileDescriptor? = null
-    private var boxService: Any? = null
+    private var commandServer: Any? = null
     private var activeNodeName: String = "Mifan"
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
@@ -81,7 +86,9 @@ class MifanVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopTunnel(notify = true)
+                worker.execute {
+                    stopTunnel(notify = true)
+                }
                 return START_NOT_STICKY
             }
 
@@ -126,24 +133,24 @@ class MifanVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopTunnel(notify = true)
+        worker.execute { stopTunnel(notify = true) }
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopTunnel(notify = false)
+        stopCoreObjectsOnly()
         worker.shutdownNow()
         super.onDestroy()
     }
 
     private fun startTunnelInternal(configJson: String) {
         stopCoreObjectsOnly()
-        emitState("connecting", "正在启动 Android VPN 隧道...")
+        emitState("connecting", "正在启动 sing-box VPN 隧道...")
 
         if (!isLibboxAvailable()) {
             emitState(
                 "error",
-                "当前 APK 尚未内置 android/app/libs/libbox.aar（请先从 GitHub Actions build-libbox.yml 下载产物放入后重新构建）"
+                "当前 APK 尚未内置 android/app/libs/libbox.aar（请从 GitHub Actions build-libbox.yml 下载放入后重新构建）"
             )
             stopSelf()
             return
@@ -151,35 +158,50 @@ class MifanVpnService : VpnService() {
 
         try {
             val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
-            setupLibboxPaths(libboxClass)
+            ensureLibboxSetup(libboxClass)
+
+            val version = try {
+                libboxClass.getMethod("version").invoke(null)?.toString() ?: "unknown"
+            } catch (_: Throwable) {
+                "unknown"
+            }
+            Log.i(TAG, "Starting libbox v$version")
 
             val platformInterfaceClass =
                 Class.forName("io.nekohasekai.libbox.PlatformInterface")
+            val commandHandlerClass =
+                Class.forName("io.nekohasekai.libbox.CommandServerHandler")
+            val overrideOptsClass =
+                Class.forName("io.nekohasekai.libbox.OverrideOptions")
+
             val platformProxy = createPlatformInterfaceProxy(platformInterfaceClass)
+            val handlerProxy = createCommandServerHandlerProxy(commandHandlerClass)
 
-            // Supports both Libbox.newService(config, platform) and SetupOptions variants across 1.11-1.14
-            val newServiceMethod = libboxClass.methods.firstOrNull { m ->
-                m.name == "newService" && m.parameterTypes.size == 2 &&
-                    m.parameterTypes[0] == String::class.java
-            }
-            if (newServiceMethod == null) {
-                throw IllegalStateException("在 libbox.aar 中未找到 Libbox.newService(String, PlatformInterface)")
-            }
+            val newServerMethod = libboxClass.getMethod(
+                "newCommandServer",
+                commandHandlerClass,
+                platformInterfaceClass
+            )
+            val server = newServerMethod.invoke(null, handlerProxy, platformProxy)
+                ?: throw IllegalStateException("Libbox.newCommandServer 返回 null")
 
-            val serviceInstance = newServiceMethod.invoke(null, configJson, platformProxy)
-                ?: throw IllegalStateException("Libbox.newService 返回空实例")
+            server.javaClass.getMethod("start").invoke(server)
 
-            val startMethod = serviceInstance.javaClass.getMethod("start")
-            startMethod.invoke(serviceInstance)
+            val overrideOpts = overrideOptsClass.getDeclaredConstructor().newInstance()
+            server.javaClass.getMethod(
+                "startOrReloadService",
+                String::class.java,
+                overrideOptsClass
+            ).invoke(server, configJson, overrideOpts)
 
-            boxService = serviceInstance
-            emitState("connected", "sing-box VPN 隧道已建立 ($activeNodeName)")
+            commandServer = server
+            emitState("connected", "sing-box v$version VPN 隧道已建立 ($activeNodeName)")
             updateNotification(
                 title = "Mifan · $activeNodeName",
-                content = "隧道运行中 · 等待流量..."
+                content = "sing-box v$version 运行中 · 等待流量..."
             )
         } catch (t: Throwable) {
-            val root = t.cause ?: t
+            val root = unwrapInvocationException(t)
             Log.e(TAG, "Failed to start libbox service", root)
             stopCoreObjectsOnly()
             emitState("error", "内核启动失败: ${root.message ?: root.javaClass.simpleName}")
@@ -187,28 +209,65 @@ class MifanVpnService : VpnService() {
         }
     }
 
-    private fun setupLibboxPaths(libboxClass: Class<*>) {
+    private fun unwrapInvocationException(t: Throwable): Throwable {
+        var cur: Throwable = t
+        while (cur.cause != null && (cur is java.lang.reflect.InvocationTargetException || cur.message == null)) {
+            cur = cur.cause!!
+        }
+        return cur
+    }
+
+    private fun ensureLibboxSetup(libboxClass: Class<*>) {
+        if (libboxInitialized) return
         val baseDir = File(filesDir, "singbox").apply { mkdirs() }
         val workingDir = File(baseDir, "working").apply { mkdirs() }
         val tempDir = File(cacheDir, "singbox_tmp").apply { mkdirs() }
 
-        try {
-            val setupOptsClass = Class.forName("io.nekohasekai.libbox.SetupOptions")
-            val opts = setupOptsClass.getDeclaredConstructor().newInstance()
-            setupOptsClass.methods.firstOrNull { it.name == "setBasePath" }
-                ?.invoke(opts, baseDir.absolutePath)
-            setupOptsClass.methods.firstOrNull { it.name == "setWorkingPath" }
-                ?.invoke(opts, workingDir.absolutePath)
-            setupOptsClass.methods.firstOrNull { it.name == "setTempPath" }
-                ?.invoke(opts, tempDir.absolutePath)
-            setupOptsClass.methods.firstOrNull { it.name == "setFixAndroidStack" }
-                ?.invoke(opts, true)
-            libboxClass.methods.firstOrNull {
-                it.name == "setup" && it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0] == setupOptsClass
-            }?.invoke(null, opts)
-        } catch (e: Throwable) {
-            Log.w(TAG, "Libbox.setup optional invocation skipped: ${e.message}")
+        val setupOptsClass = Class.forName("io.nekohasekai.libbox.SetupOptions")
+        val opts = setupOptsClass.getDeclaredConstructor().newInstance()
+        setupOptsClass.getMethod("setBasePath", String::class.java)
+            .invoke(opts, baseDir.absolutePath)
+        setupOptsClass.getMethod("setWorkingPath", String::class.java)
+            .invoke(opts, workingDir.absolutePath)
+        setupOptsClass.getMethod("setTempPath", String::class.java)
+            .invoke(opts, tempDir.absolutePath)
+        setupOptsClass.getMethod("setFixAndroidStack", Boolean::class.javaPrimitiveType)
+            .invoke(opts, true)
+        setupOptsClass.getMethod("setLogMaxLines", Long::class.javaPrimitiveType)
+            .invoke(opts, 300L)
+
+        libboxClass.getMethod("setup", setupOptsClass).invoke(null, opts)
+        libboxInitialized = true
+    }
+
+    private fun createCommandServerHandlerProxy(handlerClass: Class<*>): Any {
+        return Proxy.newProxyInstance(
+            handlerClass.classLoader,
+            arrayOf(handlerClass)
+        ) { _, method, args ->
+            when (method.name) {
+                "serviceStop" -> {
+                    worker.execute { stopTunnel(notify = true) }
+                    null
+                }
+                "serviceReload" -> null
+                "getSystemProxyStatus" -> {
+                    try {
+                        Class.forName("io.nekohasekai.libbox.SystemProxyStatus")
+                            .getDeclaredConstructor().newInstance()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                "setSystemProxyEnabled" -> null
+                "writeDebugMessage" -> {
+                    val msg = args?.firstOrNull()?.toString()
+                    if (!msg.isNullOrBlank()) Log.d(TAG, "[libbox] $msg")
+                    null
+                }
+                "connectSSHAgent" -> -1
+                else -> defaultReturnValue(method.returnType)
+            }
         }
     }
 
@@ -225,9 +284,10 @@ class MifanVpnService : VpnService() {
                     null
                 }
                 "usePlatformAutoDetectInterfaceControl" -> true
-                "useProcFS" -> false
                 "underNetworkExtension" -> false
                 "includeAllNetworks" -> false
+                "usePlatformBridge" -> false
+                "usePlatformShell" -> false
                 "clearDNSCache" -> null
                 "startDefaultInterfaceMonitor" -> {
                     startDefaultInterfaceMonitor(args?.firstOrNull())
@@ -237,29 +297,13 @@ class MifanVpnService : VpnService() {
                     closeDefaultInterfaceMonitor()
                     null
                 }
-                "findConnectionOwner" -> findConnectionOwnerUid(args)
-                "packageNameByUid" -> {
-                    val uid = (args?.firstOrNull() as? Number)?.toInt() ?: -1
-                    packageManager.getPackagesForUid(uid)?.firstOrNull() ?: ""
-                }
-                "uidByPackageName" -> {
-                    val pkg = args?.firstOrNull()?.toString() ?: ""
-                    try {
-                        packageManager.getApplicationInfo(pkg, 0).uid
-                    } catch (_: Throwable) {
-                        -1
-                    }
-                }
+                "startNeighborMonitor", "closeNeighborMonitor" -> null
+                "findConnectionOwner" -> findConnectionOwnerObj(args)
+                "getInterfaces" -> createEmptyIterator("io.nekohasekai.libbox.NetworkInterfaceIterator")
                 "readWIFIState" -> null
-                "getInterfaces" -> null
                 "localDNSTransport" -> null
-                "systemCertificates" -> null
-                "sendNotification" -> null
-                "writeLog" -> {
-                    val msg = args?.firstOrNull()?.toString()
-                    if (!msg.isNullOrBlank()) Log.i(TAG, msg)
-                    null
-                }
+                "sendNotification", "cancelNotification", "registerMyInterface" -> null
+                "tailscaleHostname" -> "mifan-android"
                 else -> defaultReturnValue(method.returnType)
             }
         }
@@ -270,19 +314,15 @@ class MifanVpnService : VpnService() {
             .setSession("Mifan")
             .setMtu(readIntOption(options, "getMTU", 9000))
 
-        // Read IPv4 / IPv6 addresses from libbox TunOptions if present, else fallback
+        // Read IPv4 & IPv6 addresses from libbox TunOptions
         var addedAddress = false
         try {
-            val inet4Iter = options?.javaClass?.methods
-                ?.firstOrNull { it.name == "getInet4Address" }
-                ?.invoke(options)
+            val inet4Iter = options?.javaClass?.getMethod("getInet4Address")?.invoke(options)
             addedAddress = applyPrefixIterator(inet4Iter) { addr, prefix ->
                 builder.addAddress(addr, prefix)
             } || addedAddress
 
-            val inet6Iter = options?.javaClass?.methods
-                ?.firstOrNull { it.name == "getInet6Address" }
-                ?.invoke(options)
+            val inet6Iter = options?.javaClass?.getMethod("getInet6Address")?.invoke(options)
             applyPrefixIterator(inet6Iter) { addr, prefix ->
                 builder.addAddress(addr, prefix)
             }
@@ -293,19 +333,15 @@ class MifanVpnService : VpnService() {
             builder.addAddress("172.19.0.1", 30)
         }
 
-        // Routes
+        // Read routes
         var addedRoute = false
         try {
-            val route4Iter = options?.javaClass?.methods
-                ?.firstOrNull { it.name == "getInet4RouteAddress" }
-                ?.invoke(options)
+            val route4Iter = options?.javaClass?.getMethod("getInet4RouteAddress")?.invoke(options)
             addedRoute = applyPrefixIterator(route4Iter) { addr, prefix ->
                 builder.addRoute(addr, prefix)
             } || addedRoute
 
-            val route6Iter = options?.javaClass?.methods
-                ?.firstOrNull { it.name == "getInet6RouteAddress" }
-                ?.invoke(options)
+            val route6Iter = options?.javaClass?.getMethod("getInet6RouteAddress")?.invoke(options)
             applyPrefixIterator(route6Iter) { addr, prefix ->
                 builder.addRoute(addr, prefix)
             }
@@ -315,20 +351,25 @@ class MifanVpnService : VpnService() {
             builder.addRoute("0.0.0.0", 0)
         }
 
-        // DNS server inside TUN
+        // Read DNS servers (v1.14+ returns StringIterator)
+        var addedDns = false
         try {
-            val dnsServer = options?.javaClass?.methods
-                ?.firstOrNull { it.name == "getDNSServerAddress" }
-                ?.invoke(options)
-            val dnsValue = dnsServer?.javaClass?.methods
-                ?.firstOrNull { it.name == "getValue" }
-                ?.invoke(dnsServer)?.toString()
-            if (!dnsValue.isNullOrBlank()) {
-                builder.addDnsServer(dnsValue)
-            } else {
-                builder.addDnsServer("172.19.0.2")
+            val dnsIter = options?.javaClass?.getMethod("getDNSServerAddress")?.invoke(options)
+            if (dnsIter != null) {
+                val hasNext = dnsIter.javaClass.getMethod("hasNext")
+                val next = dnsIter.javaClass.getMethod("next")
+                while (hasNext.invoke(dnsIter) == true) {
+                    val dnsAddr = next.invoke(dnsIter)?.toString()
+                    if (!dnsAddr.isNullOrBlank()) {
+                        builder.addDnsServer(dnsAddr)
+                        addedDns = true
+                    }
+                }
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            Log.w(TAG, "Reading TunOptions DNS failed, using default: ${e.message}")
+        }
+        if (!addedDns) {
             builder.addDnsServer("172.19.0.2")
         }
 
@@ -336,7 +377,7 @@ class MifanVpnService : VpnService() {
             builder.setMetered(false)
         }
 
-        // Per-App Proxy enforcement (always keep self excluded to prevent loop)
+        // Per-App Proxy enforcement (always keep self excluded to prevent routing loops)
         when (perAppMode) {
             "allowSelected" -> {
                 if (perAppPackages.isNotEmpty()) {
@@ -367,7 +408,7 @@ class MifanVpnService : VpnService() {
         }
 
         val pfd = builder.establish()
-            ?: throw IllegalStateException("Android VpnService.Builder.establish() 返回 null（可能未授予 VPN 权限）")
+            ?: throw IllegalStateException("Android VpnService.Builder.establish() 返回 null（未授予 VPN 权限）")
         tunPfd = pfd
         return pfd.fd
     }
@@ -377,17 +418,13 @@ class MifanVpnService : VpnService() {
         consumer: (address: String, prefix: Int) -> Unit
     ): Boolean {
         if (iter == null) return false
-        val hasNext = iter.javaClass.methods.firstOrNull { it.name == "hasNext" } ?: return false
-        val next = iter.javaClass.methods.firstOrNull { it.name == "next" } ?: return false
+        val hasNext = iter.javaClass.getMethod("hasNext")
+        val next = iter.javaClass.getMethod("next")
         var count = 0
         while (hasNext.invoke(iter) == true) {
             val prefixObj = next.invoke(iter) ?: continue
-            val addr = prefixObj.javaClass.methods
-                .firstOrNull { it.name == "address" || it.name == "getAddress" }
-                ?.invoke(prefixObj)?.toString()
-            val prefixLen = (prefixObj.javaClass.methods
-                .firstOrNull { it.name == "prefix" || it.name == "getPrefix" }
-                ?.invoke(prefixObj) as? Number)?.toInt()
+            val addr = prefixObj.javaClass.getMethod("address").invoke(prefixObj)?.toString()
+            val prefixLen = (prefixObj.javaClass.getMethod("prefix").invoke(prefixObj) as? Number)?.toInt()
             if (!addr.isNullOrBlank() && prefixLen != null) {
                 consumer(addr, prefixLen)
                 count++
@@ -398,10 +435,38 @@ class MifanVpnService : VpnService() {
 
     private fun readIntOption(obj: Any?, methodName: String, fallback: Int): Int {
         return try {
-            val v = obj?.javaClass?.methods?.firstOrNull { it.name == methodName }?.invoke(obj)
+            val v = obj?.javaClass?.getMethod(methodName)?.invoke(obj)
             (v as? Number)?.toInt()?.takeIf { it > 0 } ?: fallback
         } catch (_: Throwable) {
             fallback
+        }
+    }
+
+    private fun createEmptyIterator(interfaceClassName: String): Any? {
+        return try {
+            val iface = Class.forName(interfaceClassName)
+            Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, m, _ ->
+                when (m.name) {
+                    "hasNext" -> false
+                    "len" -> 0
+                    else -> null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun createStringIterator(items: List<String>): Any {
+        val iface = Class.forName("io.nekohasekai.libbox.StringIterator")
+        var index = 0
+        return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, m, _ ->
+            when (m.name) {
+                "hasNext" -> index < items.size
+                "len" -> items.size
+                "next" -> if (index < items.size) items[index++] else ""
+                else -> null
+            }
         }
     }
 
@@ -422,7 +487,7 @@ class MifanVpnService : VpnService() {
 
             override fun onLost(network: Network) {
                 try {
-                    invokeUpdateDefault(listener, updateMethod, "", -1)
+                    invokeUpdateDefault(listener, updateMethod, "", -1, false, false)
                 } catch (_: Throwable) {
                 }
             }
@@ -446,14 +511,16 @@ class MifanVpnService : VpnService() {
         updateMethod: java.lang.reflect.Method
     ) {
         val lp = cm.getLinkProperties(network) ?: return
+        val caps = cm.getNetworkCapabilities(network)
         val ifaceName = lp.interfaceName ?: return
         val ifaceIdx = try {
             java.net.NetworkInterface.getByName(ifaceName)?.index ?: 0
         } catch (_: Throwable) {
             0
         }
+        val isExpensive = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         try {
-            invokeUpdateDefault(listener, updateMethod, ifaceName, ifaceIdx)
+            invokeUpdateDefault(listener, updateMethod, ifaceName, ifaceIdx, isExpensive, false)
         } catch (_: Throwable) {
         }
     }
@@ -462,11 +529,13 @@ class MifanVpnService : VpnService() {
         listener: Any,
         method: java.lang.reflect.Method,
         name: String,
-        index: Int
+        index: Int,
+        isExpensive: Boolean,
+        isConstrained: Boolean
     ) {
         when (method.parameterTypes.size) {
+            4 -> method.invoke(listener, name, index, isExpensive, isConstrained)
             2 -> method.invoke(listener, name, index)
-            4 -> method.invoke(listener, name, index, false, false)
         }
     }
 
@@ -480,25 +549,40 @@ class MifanVpnService : VpnService() {
         }
     }
 
-    private fun findConnectionOwnerUid(args: Array<out Any?>?): Int {
+    private fun findConnectionOwnerObj(args: Array<out Any?>?): Any {
+        val ownerClass = Class.forName("io.nekohasekai.libbox.ConnectionOwner")
+        val owner = ownerClass.getDeclaredConstructor().newInstance()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || args == null || args.size < 5) {
-            return -1
+            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, -1)
+            return owner
         }
-        return try {
+        try {
             val protocol = (args[0] as Number).toInt()
-            val srcAddr = args[1]?.toString() ?: return -1
+            val srcAddr = args[1]?.toString() ?: ""
             val srcPort = (args[2] as Number).toInt()
-            val dstAddr = args[3]?.toString() ?: return -1
+            val dstAddr = args[3]?.toString() ?: ""
             val dstPort = (args[4] as Number).toInt()
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            cm.getConnectionOwnerUid(
+            val uid = cm.getConnectionOwnerUid(
                 protocol,
                 InetSocketAddress(srcAddr, srcPort),
                 InetSocketAddress(dstAddr, dstPort)
             )
+            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, uid)
+            if (uid >= 0) {
+                val pkgs = packageManager.getPackagesForUid(uid)?.toList() ?: emptyList()
+                if (pkgs.isNotEmpty()) {
+                    val strIterClass = Class.forName("io.nekohasekai.libbox.StringIterator")
+                    ownerClass.getMethod("setAndroidPackageNames", strIterClass)
+                        .invoke(owner, createStringIterator(pkgs))
+                    ownerClass.getMethod("setProcessPath", String::class.java)
+                        .invoke(owner, pkgs.first())
+                }
+            }
         } catch (_: Throwable) {
-            -1
+            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, -1)
         }
+        return owner
     }
 
     private fun defaultReturnValue(type: Class<*>): Any? = when (type) {
@@ -507,16 +591,24 @@ class MifanVpnService : VpnService() {
         Long::class.javaPrimitiveType -> 0L
         Double::class.javaPrimitiveType -> 0.0
         Float::class.javaPrimitiveType -> 0f
+        String::class.java -> ""
         else -> null
     }
 
     private fun stopCoreObjectsOnly() {
         closeDefaultInterfaceMonitor()
-        try {
-            boxService?.javaClass?.methods?.firstOrNull { it.name == "close" }?.invoke(boxService)
-        } catch (_: Throwable) {
+        val srv = commandServer
+        commandServer = null
+        if (srv != null) {
+            try {
+                srv.javaClass.getMethod("closeService").invoke(srv)
+            } catch (_: Throwable) {
+            }
+            try {
+                srv.javaClass.getMethod("close").invoke(srv)
+            } catch (_: Throwable) {
+            }
         }
-        boxService = null
         try {
             tunPfd?.close()
         } catch (_: Throwable) {

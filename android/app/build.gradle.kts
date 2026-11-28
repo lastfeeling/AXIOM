@@ -6,7 +6,6 @@ plugins {
 android {
     namespace = "app.mifan.client"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
