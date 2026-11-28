@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
+import '../../models/telemetry.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
-import '../subscriptions/subscriptions_screen.dart';
+import '../connections_logs/connections_logs_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -131,22 +133,27 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
 
-              // 2. Subscriptions Management Shortcut
+              // 2. Live Connections & Core Logs Monitor (moved cleanly into Settings)
               LiquidGlassCard(
                 liquidGlass: liquidGlass,
                 child: ListTile(
-                  leading: const Icon(Icons.cloud_sync_outlined),
+                  leading: Icon(
+                    Icons.insights_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                   title: const Text(
-                    '订阅与配置档管理',
+                    '实时监控与内核日志',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '共 ${ui.data.groups.length} 个分组 · ${ui.data.nodes.length} 个节点',
+                    ui.connectionState == VpnConnectionState.connected
+                        ? '活跃连接 ${ui.connections.length} · ↑ ${formatSpeed(ui.traffic.upBytesPerSec)}  ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}'
+                        : '查看活跃连接、分流链路、sing-box 运行日志与编译配置',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const SubscriptionsScreen(),
+                      builder: (_) => const ConnectionsLogsScreen(),
                     ),
                   ),
                 ),

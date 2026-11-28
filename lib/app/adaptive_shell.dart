@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../features/connections_logs/connections_logs_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/routing_dns/routing_dns_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/subscriptions/subscriptions_screen.dart';
 import '../ui/liquid_glass/droplet_nav_bar.dart';
 import '../ui/liquid_glass/liquid_glass_widgets.dart';
 import 'providers.dart';
@@ -26,14 +26,14 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       selectedIcon: Icons.hub_rounded,
     ),
     DropletNavDestination(
+      label: '订阅',
+      icon: Icons.cloud_sync_outlined,
+      selectedIcon: Icons.cloud_sync_rounded,
+    ),
+    DropletNavDestination(
       label: '分流',
       icon: Icons.alt_route_outlined,
       selectedIcon: Icons.alt_route_rounded,
-    ),
-    DropletNavDestination(
-      label: '监控',
-      icon: Icons.insights_outlined,
-      selectedIcon: Icons.insights_rounded,
     ),
     DropletNavDestination(
       label: '设置',
@@ -44,8 +44,8 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
   static const _pages = <Widget>[
     DashboardScreen(),
+    SubscriptionsScreen(embedded: true),
     RoutingDnsScreen(),
-    ConnectionsLogsScreen(),
     SettingsScreen(),
   ];
 

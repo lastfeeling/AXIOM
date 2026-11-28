@@ -345,6 +345,11 @@ class FullClashProfileCompiler {
       });
     }
 
+    // Always load geosite-cn for DNS splitting if available so domestic domains never leak to remote DNS
+    if (rulesetPaths.has('geosite-cn')) {
+      neededRuleSets.add('geosite-cn');
+    }
+
     final ruleSets = <Map<String, dynamic>>[
       for (final tag in neededRuleSets)
         if (rulesetPaths.pathFor(tag) != null)
@@ -361,6 +366,7 @@ class FullClashProfileCompiler {
             ? settings.tunMtu
             : 1400)
         : settings.tunMtu;
+    final effectiveStack = isAndroid ? 'gvisor' : settings.tunStack.singBoxValue;
 
     final inbounds = <Map<String, dynamic>>[
       {
@@ -380,7 +386,7 @@ class FullClashProfileCompiler {
           'mtu': effectiveMtu,
           'auto_route': true,
           'strict_route': settings.strictRoute,
-          'stack': settings.tunStack.singBoxValue,
+          'stack': effectiveStack,
           if (isAndroid &&
               routing.perAppConfig.mode == PerAppProxyMode.allowSelected &&
               routing.perAppConfig.packages.isNotEmpty)
@@ -392,16 +398,24 @@ class FullClashProfileCompiler {
         },
     ];
 
+    final directEndpoint = routing.directDnsServer.trim();
+    final useAndroidLocalDirect = isAndroid &&
+        !directEndpoint.startsWith('https://') &&
+        !directEndpoint.startsWith('tls://');
+
     final config = <String, dynamic>{
       'log': {'level': settings.logLevel, 'timestamp': true},
       'dns': {
         'servers': [
-          {
-            'tag': 'dns_direct',
-            'type': 'udp',
-            'server': routing.directDnsServer,
-            'server_port': 53,
-          },
+          if (useAndroidLocalDirect)
+            {'tag': 'dns_direct', 'type': 'local'}
+          else
+            {
+              'tag': 'dns_direct',
+              'type': 'udp',
+              'server': routing.directDnsServer,
+              'server_port': 53,
+            },
           {
             'tag': 'dns_remote',
             'type': 'https',
@@ -438,8 +452,8 @@ class FullClashProfileCompiler {
       'inbounds': inbounds,
       'outbounds': outbounds,
       'route': {
+        'auto_detect_interface': true,
         'default_domain_resolver': 'dns_direct',
-        if (!isAndroid) 'auto_detect_interface': true,
         if (ruleSets.isNotEmpty) 'rule_set': ruleSets,
         'rules': routeRules,
         'final': finalOutbound,

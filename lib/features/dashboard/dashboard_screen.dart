@@ -290,15 +290,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     const SizedBox(width: 8),
                   ],
-                  ActionChip(
-                    avatar: const Icon(Icons.cloud_sync_outlined, size: 16),
-                    label: const Text('管理订阅'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SubscriptionsScreen(),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),

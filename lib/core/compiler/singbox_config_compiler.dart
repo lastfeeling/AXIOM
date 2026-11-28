@@ -222,6 +222,7 @@ class SingBoxConfigCompiler {
       builtIns: builtIns,
       rulesetPaths: rulesetPaths,
       usedRuleSetTags: usedRuleSetTags,
+      isAndroid: isAndroid,
     );
 
     // Ensure every rule_set referenced by DNS or Route is declared in route.rule_set
@@ -276,6 +277,7 @@ class SingBoxConfigCompiler {
     required List<ProxyNode> allNodes,
     required int clashApiPort,
     required String clashSecret,
+    bool isAndroid = false,
   }) {
     final byId = {for (final n in allNodes) n.id: n};
     final neededIds = <String>{};
@@ -304,18 +306,22 @@ class SingBoxConfigCompiler {
       'log': {'level': 'error', 'timestamp': false},
       'dns': {
         'servers': [
-          {
-            'tag': 'dns_direct',
-            'type': 'udp',
-            'server': '223.5.5.5',
-            'server_port': 53,
-          },
+          if (isAndroid)
+            {'tag': 'dns_direct', 'type': 'local'}
+          else
+            {
+              'tag': 'dns_direct',
+              'type': 'udp',
+              'server': '223.5.5.5',
+              'server_port': 53,
+            },
         ],
         'final': 'dns_direct',
       },
       'inbounds': const <Map<String, dynamic>>[],
       'outbounds': outbounds,
       'route': {
+        'auto_detect_interface': true,
         'default_domain_resolver': 'dns_direct',
         'final': 'direct',
       },
@@ -604,6 +610,7 @@ class SingBoxConfigCompiler {
               ? settings.tunMtu
               : 1400)
           : settings.tunMtu;
+      final effectiveStack = isAndroid ? 'gvisor' : settings.tunStack.singBoxValue;
       final tun = <String, dynamic>{
         'type': 'tun',
         'tag': 'tun-in',
@@ -611,7 +618,7 @@ class SingBoxConfigCompiler {
         'mtu': effectiveMtu,
         'auto_route': true,
         'strict_route': settings.strictRoute,
-        'stack': settings.tunStack.singBoxValue,
+        'stack': effectiveStack,
       };
 
       if (isAndroid) {
@@ -636,13 +643,22 @@ class SingBoxConfigCompiler {
     required List<BuiltInRulePolicy> builtIns,
     required RulesetPaths rulesetPaths,
     required Set<String> usedRuleSetTags,
+    required bool isAndroid,
   }) {
+    final directEndpoint = routing.directDnsServer.trim();
+    final useAndroidLocalDirect = isAndroid &&
+        !directEndpoint.startsWith('https://') &&
+        !directEndpoint.startsWith('tls://');
+
     final servers = <Map<String, dynamic>>[
-      _buildDnsServer(
-        tag: 'dns_direct',
-        endpoint: routing.directDnsServer,
-        detour: null,
-      ),
+      if (useAndroidLocalDirect)
+        {'tag': 'dns_direct', 'type': 'local'}
+      else
+        _buildDnsServer(
+          tag: 'dns_direct',
+          endpoint: routing.directDnsServer,
+          detour: null,
+        ),
       _buildDnsServer(
         tag: 'dns_remote',
         endpoint: routing.remoteDnsServer,
@@ -925,8 +941,8 @@ class SingBoxConfigCompiler {
     }
 
     return {
+      'auto_detect_interface': true,
       'default_domain_resolver': 'dns_direct',
-      if (!isAndroid) 'auto_detect_interface': true,
       'rules': rules,
       'final': finalOutbound,
     };

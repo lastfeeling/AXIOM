@@ -85,7 +85,7 @@ class AppSettings {
     this.mixedPort = 7890,
     this.clashApiPort = 9090,
     this.allowLan = false,
-    this.tunStack = TunStack.mixed,
+    this.tunStack = TunStack.gvisor,
     this.tunMtu = 1400,
     this.strictRoute = true,
     this.urlTestUrl = 'https://www.gstatic.com/generate_204',

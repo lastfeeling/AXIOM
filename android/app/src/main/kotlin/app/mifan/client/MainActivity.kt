@@ -14,20 +14,42 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import app.mifan.client.vpn.AxiomLocalResolver
+import app.mifan.client.vpn.AxiomNetworkMonitor
+import app.mifan.client.vpn.AxiomPlatformHelper
 import app.mifan.client.vpn.MifanVpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.nekohasekai.libbox.BridgeOptions
+import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.LocalDNSTransport
+import io.nekohasekai.libbox.NeighborUpdateListener
+import io.nekohasekai.libbox.NetworkInterfaceIterator
+import io.nekohasekai.libbox.Notification as LibboxNotification
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.PlatformUser
+import io.nekohasekai.libbox.ShellSession
+import io.nekohasekai.libbox.StringIterator
+import io.nekohasekai.libbox.SystemProxyStatus
+import io.nekohasekai.libbox.TunOptions
+import io.nekohasekai.libbox.WIFIState
 import java.io.ByteArrayOutputStream
-import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private const val TAG = "AxiomMainActivity"
         private const val METHOD_CHANNEL = "app.mifan.client/vpn_control"
         private const val EVENT_CHANNEL = "app.mifan.client/vpn_status"
         private const val VPN_PERMISSION_REQUEST_CODE = 2401
@@ -42,7 +64,7 @@ class MainActivity : FlutterActivity() {
     private var pendingStartResult: MethodChannel.Result? = null
 
     @Volatile
-    private var ephemeralTestServer: Any? = null
+    private var ephemeralTestServer: CommandServer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -148,101 +170,86 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Spins up a lightweight TUN-free `sing-box` CommandServer in user-space (zero VPN permission)
-     * so disconnected HTTP 204 URLTest works on Android for both Node Mode and Full Profile Mode!
+     * Strongly-typed TUN-free user-space sing-box CommandServer with real interfaces + LocalResolver
+     * so disconnected HTTP 204 URLTest works reliably on Android 11-16 (both Node Mode & Full Profile Mode).
      */
     private fun startEphemeralCoreAsync(configJson: String, result: MethodChannel.Result) {
         ioExecutor.execute {
             try {
                 stopEphemeralServerOnly()
-                if (!MifanVpnService.isLibboxAvailable()) {
-                    mainHandler.post {
-                        result.success(mapOf("ok" to false, "message" to "libbox.aar 未内置"))
-                    }
-                    return@execute
-                }
                 MifanVpnService.ensureLibboxSetupStatic(applicationContext)
+                AxiomNetworkMonitor.start(applicationContext)
 
-                val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
-                val platformInterfaceClass =
-                    Class.forName("io.nekohasekai.libbox.PlatformInterface")
-                val commandHandlerClass =
-                    Class.forName("io.nekohasekai.libbox.CommandServerHandler")
-                val overrideOptsClass =
-                    Class.forName("io.nekohasekai.libbox.OverrideOptions")
-
-                // TUN-free PlatformInterface: uses standard Android INTERNET sockets directly
-                val platformProxy = Proxy.newProxyInstance(
-                    platformInterfaceClass.classLoader,
-                    arrayOf(platformInterfaceClass)
-                ) { _, method, _ ->
-                    when (method.name) {
-                        "usePlatformAutoDetectInterfaceControl" -> false
-                        "underNetworkExtension" -> false
-                        "includeAllNetworks" -> false
-                        "usePlatformBridge" -> false
-                        "usePlatformShell" -> false
-                        "getInterfaces" -> {
-                            val iface =
-                                Class.forName("io.nekohasekai.libbox.NetworkInterfaceIterator")
-                            Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, m, _ ->
-                                when (m.name) {
-                                    "hasNext" -> false
-                                    "len" -> 0
-                                    else -> null
-                                }
-                            }
-                        }
-                        "tailscaleHostname" -> "axiom-test"
-                        else -> when (method.returnType) {
-                            Boolean::class.javaPrimitiveType -> false
-                            Int::class.javaPrimitiveType -> 0
-                            Long::class.javaPrimitiveType -> 0L
-                            String::class.java -> ""
-                            else -> null
-                        }
+                val ctx = applicationContext
+                val platformImpl = object : PlatformInterface {
+                    override fun usePlatformAutoDetectInterfaceControl(): Boolean = false
+                    override fun autoDetectInterfaceControl(fd: Int) {}
+                    override fun openTun(options: TunOptions): Int = error("ephemeral core has no TUN")
+                    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+                        AxiomNetworkMonitor.setListener(listener)
                     }
+                    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+                        AxiomNetworkMonitor.setListener(null)
+                    }
+                    override fun getInterfaces(): NetworkInterfaceIterator =
+                        AxiomPlatformHelper.enumerateInterfaces(ctx)
+                    override fun localDNSTransport(): LocalDNSTransport = AxiomLocalResolver
+                    override fun underNetworkExtension(): Boolean = false
+                    override fun includeAllNetworks(): Boolean = false
+                    override fun clearDNSCache() {}
+                    override fun readWIFIState(): WIFIState? = null
+                    override fun findConnectionOwner(
+                        ipProtocol: Int,
+                        sourceAddress: String,
+                        sourcePort: Int,
+                        destinationAddress: String,
+                        destinationPort: Int
+                    ): ConnectionOwner = ConnectionOwner().apply { userId = -1 }
+                    override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
+                    override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {}
+                    override fun sendNotification(notification: LibboxNotification?) {}
+                    override fun cancelNotification(identifier: String?, typeID: Int) {}
+                    override fun registerMyInterface(name: String?) {}
+                    override fun usePlatformBridge(): Boolean = false
+                    override fun createBridge(options: BridgeOptions?): BridgeSession = error("unsupported")
+                    override fun usePlatformShell(): Boolean = false
+                    override fun checkPlatformShell() = error("unsupported")
+                    override fun openShellSession(
+                        user: PlatformUser?,
+                        command: String?,
+                        environ: StringIterator?,
+                        term: String?,
+                        rows: Int,
+                        cols: Int
+                    ): ShellSession = error("unsupported")
+                    override fun lookupUser(username: String?): PlatformUser = error("unsupported")
+                    override fun readSystemSSHHostKey(): String = error("unsupported")
+                    override fun lookupSFTPServer(): String = ""
+                    override fun tailscaleHostname(): String = "axiom-test"
                 }
 
-                val handlerProxy = Proxy.newProxyInstance(
-                    commandHandlerClass.classLoader,
-                    arrayOf(commandHandlerClass)
-                ) { _, method, _ ->
-                    when (method.name) {
-                        "connectSSHAgent" -> -1
-                        "getSystemProxyStatus" -> {
-                            try {
-                                Class.forName("io.nekohasekai.libbox.SystemProxyStatus")
-                                    .getDeclaredConstructor().newInstance()
-                            } catch (_: Throwable) {
-                                null
-                            }
-                        }
-                        else -> null
+                val handlerImpl = object : CommandServerHandler {
+                    override fun serviceStop() {}
+                    override fun serviceReload() {}
+                    override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus()
+                    override fun setSystemProxyEnabled(isEnabled: Boolean) {}
+                    override fun writeDebugMessage(message: String?) {
+                        if (!message.isNullOrBlank()) Log.d(TAG, "[test-core] $message")
                     }
+                    override fun connectSSHAgent(): Int = -1
+                    override fun triggerNativeCrash() {}
                 }
 
-                val server = libboxClass.getMethod(
-                    "newCommandServer",
-                    commandHandlerClass,
-                    platformInterfaceClass
-                ).invoke(null, handlerProxy, platformProxy)
-
-                server.javaClass.getMethod("start").invoke(server)
-                val overrideOpts = overrideOptsClass.getDeclaredConstructor().newInstance()
-                server.javaClass.getMethod(
-                    "startOrReloadService",
-                    String::class.java,
-                    overrideOptsClass
-                ).invoke(server, configJson, overrideOpts)
-
+                val server = CommandServer(handlerImpl, platformImpl)
+                server.start()
+                server.startOrReloadService(configJson, OverrideOptions())
                 ephemeralTestServer = server
                 mainHandler.post { result.success(mapOf("ok" to true)) }
             } catch (t: Throwable) {
-                val root = t.cause ?: t
+                Log.e(TAG, "Ephemeral URLTest core failed", t)
                 mainHandler.post {
                     result.success(
-                        mapOf("ok" to false, "message" to (root.message ?: root.toString()))
+                        mapOf("ok" to false, "message" to (t.message ?: t.toString()))
                     )
                 }
             }
@@ -260,14 +267,8 @@ class MainActivity : FlutterActivity() {
         val srv = ephemeralTestServer
         ephemeralTestServer = null
         if (srv != null) {
-            try {
-                srv.javaClass.getMethod("closeService").invoke(srv)
-            } catch (_: Throwable) {
-            }
-            try {
-                srv.javaClass.getMethod("close").invoke(srv)
-            } catch (_: Throwable) {
-            }
+            runCatching { srv.closeService() }
+            runCatching { srv.close() }
         }
     }
 

@@ -39,33 +39,36 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     final notifier = ref.read(appStateProvider.notifier);
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('实时监控'),
-        actions: [
-          if (ui.lastCompiledConfigJson != null)
-            IconButton(
-              tooltip: '查看编译生成的 sing-box JSON',
-              icon: const Icon(Icons.code_rounded),
-              onPressed: () =>
-                  _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
-            ),
-        ],
-        bottom: TabBar(
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('实时监控与内核日志'),
+          actions: [
+            if (ui.lastCompiledConfigJson != null)
+              IconButton(
+                tooltip: '查看编译生成的 sing-box JSON',
+                icon: const Icon(Icons.code_rounded),
+                onPressed: () =>
+                    _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
+              ),
+          ],
+          bottom: TabBar(
+            controller: _tabController,
+            tabs: [
+              Tab(text: '活跃连接 (${ui.connections.length})'),
+              Tab(text: '内核日志 (${ui.logs.length})'),
+            ],
+          ),
+        ),
+        body: TabBarView(
           controller: _tabController,
-          tabs: [
-            Tab(text: '活跃连接 (${ui.connections.length})'),
-            Tab(text: '内核日志 (${ui.logs.length})'),
+          children: [
+            _buildConnectionsTab(context, ui, notifier, liquidGlass),
+            _buildLogsTab(context, ui, notifier, liquidGlass),
           ],
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildConnectionsTab(context, ui, notifier, liquidGlass),
-          _buildLogsTab(context, ui, notifier, liquidGlass),
-        ],
       ),
     );
   }

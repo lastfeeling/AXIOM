@@ -957,6 +957,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         allNodes: state.data.nodes,
         clashApiPort: testPort,
         clashSecret: secret,
+        isAndroid: Platform.isAndroid,
       );
 
       // Case 2: Disconnected on Android -> spin up TUN-free user-space libbox CommandServer!

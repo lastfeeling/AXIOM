@@ -9,10 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
-import android.net.LinkProperties
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
@@ -22,8 +18,28 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.mifan.client.MainActivity
 import app.mifan.client.R
+import app.mifan.client.vpn.AxiomPlatformHelper.toIpPrefixCompat
+import io.nekohasekai.libbox.BridgeOptions
+import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.LocalDNSTransport
+import io.nekohasekai.libbox.NeighborUpdateListener
+import io.nekohasekai.libbox.NetworkInterfaceIterator
+import io.nekohasekai.libbox.Notification as LibboxNotification
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.PlatformUser
+import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.ShellSession
+import io.nekohasekai.libbox.StringIterator
+import io.nekohasekai.libbox.SystemProxyStatus
+import io.nekohasekai.libbox.TunOptions
+import io.nekohasekai.libbox.WIFIState
 import java.io.File
-import java.lang.reflect.Proxy
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -31,12 +47,10 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Independent foreground Android VpnService bridging AXIOM UI to sing-box v1.14.6 `libbox.aar`.
- * - Immediate foreground notification (`FOREGROUND_SERVICE_IMMEDIATE`) showing active node & live speed.
- * - Self-updating native TrafficStats ticker so speed updates even when UI is closed.
- * - Dual-stack IPv4 + IPv6 TUN capture preventing carrier IPv6 leaks (critical for Telegram Android).
+ * Strongly-typed foreground Android VpnService implementing official sing-box v1.14.6
+ * `PlatformInterface` + `CommandServerHandler` + `DefaultNetworkMonitor` + `LocalResolver`.
  */
-class MifanVpnService : VpnService() {
+class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     companion object {
         private const val TAG = "AxiomVpnService"
@@ -67,7 +81,7 @@ class MifanVpnService : VpnService() {
 
         fun isLibboxAvailable(): Boolean {
             return try {
-                Class.forName("io.nekohasekai.libbox.Libbox")
+                Libbox.version()
                 true
             } catch (_: Throwable) {
                 false
@@ -77,25 +91,18 @@ class MifanVpnService : VpnService() {
         @Synchronized
         fun ensureLibboxSetupStatic(context: Context) {
             if (libboxInitialized) return
-            val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
             val baseDir = File(context.filesDir, "singbox").apply { mkdirs() }
             val workingDir = File(baseDir, "working").apply { mkdirs() }
             val tempDir = File(context.cacheDir, "singbox_tmp").apply { mkdirs() }
 
-            val setupOptsClass = Class.forName("io.nekohasekai.libbox.SetupOptions")
-            val opts = setupOptsClass.getDeclaredConstructor().newInstance()
-            setupOptsClass.getMethod("setBasePath", String::class.java)
-                .invoke(opts, baseDir.absolutePath)
-            setupOptsClass.getMethod("setWorkingPath", String::class.java)
-                .invoke(opts, workingDir.absolutePath)
-            setupOptsClass.getMethod("setTempPath", String::class.java)
-                .invoke(opts, tempDir.absolutePath)
-            setupOptsClass.getMethod("setFixAndroidStack", Boolean::class.javaPrimitiveType)
-                .invoke(opts, true)
-            setupOptsClass.getMethod("setLogMaxLines", Long::class.javaPrimitiveType)
-                .invoke(opts, 300L)
-
-            libboxClass.getMethod("setup", setupOptsClass).invoke(null, opts)
+            val opts = SetupOptions().apply {
+                basePath = baseDir.absolutePath
+                workingPath = workingDir.absolutePath
+                tempPath = tempDir.absolutePath
+                fixAndroidStack = true
+                logMaxLines = 300L
+            }
+            Libbox.setup(opts)
             libboxInitialized = true
         }
     }
@@ -106,13 +113,12 @@ class MifanVpnService : VpnService() {
     private var tickerFuture: ScheduledFuture<*>? = null
 
     private var tunPfd: ParcelFileDescriptor? = null
-    private var commandServer: Any? = null
+    private var commandServer: CommandServer? = null
 
     @Volatile
     private var activeNodeName: String = "AXIOM"
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var baseTxBytes: Long = 0L
     private var baseRxBytes: Long = 0L
@@ -207,48 +213,15 @@ class MifanVpnService : VpnService() {
         stopCoreObjectsOnly()
         emitState("connecting", "正在启动 sing-box VPN 隧道...")
 
-        if (!isLibboxAvailable()) {
-            emitState("error", "APK 未内置 libbox.aar")
-            stopSelf()
-            return
-        }
-
         try {
-            val libboxClass = Class.forName("io.nekohasekai.libbox.Libbox")
             ensureLibboxSetupStatic(applicationContext)
+            // Start monitoring physical non-VPN network BEFORE sing-box binds sockets or resolves DNS!
+            AxiomNetworkMonitor.start(applicationContext)
 
-            val version = try {
-                libboxClass.getMethod("version").invoke(null)?.toString() ?: "1.14"
-            } catch (_: Throwable) {
-                "1.14"
-            }
-
-            val platformInterfaceClass =
-                Class.forName("io.nekohasekai.libbox.PlatformInterface")
-            val commandHandlerClass =
-                Class.forName("io.nekohasekai.libbox.CommandServerHandler")
-            val overrideOptsClass =
-                Class.forName("io.nekohasekai.libbox.OverrideOptions")
-
-            val platformProxy = createPlatformInterfaceProxy(platformInterfaceClass)
-            val handlerProxy = createCommandServerHandlerProxy(commandHandlerClass)
-
-            val newServerMethod = libboxClass.getMethod(
-                "newCommandServer",
-                commandHandlerClass,
-                platformInterfaceClass
-            )
-            val server = newServerMethod.invoke(null, handlerProxy, platformProxy)
-                ?: throw IllegalStateException("Libbox.newCommandServer 返回 null")
-
-            server.javaClass.getMethod("start").invoke(server)
-
-            val overrideOpts = overrideOptsClass.getDeclaredConstructor().newInstance()
-            server.javaClass.getMethod(
-                "startOrReloadService",
-                String::class.java,
-                overrideOptsClass
-            ).invoke(server, configJson, overrideOpts)
+            val version = runCatching { Libbox.version() }.getOrDefault("1.14")
+            val server = CommandServer(this, this)
+            server.start()
+            server.startOrReloadService(configJson, OverrideOptions())
 
             commandServer = server
             emitState("connected", "AXIOM 隧道已连接 ($activeNodeName · sing-box $version)")
@@ -258,225 +231,137 @@ class MifanVpnService : VpnService() {
             )
             startNativeTrafficTicker()
         } catch (t: Throwable) {
-            val root = unwrapInvocationException(t)
-            Log.e(TAG, "Failed to start libbox service", root)
+            Log.e(TAG, "Failed to start libbox service", t)
             stopCoreObjectsOnly()
-            emitState("error", "内核启动失败: ${root.message ?: root.javaClass.simpleName}")
+            emitState("error", "内核启动失败: ${t.message ?: t.javaClass.simpleName}")
             stopSelf()
         }
     }
 
-    /**
-     * Native 1s fallback traffic speed monitor using Android UID TrafficStats.
-     * Ensures the status bar notification ALWAYS displays live speed & node name,
-     * even when Flutter UI is in background or Clash WS hasn't pushed recently.
-     */
-    private fun startNativeTrafficTicker() {
-        stopNativeTrafficTicker()
-        val uid = Process.myUid()
-        baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
-        baseRxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
-        lastTxBytes = baseTxBytes
-        lastRxBytes = baseRxBytes
+    // ==================== Official PlatformInterface Implementation ====================
 
-        tickerFuture = tickerExecutor.scheduleAtFixedRate({
-            try {
-                if (currentState != "connected") return@scheduleAtFixedRate
-                val now = System.currentTimeMillis()
-                // If Flutter Clash API pushed an update within the last 1.8s, skip to avoid double notify
-                if (now - lastClashUpdateMs < 1800L) return@scheduleAtFixedRate
+    override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
-                val curTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(lastTxBytes)
-                val curRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(lastRxBytes)
-                val upRate = (curTx - lastTxBytes).coerceAtLeast(0L)
-                val downRate = (curRx - lastRxBytes).coerceAtLeast(0L)
-                val totalUp = (curTx - baseTxBytes).coerceAtLeast(0L)
-                val totalDown = (curRx - baseRxBytes).coerceAtLeast(0L)
-                lastTxBytes = curTx
-                lastRxBytes = curRx
-
-                updateNotification(
-                    title = "AXIOM · $activeNodeName",
-                    content = "↑ ${fmtBytes(upRate)}/s   ↓ ${fmtBytes(downRate)}/s  ·  累计 ↓${fmtBytes(totalDown)}"
-                )
-            } catch (_: Throwable) {
-            }
-        }, 1L, 1L, TimeUnit.SECONDS)
-    }
-
-    private fun stopNativeTrafficTicker() {
-        tickerFuture?.cancel(false)
-        tickerFuture = null
-    }
-
-    private fun fmtBytes(bytes: Long): String {
-        if (bytes < 1024L) return "$bytes B"
-        val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format("%.1f KB", kb)
-        val mb = kb / 1024.0
-        if (mb < 1024.0) return String.format("%.2f MB", mb)
-        val gb = mb / 1024.0
-        return String.format("%.2f GB", gb)
-    }
-
-    private fun unwrapInvocationException(t: Throwable): Throwable {
-        var cur: Throwable = t
-        while (cur.cause != null &&
-            (cur is java.lang.reflect.InvocationTargetException || cur.message == null)
-        ) {
-            cur = cur.cause!!
-        }
-        return cur
-    }
-
-    private fun createCommandServerHandlerProxy(handlerClass: Class<*>): Any {
-        return Proxy.newProxyInstance(
-            handlerClass.classLoader,
-            arrayOf(handlerClass)
-        ) { _, method, args ->
-            when (method.name) {
-                "serviceStop" -> {
-                    worker.execute { stopTunnel(notify = true) }
-                    null
-                }
-                "serviceReload" -> null
-                "getSystemProxyStatus" -> {
-                    try {
-                        Class.forName("io.nekohasekai.libbox.SystemProxyStatus")
-                            .getDeclaredConstructor().newInstance()
-                    } catch (_: Throwable) {
-                        null
-                    }
-                }
-                "setSystemProxyEnabled" -> null
-                "writeDebugMessage" -> {
-                    val msg = args?.firstOrNull()?.toString()
-                    if (!msg.isNullOrBlank()) Log.d(TAG, "[libbox] $msg")
-                    null
-                }
-                "connectSSHAgent" -> -1
-                else -> defaultReturnValue(method.returnType)
-            }
+    override fun autoDetectInterfaceControl(fd: Int) {
+        if (fd >= 0) {
+            protect(fd)
         }
     }
 
-    private fun createPlatformInterfaceProxy(platformInterfaceClass: Class<*>): Any {
-        return Proxy.newProxyInstance(
-            platformInterfaceClass.classLoader,
-            arrayOf(platformInterfaceClass)
-        ) { _, method, args ->
-            when (method.name) {
-                "openTun" -> openTunFromLibboxOptions(args?.firstOrNull())
-                "autoDetectInterfaceControl" -> {
-                    val fd = (args?.firstOrNull() as? Number)?.toInt() ?: -1
-                    if (fd >= 0) protect(fd)
-                    null
-                }
-                "usePlatformAutoDetectInterfaceControl" -> true
-                "underNetworkExtension" -> false
-                "includeAllNetworks" -> false
-                "usePlatformBridge" -> false
-                "usePlatformShell" -> false
-                "clearDNSCache" -> null
-                "startDefaultInterfaceMonitor" -> {
-                    startDefaultInterfaceMonitor(args?.firstOrNull())
-                    null
-                }
-                "closeDefaultInterfaceMonitor" -> {
-                    closeDefaultInterfaceMonitor()
-                    null
-                }
-                "startNeighborMonitor", "closeNeighborMonitor" -> null
-                "findConnectionOwner" -> findConnectionOwnerObj(args)
-                "getInterfaces" ->
-                    createEmptyIterator("io.nekohasekai.libbox.NetworkInterfaceIterator")
-                "readWIFIState" -> null
-                "localDNSTransport" -> null
-                "sendNotification", "cancelNotification", "registerMyInterface" -> null
-                "tailscaleHostname" -> "axiom-android"
-                else -> defaultReturnValue(method.returnType)
-            }
+    override fun openTun(options: TunOptions): Int {
+        if (prepare(this) != null) {
+            error("android: missing VPN permission")
         }
-    }
 
-    private fun openTunFromLibboxOptions(options: Any?): Int {
-        val mtu = readIntOption(options, "getMTU", 1400).coerceIn(1280, 1500)
+        val mtu = options.mtu.takeIf { it in 1280..1500 } ?: 1400
         val builder = Builder()
             .setSession("AXIOM")
             .setMtu(mtu)
-
-        // Read IPv4 & IPv6 addresses; ALWAYS ensure both IPv4 and IPv6 TUN addresses exist
-        // so dual-stack Android carriers never leak Telegram IPv6 outside the VPN!
-        var addedV4Addr = false
-        var addedV6Addr = false
-        try {
-            val inet4Iter = options?.javaClass?.getMethod("getInet4Address")?.invoke(options)
-            addedV4Addr = applyPrefixIterator(inet4Iter) { addr, prefix ->
-                builder.addAddress(addr, prefix)
-            }
-            val inet6Iter = options?.javaClass?.getMethod("getInet6Address")?.invoke(options)
-            addedV6Addr = applyPrefixIterator(inet6Iter) { addr, prefix ->
-                builder.addAddress(addr, prefix)
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "TunOptions address fallback: ${e.message}")
-        }
-        if (!addedV4Addr) {
-            builder.addAddress("172.19.0.1", 30)
-        }
-        if (!addedV6Addr) {
-            builder.addAddress("fdfe:dcba:9876::1", 126)
-        }
-
-        // Read routes from both RouteAddress AND RouteRange (sing-box v1.14 auto_route uses RouteRange);
-        // Always guarantee both 0.0.0.0/0 and ::/0 are captured into TUN!
-        var addedV4Route = false
-        var addedV6Route = false
-        try {
-            val r4a = options?.javaClass?.getMethod("getInet4RouteAddress")?.invoke(options)
-            val r4r = options?.javaClass?.getMethod("getInet4RouteRange")?.invoke(options)
-            addedV4Route = applyPrefixIterator(r4a) { a, p -> builder.addRoute(a, p) } ||
-                applyPrefixIterator(r4r) { a, p -> builder.addRoute(a, p) }
-
-            val r6a = options?.javaClass?.getMethod("getInet6RouteAddress")?.invoke(options)
-            val r6r = options?.javaClass?.getMethod("getInet6RouteRange")?.invoke(options)
-            addedV6Route = applyPrefixIterator(r6a) { a, p -> builder.addRoute(a, p) } ||
-                applyPrefixIterator(r6r) { a, p -> builder.addRoute(a, p) }
-        } catch (_: Throwable) {
-        }
-        if (!addedV4Route) {
-            builder.addRoute("0.0.0.0", 0)
-        }
-        if (!addedV6Route) {
-            builder.addRoute("::", 0)
-        }
-
-        // DNS servers inside TUN
-        var addedDns = false
-        try {
-            val dnsIter = options?.javaClass?.getMethod("getDNSServerAddress")?.invoke(options)
-            if (dnsIter != null) {
-                val hasNext = dnsIter.javaClass.getMethod("hasNext")
-                val next = dnsIter.javaClass.getMethod("next")
-                while (hasNext.invoke(dnsIter) == true) {
-                    val dnsAddr = next.invoke(dnsIter)?.toString()
-                    if (!dnsAddr.isNullOrBlank()) {
-                        builder.addDnsServer(dnsAddr)
-                        addedDns = true
-                    }
-                }
-            }
-        } catch (_: Throwable) {
-        }
-        if (!addedDns) {
-            builder.addDnsServer("172.19.0.2")
-        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
 
-        // Per-App Proxy enforcement (always exclude self to prevent routing loops)
+        // 1. TUN Addresses (IPv4 + IPv6)
+        var hasV4Addr = false
+        val inet4Addr = options.inet4Address
+        while (inet4Addr.hasNext()) {
+            val p = inet4Addr.next()
+            builder.addAddress(p.address(), p.prefix())
+            hasV4Addr = true
+        }
+        if (!hasV4Addr) {
+            builder.addAddress("172.19.0.1", 30)
+            hasV4Addr = true
+        }
+
+        var hasV6Addr = false
+        val inet6Addr = options.inet6Address
+        while (inet6Addr.hasNext()) {
+            val p = inet6Addr.next()
+            builder.addAddress(p.address(), p.prefix())
+            hasV6Addr = true
+        }
+        if (!hasV6Addr) {
+            builder.addAddress("fdfe:dcba:9876::1", 126)
+            hasV6Addr = true
+        }
+
+        // 2. DNS Servers inside TUN
+        var addedDns = false
+        val dnsMode = runCatching { options.dnsMode?.value ?: "" }.getOrDefault("")
+        if (dnsMode != Libbox.DNSModeDisabled) {
+            runCatching {
+                val dnsIter = options.dnsServerAddress
+                while (dnsIter.hasNext()) {
+                    val addr = dnsIter.next()
+                    if (addr.isNotBlank()) {
+                        builder.addDnsServer(addr)
+                        addedDns = true
+                    }
+                }
+            }
+        }
+        if (!addedDns) {
+            builder.addDnsServer("172.19.0.2")
+        }
+
+        // 3. Routes (official Android 13+ addRoute + excludeRoute, legacy routeRange)
+        if (options.autoRoute) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val r4 = options.inet4RouteAddress
+                if (r4.hasNext()) {
+                    while (r4.hasNext()) {
+                        builder.addRoute(r4.next().toIpPrefixCompat())
+                    }
+                } else if (hasV4Addr) {
+                    builder.addRoute("0.0.0.0", 0)
+                }
+
+                val r6 = options.inet6RouteAddress
+                if (r6.hasNext()) {
+                    while (r6.hasNext()) {
+                        builder.addRoute(r6.next().toIpPrefixCompat())
+                    }
+                } else if (hasV6Addr) {
+                    builder.addRoute("::", 0)
+                }
+
+                val ex4 = options.inet4RouteExcludeAddress
+                while (ex4.hasNext()) {
+                    runCatching { builder.excludeRoute(ex4.next().toIpPrefixCompat()) }
+                }
+
+                val ex6 = options.inet6RouteExcludeAddress
+                while (ex6.hasNext()) {
+                    runCatching { builder.excludeRoute(ex6.next().toIpPrefixCompat()) }
+                }
+            } else {
+                var addedV4 = false
+                val r4 = options.inet4RouteRange
+                while (r4.hasNext()) {
+                    val p = r4.next()
+                    builder.addRoute(p.address(), p.prefix())
+                    addedV4 = true
+                }
+                if (!addedV4 && hasV4Addr) {
+                    builder.addRoute("0.0.0.0", 0)
+                }
+
+                var addedV6 = false
+                val r6 = options.inet6RouteRange
+                while (r6.hasNext()) {
+                    val p = r6.next()
+                    builder.addRoute(p.address(), p.prefix())
+                    addedV6 = true
+                }
+                if (!addedV6 && hasV6Addr) {
+                    builder.addRoute("::", 0)
+                }
+            }
+        }
+
+        // 4. Per-App Proxy (always exclude AXIOM itself to avoid TUN routing loops)
         when (perAppMode) {
             "allowSelected" -> {
                 if (perAppPackages.isNotEmpty()) {
@@ -507,215 +392,171 @@ class MifanVpnService : VpnService() {
         }
 
         val pfd = builder.establish()
-            ?: throw IllegalStateException("Android VpnService.Builder.establish() 返回 null")
+            ?: error("Android VpnService.Builder.establish() 返回 null")
         tunPfd = pfd
+        Log.i(TAG, "TUN established fd=${pfd.fd}, mtu=$mtu")
         return pfd.fd
     }
 
-    private fun applyPrefixIterator(
-        iter: Any?,
-        consumer: (address: String, prefix: Int) -> Unit
-    ): Boolean {
-        if (iter == null) return false
-        val hasNext = iter.javaClass.getMethod("hasNext")
-        val next = iter.javaClass.getMethod("next")
-        var count = 0
-        while (hasNext.invoke(iter) == true) {
-            val prefixObj = next.invoke(iter) ?: continue
-            val addr = prefixObj.javaClass.getMethod("address").invoke(prefixObj)?.toString()
-            val prefixLen =
-                (prefixObj.javaClass.getMethod("prefix").invoke(prefixObj) as? Number)?.toInt()
-            if (!addr.isNullOrBlank() && prefixLen != null) {
-                try {
-                    consumer(addr, prefixLen)
-                    count++
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        return count > 0
+    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        AxiomNetworkMonitor.start(applicationContext)
+        AxiomNetworkMonitor.setListener(listener)
     }
 
-    private fun readIntOption(obj: Any?, methodName: String, fallback: Int): Int {
-        return try {
-            val v = obj?.javaClass?.getMethod(methodName)?.invoke(obj)
-            (v as? Number)?.toInt()?.takeIf { it > 0 } ?: fallback
-        } catch (_: Throwable) {
-            fallback
-        }
+    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        AxiomNetworkMonitor.setListener(null)
     }
 
-    private fun createEmptyIterator(interfaceClassName: String): Any? {
-        return try {
-            val iface = Class.forName(interfaceClassName)
-            Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, m, _ ->
-                when (m.name) {
-                    "hasNext" -> false
-                    "len" -> 0
-                    else -> null
-                }
-            }
-        } catch (_: Throwable) {
-            null
-        }
+    override fun getInterfaces(): NetworkInterfaceIterator {
+        return AxiomPlatformHelper.enumerateInterfaces(applicationContext)
     }
 
-    private fun createStringIterator(items: List<String>): Any {
-        val iface = Class.forName("io.nekohasekai.libbox.StringIterator")
-        var index = 0
-        return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, m, _ ->
-            when (m.name) {
-                "hasNext" -> index < items.size
-                "len" -> items.size
-                "next" -> if (index < items.size) items[index++] else ""
-                else -> null
-            }
-        }
-    }
+    override fun localDNSTransport(): LocalDNSTransport = AxiomLocalResolver
 
-    private fun startDefaultInterfaceMonitor(listener: Any?) {
-        closeDefaultInterfaceMonitor()
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val updateMethod = listener?.javaClass?.methods
-            ?.firstOrNull { it.name == "updateDefaultInterface" } ?: return
+    override fun underNetworkExtension(): Boolean = false
 
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                notifyInterface(cm, network, listener, updateMethod)
-            }
+    override fun includeAllNetworks(): Boolean = false
 
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                notifyInterface(cm, network, listener, updateMethod)
-            }
+    override fun clearDNSCache() {}
 
-            override fun onLost(network: Network) {
-                try {
-                    invokeUpdateDefault(listener, updateMethod, "", -1, false, false)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        networkCallback = callback
-        val req = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        try {
-            cm.registerNetworkCallback(req, callback)
-        } catch (_: Throwable) {
-        }
-    }
+    override fun readWIFIState(): WIFIState? = null
 
-    private fun notifyInterface(
-        cm: ConnectivityManager,
-        network: Network,
-        listener: Any,
-        updateMethod: java.lang.reflect.Method
-    ) {
-        val lp = cm.getLinkProperties(network) ?: return
-        val caps = cm.getNetworkCapabilities(network)
-        val ifaceName = lp.interfaceName ?: return
-        val ifaceIdx = try {
-            java.net.NetworkInterface.getByName(ifaceName)?.index ?: 0
-        } catch (_: Throwable) {
-            0
-        }
-        val isExpensive =
-            caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        try {
-            invokeUpdateDefault(listener, updateMethod, ifaceName, ifaceIdx, isExpensive, false)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun invokeUpdateDefault(
-        listener: Any,
-        method: java.lang.reflect.Method,
-        name: String,
-        index: Int,
-        isExpensive: Boolean,
-        isConstrained: Boolean
-    ) {
-        when (method.parameterTypes.size) {
-            4 -> method.invoke(listener, name, index, isExpensive, isConstrained)
-            2 -> method.invoke(listener, name, index)
-        }
-    }
-
-    private fun closeDefaultInterfaceMonitor() {
-        val cb = networkCallback ?: return
-        networkCallback = null
-        try {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            cm?.unregisterNetworkCallback(cb)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun findConnectionOwnerObj(args: Array<out Any?>?): Any {
-        val ownerClass = Class.forName("io.nekohasekai.libbox.ConnectionOwner")
-        val owner = ownerClass.getDeclaredConstructor().newInstance()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || args == null || args.size < 5) {
-            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, -1)
+    override fun findConnectionOwner(
+        ipProtocol: Int,
+        sourceAddress: String,
+        sourcePort: Int,
+        destinationAddress: String,
+        destinationPort: Int
+    ): ConnectionOwner {
+        val owner = ConnectionOwner()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            owner.userId = -1
             return owner
         }
         try {
-            val protocol = (args[0] as Number).toInt()
-            val srcAddr = args[1]?.toString() ?: ""
-            val srcPort = (args[2] as Number).toInt()
-            val dstAddr = args[3]?.toString() ?: ""
-            val dstPort = (args[4] as Number).toInt()
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val uid = cm.getConnectionOwnerUid(
-                protocol,
-                InetSocketAddress(srcAddr, srcPort),
-                InetSocketAddress(dstAddr, dstPort)
+                ipProtocol,
+                InetSocketAddress(sourceAddress, sourcePort),
+                InetSocketAddress(destinationAddress, destinationPort)
             )
-            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, uid)
+            owner.userId = uid
             if (uid >= 0) {
-                val pkgs = packageManager.getPackagesForUid(uid)?.toList() ?: emptyList()
+                val pkgs = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
                 if (pkgs.isNotEmpty()) {
-                    val strIterClass = Class.forName("io.nekohasekai.libbox.StringIterator")
-                    ownerClass.getMethod("setAndroidPackageNames", strIterClass)
-                        .invoke(owner, createStringIterator(pkgs))
-                    ownerClass.getMethod("setProcessPath", String::class.java)
-                        .invoke(owner, pkgs.first())
+                    owner.userName = pkgs.first()
+                    owner.processPath = pkgs.first()
+                    owner.setAndroidPackageNames(AxiomPlatformHelper.StringArray(pkgs))
                 }
             }
         } catch (_: Throwable) {
-            ownerClass.getMethod("setUserId", Int::class.javaPrimitiveType).invoke(owner, -1)
+            owner.userId = -1
         }
         return owner
     }
 
-    private fun defaultReturnValue(type: Class<*>): Any? = when (type) {
-        Boolean::class.javaPrimitiveType -> false
-        Int::class.javaPrimitiveType -> 0
-        Long::class.javaPrimitiveType -> 0L
-        Double::class.javaPrimitiveType -> 0.0
-        Float::class.javaPrimitiveType -> 0f
-        String::class.java -> ""
-        else -> null
+    override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
+    override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {}
+    override fun sendNotification(notification: LibboxNotification?) {}
+    override fun cancelNotification(identifier: String?, typeID: Int) {}
+    override fun registerMyInterface(name: String?) {}
+    override fun usePlatformBridge(): Boolean = false
+    override fun createBridge(options: BridgeOptions?): BridgeSession = error("bridge unsupported")
+    override fun usePlatformShell(): Boolean = false
+    override fun checkPlatformShell() = error("shell unsupported")
+    override fun openShellSession(
+        user: PlatformUser?,
+        command: String?,
+        environ: StringIterator?,
+        term: String?,
+        rows: Int,
+        cols: Int
+    ): ShellSession = error("shell unsupported")
+
+    override fun lookupUser(username: String?): PlatformUser = error("lookupUser unsupported")
+    override fun readSystemSSHHostKey(): String = error("not supported")
+    override fun lookupSFTPServer(): String = ""
+    override fun tailscaleHostname(): String = "axiom-android"
+
+    // ==================== CommandServerHandler Implementation ====================
+
+    override fun serviceStop() {
+        worker.execute { stopTunnel(notify = true) }
+    }
+
+    override fun serviceReload() {}
+
+    override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus()
+
+    override fun setSystemProxyEnabled(isEnabled: Boolean) {}
+
+    override fun writeDebugMessage(message: String?) {
+        if (!message.isNullOrBlank()) {
+            Log.d(TAG, "[libbox] $message")
+        }
+    }
+
+    override fun connectSSHAgent(): Int = -1
+
+    override fun triggerNativeCrash() {}
+
+    // ==================== Traffic Ticker & Notifications ====================
+
+    private fun startNativeTrafficTicker() {
+        stopNativeTrafficTicker()
+        val uid = Process.myUid()
+        baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        baseRxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        lastTxBytes = baseTxBytes
+        lastRxBytes = baseRxBytes
+
+        tickerFuture = tickerExecutor.scheduleAtFixedRate({
+            try {
+                if (currentState != "connected") return@scheduleAtFixedRate
+                val now = System.currentTimeMillis()
+                if (now - lastClashUpdateMs < 1800L) return@scheduleAtFixedRate
+
+                val curTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(lastTxBytes)
+                val curRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(lastRxBytes)
+                val upRate = (curTx - lastTxBytes).coerceAtLeast(0L)
+                val downRate = (curRx - lastRxBytes).coerceAtLeast(0L)
+                val totalDown = (curRx - baseRxBytes).coerceAtLeast(0L)
+                lastTxBytes = curTx
+                lastRxBytes = curRx
+
+                updateNotification(
+                    title = "AXIOM · $activeNodeName",
+                    content = "↑ ${fmtBytes(upRate)}/s   ↓ ${fmtBytes(downRate)}/s  ·  累计 ↓${fmtBytes(totalDown)}"
+                )
+            } catch (_: Throwable) {
+            }
+        }, 1L, 1L, TimeUnit.SECONDS)
+    }
+
+    private fun stopNativeTrafficTicker() {
+        tickerFuture?.cancel(false)
+        tickerFuture = null
+    }
+
+    private fun fmtBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format("%.2f MB", mb)
+        val gb = mb / 1024.0
+        return String.format("%.2f GB", gb)
     }
 
     private fun stopCoreObjectsOnly() {
-        closeDefaultInterfaceMonitor()
         val srv = commandServer
         commandServer = null
         if (srv != null) {
-            try {
-                srv.javaClass.getMethod("closeService").invoke(srv)
-            } catch (_: Throwable) {
-            }
-            try {
-                srv.javaClass.getMethod("close").invoke(srv)
-            } catch (_: Throwable) {
-            }
+            runCatching { srv.closeService() }
+            runCatching { srv.close() }
         }
-        try {
-            tunPfd?.close()
-        } catch (_: Throwable) {
-        }
+        AxiomNetworkMonitor.stop()
+        runCatching { tunPfd?.close() }
         tunPfd = null
     }
 

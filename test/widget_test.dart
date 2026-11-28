@@ -129,7 +129,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('openai.com'), findsOneWidget);
 
-    // 3. Test press-down swell + spring slide on Crystal Water-Droplet Nav Bar (`分流` tab)
+    // 3. Test press-down swell + spring slide on Crystal Water-Droplet Nav Bar (`订阅` & `分流` tabs)
+    await tester.tap(find.text('订阅'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加订阅'), findsOneWidget);
+
     final routeTabCenter = tester.getCenter(find.text('分流'));
     final gesture = await tester.startGesture(routeTabCenter);
     await tester.pump(const Duration(milliseconds: 80));
@@ -138,15 +142,16 @@ void main() {
     expect(find.text('AI 大模型服务'), findsOneWidget);
     expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
 
-    // 4. Switch to Settings and verify AXIOM branding + Liquid Glass toggle
+    // 4. Switch to Settings and verify 实时监控与内核日志 + Liquid Glass toggle
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
+    expect(find.text('实时监控与内核日志'), findsOneWidget);
     expect(find.text('液态玻璃界面 (Liquid Glass)'), findsOneWidget);
     await tester.tap(find.text('液态玻璃界面 (Liquid Glass)'));
     await tester.pumpAndSettle();
   });
 
-  test('FullClashProfileCompiler & SingBoxConfigCompiler enforce Telegram CIDRs and safe Android MTU', () {
+  test('FullClashProfileCompiler & SingBoxConfigCompiler enforce Telegram CIDRs, auto_detect_interface, gvisor, local DNS and safe Android MTU', () {
     const clashWithRuleSet = '''
 proxies:
   - name: "HK-01"
@@ -178,13 +183,23 @@ rules:
     final tun = inbounds.firstWhere(
       (e) => (e as Map<String, dynamic>)['type'] == 'tun',
     ) as Map<String, dynamic>;
-    // Legacy 9000 MTU must be clamped to 1400 on Android, and dual-stack IPv6 TUN address included!
+    // Legacy 9000 MTU must be clamped to 1400 on Android, gvisor stack & dual-stack IPv6 TUN address!
     expect(tun['mtu'], 1400);
+    expect(tun['stack'], 'gvisor');
     expect((tun['address'] as List<dynamic>), contains('fdfe:dcba:9876::1/126'));
 
-    final rules =
-        (compiled.configMap['route'] as Map<String, dynamic>)['rules']
+    final route = compiled.configMap['route'] as Map<String, dynamic>;
+    expect(route['auto_detect_interface'], isTrue);
+
+    final dnsServers =
+        (compiled.configMap['dns'] as Map<String, dynamic>)['servers']
             as List<dynamic>;
+    expect(
+      (dnsServers.first as Map<String, dynamic>)['type'],
+      'local',
+    );
+
+    final rules = route['rules'] as List<dynamic>;
     final tgRule = rules.whereType<Map<String, dynamic>>().firstWhere(
       (r) =>
           r['ip_cidr'] != null &&

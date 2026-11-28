@@ -7,7 +7,10 @@ import '../../models/subscription_group.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class SubscriptionsScreen extends ConsumerWidget {
-  const SubscriptionsScreen({super.key});
+  const SubscriptionsScreen({super.key, this.embedded = false});
+
+  /// True when displayed directly inside the bottom Liquid Glass navigation bar.
+  final bool embedded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -15,79 +18,91 @@ class SubscriptionsScreen extends ConsumerWidget {
     final notifier = ref.read(appStateProvider.notifier);
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
-    return LiquidGlassBackdrop(
-      enabled: liquidGlass,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('订阅与配置档'),
-          actions: [
-            IconButton(
-              tooltip: '新建本地分组',
-              icon: const Icon(Icons.create_new_folder_outlined),
-              onPressed: () => _showAddLocalGroupDialog(context, ref),
-            ),
-            IconButton(
-              tooltip: '添加远程订阅',
-              icon: const Icon(Icons.add_link_rounded),
+    final scaffold = Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: const Text('订阅'),
+        actions: [
+          IconButton(
+            tooltip: '新建本地分组',
+            icon: const Icon(Icons.create_new_folder_outlined),
+            onPressed: () => _showAddLocalGroupDialog(context, ref),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              ),
               onPressed: () => _showAddSubscriptionDialog(context, ref),
-            ),
-          ],
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
-              itemCount: ui.data.groups.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, idx) {
-                final g = ui.data.groups[idx];
-                final nodeCount = ui.nodesForGroup(g.id).length;
-                final isSelected = g.id == ui.activeGroup.id;
-                return _SubscriptionCard(
-                  group: g,
-                  nodeCount: nodeCount,
-                  selected: isSelected,
-                  liquidGlass: liquidGlass,
-                  isUpdating: ui.isUpdatingSubscription,
-                  onTap: () => notifier.selectGroup(g.id),
-                  onRefresh: g.isRemote
-                      ? () async {
-                          try {
-                            final count =
-                                await notifier.refreshSubscription(g.id);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('已更新「${g.name}」，共 $count 个节点'),
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('更新失败: $e')),
-                              );
-                            }
-                          }
-                        }
-                      : null,
-                  onEdit: () => _showEditGroupDialog(context, ref, g),
-                  onDelete: g.id == 'default'
-                      ? null
-                      : () => notifier.deleteGroup(g.id),
-                );
-              },
+              icon: const Icon(Icons.add_link_rounded, size: 18),
+              label: const Text('添加订阅'),
             ),
           ),
-        ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => _showAddSubscriptionDialog(context, ref),
-          icon: const Icon(Icons.cloud_download_outlined),
-          label: const Text('添加订阅'),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView.separated(
+            padding: EdgeInsets.fromLTRB(16, 10, 16, embedded ? 116 : 96),
+            itemCount: ui.data.groups.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, idx) {
+              final g = ui.data.groups[idx];
+              final nodeCount = ui.nodesForGroup(g.id).length;
+              final isSelected = g.id == ui.activeGroup.id;
+              return _SubscriptionCard(
+                group: g,
+                nodeCount: nodeCount,
+                selected: isSelected,
+                liquidGlass: liquidGlass,
+                isUpdating: ui.isUpdatingSubscription,
+                onTap: () => notifier.selectGroup(g.id),
+                onRefresh: g.isRemote
+                    ? () async {
+                        try {
+                          final count =
+                              await notifier.refreshSubscription(g.id);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('已更新「${g.name}」，共 $count 个节点'),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('更新失败: $e')),
+                            );
+                          }
+                        }
+                      }
+                    : null,
+                onEdit: () => _showEditGroupDialog(context, ref, g),
+                onDelete: g.id == 'default'
+                    ? null
+                    : () => notifier.deleteGroup(g.id),
+              );
+            },
+          ),
         ),
       ),
+      floatingActionButton: embedded
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _showAddSubscriptionDialog(context, ref),
+              icon: const Icon(Icons.cloud_download_outlined),
+              label: const Text('添加订阅'),
+            ),
+    );
+
+    if (embedded) return scaffold;
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: scaffold,
     );
   }
 
