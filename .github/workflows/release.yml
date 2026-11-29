@@ -129,14 +129,36 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
 
-      - name: Build Android Release APKs (arm64-v8a & universal)
+      - name: Configure Official AXIOM Release Signing Keystore
+        env:
+          KS_B64: ${{ secrets.AXIOM_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.AXIOM_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AXIOM_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AXIOM_KEY_PASSWORD }}
         run: |
-          flutter build apk --release --split-per-abi
-          flutter build apk --release
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Missing AXIOM Release signing secrets in GitHub Actions!"
+            exit 1
+          fi
+          mkdir -p android/keystore
+          printf '%s' "$KS_B64" | base64 --decode > android/keystore/axiom-release.jks
+          test -s android/keystore/axiom-release.jks
+          cat > android/key.properties <<EOF
+          storePassword=${KS_PASS}
+          keyPassword=${KEY_PASS}
+          keyAlias=${KEY_ALIAS}
+          storeFile=keystore/axiom-release.jks
+          EOF
+
+      - name: Build Android Release APKs (arm64-v8a & universal, unified versionCode & signature)
+        run: |
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p release-android
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-android/AXIOM-${TAG}-android-arm64.apk"
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-arm64.apk"
+          flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-universal.apk"
+          keytool -printcert -jarfile "release-android/AXIOM-${TAG}-android-arm64.apk" | grep -E "Owner:|SHA256:"
           ls -lh release-android/
 
       - name: Upload Android Release Artifacts

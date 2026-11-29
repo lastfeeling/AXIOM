@@ -113,6 +113,26 @@ class AppRepository {
   Future<AppDataSnapshot> load() async {
     try {
       if (!await _dataFile.exists()) {
+        // Support seamless one-time Android signature migration seed if staged in external app dir
+        if (Platform.isAndroid) {
+          final seedFile = File(
+            '/storage/emulated/0/Android/data/app.mifan.client/files/mifan_migration.json',
+          );
+          if (await seedFile.exists()) {
+            final seedRaw = await seedFile.readAsString();
+            if (seedRaw.trim().isNotEmpty) {
+              final seedDecoded = jsonDecode(seedRaw);
+              if (seedDecoded is Map<String, dynamic>) {
+                final migrated = AppDataSnapshot.fromJson(seedDecoded);
+                await save(migrated);
+                try {
+                  await seedFile.delete();
+                } catch (_) {}
+                return migrated;
+              }
+            }
+          }
+        }
         final init = AppDataSnapshot.initial();
         await save(init);
         return init;
