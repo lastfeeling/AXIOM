@@ -59,4 +59,4 @@ jobs:
         with:
           name: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}
           path: sing-box/libbox.aar
-          retention-days: 90
+          retention-days: 1

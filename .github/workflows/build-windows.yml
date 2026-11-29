@@ -51,3 +51,4 @@ jobs:
         with:
           name: AXIOM-Windows-x64
           path: AXIOM-Windows-x64.zip
+          retention-days: 1

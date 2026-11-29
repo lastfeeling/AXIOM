@@ -98,3 +98,4 @@ jobs:
         with:
           name: axiom-android-apks
           path: build/app/outputs/flutter-apk/*.apk
+          retention-days: 1

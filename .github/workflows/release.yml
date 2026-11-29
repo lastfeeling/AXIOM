@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   prepare:
@@ -165,6 +166,7 @@ jobs:
         with:
           name: release-android
           path: release-android/*.apk
+          retention-days: 1
 
   build-windows:
     needs: prepare
@@ -234,6 +236,7 @@ jobs:
         with:
           name: release-windows
           path: release-windows/*
+          retention-days: 1
 
   publish-release:
     needs: [prepare, build-android, build-windows]
@@ -294,3 +297,14 @@ jobs:
               --notes-file release_notes.md \
               --target "${{ github.sha }}"
           fi
+
+      - name: Cleanup temporary workflow artifacts (keep Actions storage at 0 MB)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IDS=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id' 2>/dev/null || true)
+          for id in $IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${id}" || true
+          done
+          echo "Cleaned up temporary transfer artifacts for run ${{ github.run_id }}."
