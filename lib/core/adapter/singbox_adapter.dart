@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
+import '../clash_api/clash_api_client.dart';
 import 'proxy_core_adapter.dart';
 import 'windows_desktop_bridge.dart';
 
@@ -216,7 +217,23 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       }
       _usingNativeWindowsRunner = true;
 
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+      // Wait until sing-box Clash API actually binds on loopback (~1.1-1.8s on Windows).
+      if (request.clashApiPort > 0) {
+        final probe = ClashApiClient(
+          port: request.clashApiPort,
+          secret: request.clashSecret,
+        );
+        for (int i = 0; i < 28; i++) {
+          if (!_usingNativeWindowsRunner) {
+            throw StateError('sing-box 内核启动后异常退出，请查看实时监控日志');
+          }
+          if (await probe.ping()) break;
+          await Future<void>.delayed(const Duration(milliseconds: 140));
+        }
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+      }
+
       if (!ephemeralInstance) {
         if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
           final proxyOk = await WindowsDesktopBridge.enableSystemProxy(
@@ -261,7 +278,19 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       }
     });
 
-    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (request.clashApiPort > 0) {
+      final probe = ClashApiClient(
+        port: request.clashApiPort,
+        secret: request.clashSecret,
+      );
+      for (int i = 0; i < 28; i++) {
+        if (_desktopProcess == null) break;
+        if (await probe.ping()) break;
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+      }
+    } else {
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+    }
     if (_desktopProcess != null) {
       _emitState(VpnConnectionState.connected);
     }

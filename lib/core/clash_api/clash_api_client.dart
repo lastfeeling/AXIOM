@@ -25,9 +25,18 @@ class ClashApiClient {
         'Content-Type': 'application/json',
       };
 
+  /// Always bypass OS/environment HTTP proxies when talking to local Clash API (`127.0.0.1`).
+  HttpClient _newLocalClient({Duration? connectionTimeout}) {
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    if (connectionTimeout != null) {
+      client.connectionTimeout = connectionTimeout;
+    }
+    return client;
+  }
+
   /// Checks if the Clash API controller is alive.
   Future<bool> ping() async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    final client = _newLocalClient(connectionTimeout: const Duration(seconds: 2));
     try {
       final req = await client.getUrl(Uri.parse('$_baseHttp/version'));
       _headers.forEach(req.headers.set);
@@ -41,13 +50,34 @@ class ClashApiClient {
     }
   }
 
+  /// Returns all loaded proxy/outbound names in the active Clash API controller.
+  Future<Set<String>> getProxyNames() async {
+    final client = _newLocalClient(connectionTimeout: const Duration(seconds: 3));
+    try {
+      final req = await client.getUrl(Uri.parse('$_baseHttp/proxies'));
+      _headers.forEach(req.headers.set);
+      final res = await req.close().timeout(const Duration(seconds: 3));
+      if (res.statusCode != 200) return const {};
+      final body = await utf8.decodeStream(res);
+      final decoded = jsonDecode(body);
+      if (decoded is! Map || decoded['proxies'] is! Map) return const {};
+      return (decoded['proxies'] as Map).keys.map((k) => k.toString()).toSet();
+    } catch (_) {
+      return const {};
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Streams real-time upload/download bytes per second from `WS /traffic`.
   Stream<(int up, int down)> watchTraffic() async* {
+    final client = _newLocalClient();
     WebSocket? ws;
     try {
       ws = await WebSocket.connect(
         '$_baseWs/traffic?token=${Uri.encodeQueryComponent(secret)}',
         headers: _headers,
+        customClient: client,
       );
       await for (final msg in ws) {
         if (msg is! String) continue;
@@ -60,16 +90,19 @@ class ClashApiClient {
       }
     } finally {
       await ws?.close();
+      client.close(force: true);
     }
   }
 
   /// Streams live core logs from `WS /logs?level=<level>`.
   Stream<CoreLogEntry> watchLogs({String level = 'info'}) async* {
+    final client = _newLocalClient();
     WebSocket? ws;
     try {
       ws = await WebSocket.connect(
         '$_baseWs/logs?level=$level&token=${Uri.encodeQueryComponent(secret)}',
         headers: _headers,
+        customClient: client,
       );
       await for (final msg in ws) {
         if (msg is! String) continue;
@@ -84,17 +117,20 @@ class ClashApiClient {
       }
     } finally {
       await ws?.close();
+      client.close(force: true);
     }
   }
 
   /// Streams live active connections + total transfer counters from `WS /connections`.
   Stream<({List<ActiveConnection> connections, int totalUp, int totalDown})>
       watchConnections() async* {
+    final client = _newLocalClient();
     WebSocket? ws;
     try {
       ws = await WebSocket.connect(
         '$_baseWs/connections?token=${Uri.encodeQueryComponent(secret)}',
         headers: _headers,
+        customClient: client,
       );
       await for (final msg in ws) {
         if (msg is! String) continue;
@@ -119,12 +155,13 @@ class ClashApiClient {
       }
     } finally {
       await ws?.close();
+      client.close(force: true);
     }
   }
 
   /// Closes a single active connection by ID.
   Future<void> closeConnection(String id) async {
-    final client = HttpClient();
+    final client = _newLocalClient();
     try {
       final req = await client.deleteUrl(
         Uri.parse('$_baseHttp/connections/${Uri.encodeComponent(id)}'),
@@ -139,7 +176,7 @@ class ClashApiClient {
 
   /// Closes all active connections.
   Future<void> closeAllConnections() async {
-    final client = HttpClient();
+    final client = _newLocalClient();
     try {
       final req = await client.deleteUrl(Uri.parse('$_baseHttp/connections'));
       _headers.forEach(req.headers.set);
@@ -152,7 +189,7 @@ class ClashApiClient {
 
   /// Fetches selector/urltest proxy groups (used in Full Profile Mode and instant node switch).
   Future<List<ProxyGroupStatus>> getProxyGroups() async {
-    final client = HttpClient();
+    final client = _newLocalClient();
     try {
       final req = await client.getUrl(Uri.parse('$_baseHttp/proxies'));
       _headers.forEach(req.headers.set);
@@ -187,7 +224,7 @@ class ClashApiClient {
 
   /// Hot-switches a selector group to [targetOutboundName] without restarting the tunnel!
   Future<void> selectProxy(String groupName, String targetOutboundName) async {
-    final client = HttpClient();
+    final client = _newLocalClient();
     try {
       final req = await client.putUrl(
         Uri.parse('$_baseHttp/proxies/${Uri.encodeComponent(groupName)}'),
@@ -208,8 +245,9 @@ class ClashApiClient {
     String testUrl = 'https://www.gstatic.com/generate_204',
     int timeoutMs = 5000,
   }) async {
-    final client = HttpClient()
-      ..connectionTimeout = Duration(milliseconds: timeoutMs + 1000);
+    final client = _newLocalClient(
+      connectionTimeout: Duration(milliseconds: timeoutMs + 1000),
+    );
     try {
       final encodedTag = Uri.encodeComponent(outboundTag);
       final encodedUrl = Uri.encodeQueryComponent(testUrl);

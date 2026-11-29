@@ -1034,28 +1034,39 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final group = state.activeGroup;
       final api = _clashApi;
 
-      // Case 1: VPN is already connected -> test directly via active Clash API!
-      // Note: In Full Profile Mode, outbounds are tagged by `node.name`; in Node Mode, by `node.tag`.
+      // Case 1: VPN is already connected -> test directly via active Clash API
+      // ONLY if the active core actually has all target outbound tags loaded!
       if (state.connectionState == VpnConnectionState.connected &&
           api != null &&
           await api.ping()) {
-        await SpeedTester.batchUrlTest(
-          clashApi: api,
-          nodes: targets,
-          outboundTagResolver: (n) => group.isFullProfile ? n.name : n.tag,
-          testUrl: state.data.settings.urlTestUrl,
-          timeoutMs: state.data.settings.urlTestTimeoutMs,
-          concurrency: state.data.settings.urlTestConcurrency,
-          onResult: (nodeId, ms) {
-            final updated = state.data.nodes.map((n) {
-              if (n.id != nodeId) return n;
-              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
-            }).toList();
-            state = state.copyWith(data: state.data.copyWith(nodes: updated));
-          },
-        );
-        await _repository?.save(state.data);
-        return '已完成 ${targets.length} 个节点的 HTTP 204 真连接延迟测速';
+        final loadedNames = await api.getProxyNames();
+        String tagOf(ProxyNode n) => group.isFullProfile ? n.name : n.tag;
+        final allTargetsLoaded = targets.every((n) => loadedNames.contains(tagOf(n)));
+
+        if (allTargetsLoaded) {
+          int okCount = 0;
+          await SpeedTester.batchUrlTest(
+            clashApi: api,
+            nodes: targets,
+            outboundTagResolver: tagOf,
+            testUrl: state.data.settings.urlTestUrl,
+            timeoutMs: state.data.settings.urlTestTimeoutMs,
+            concurrency: state.data.settings.urlTestConcurrency,
+            onResult: (nodeId, ms) {
+              if (ms > 0) okCount++;
+              final updated = state.data.nodes.map((n) {
+                if (n.id != nodeId) return n;
+                return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
+              }).toList();
+              state = state.copyWith(data: state.data.copyWith(nodes: updated));
+            },
+          );
+          await _repository?.save(state.data);
+          if (okCount == 0) {
+            return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝，请检查节点是否过期）';
+          }
+          return '已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
+        }
       }
 
       final testPort = state.data.settings.clashApiPort + 17;
@@ -1077,7 +1088,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           try {
             final testApi = ClashApiClient(port: testPort, secret: secret);
             bool ready = false;
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < 16; i++) {
               if (await testApi.ping()) {
                 ready = true;
                 break;
@@ -1085,6 +1096,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
               await Future<void>.delayed(const Duration(milliseconds: 150));
             }
             if (ready) {
+              int okCount = 0;
               await SpeedTester.batchUrlTest(
                 clashApi: testApi,
                 nodes: targets,
@@ -1092,6 +1104,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
                 timeoutMs: state.data.settings.urlTestTimeoutMs,
                 concurrency: state.data.settings.urlTestConcurrency,
                 onResult: (nodeId, ms) {
+                  if (ms > 0) okCount++;
                   final updated = state.data.nodes.map((n) {
                     if (n.id != nodeId) return n;
                     return n.copyWith(
@@ -1105,7 +1118,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
                 },
               );
               await _repository?.save(state.data);
-              return '未连接状态下已完成 ${targets.length} 个节点真延迟测速 (HTTP 204)';
+              if (okCount == 0) {
+                return '未连接测速完成：0/${targets.length} 可用（节点超时或被服务端拒绝）';
+              }
+              return '未连接状态下已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
             }
           } finally {
             await SingBoxCoreAdapter.stopAndroidEphemeralCore();
@@ -1113,7 +1129,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         }
       }
 
-      // Case 3: Disconnected on Desktop -> spawn ephemeral hidden sing-box binary
+      // Case 3: Disconnected (or testing another group) on Desktop -> spawn ephemeral hidden sing-box binary
       if (!Platform.isAndroid) {
         final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
         try {
@@ -1129,6 +1145,19 @@ class AppStateNotifier extends Notifier<AppUiState> {
             ),
           );
           final testApi = ClashApiClient(port: testPort, secret: secret);
+          // Windows sing-box takes ~1.1-1.9s to enumerate network interfaces and bind Clash API.
+          bool ready = false;
+          for (int i = 0; i < 35; i++) {
+            if (await testApi.ping()) {
+              ready = true;
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          }
+          if (!ready) {
+            return '临时测速内核 Clash API 启动超时（端口 $testPort 未就绪），请检查防火墙或端口占用';
+          }
+          int okCount = 0;
           await SpeedTester.batchUrlTest(
             clashApi: testApi,
             nodes: targets,
@@ -1136,6 +1165,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             timeoutMs: state.data.settings.urlTestTimeoutMs,
             concurrency: state.data.settings.urlTestConcurrency,
             onResult: (nodeId, ms) {
+              if (ms > 0) okCount++;
               final updated = state.data.nodes.map((n) {
                 if (n.id != nodeId) return n;
                 return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
@@ -1144,7 +1174,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
             },
           );
           await _repository?.save(state.data);
-          return '未连接状态下已完成 ${targets.length} 个节点真延迟测速 (HTTP 204)';
+          if (okCount == 0) {
+            return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝，请检查节点是否过期）';
+          }
+          return '已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
         } finally {
           await ephemeral.stop();
           await ephemeral.dispose();
