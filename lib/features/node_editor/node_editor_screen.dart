@@ -118,7 +118,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final candidateRelays = ui.data.nodes
         .where((n) => n.id != widget.initialNode?.id)
         .toList();

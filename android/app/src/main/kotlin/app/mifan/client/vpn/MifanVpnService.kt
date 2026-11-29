@@ -4,16 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
-import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.os.Process
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.mifan.client.MainActivity
@@ -21,34 +22,43 @@ import app.mifan.client.R
 import app.mifan.client.vpn.AxiomPlatformHelper.toIpPrefixCompat
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.CommandClient
+import io.nekohasekai.libbox.CommandClientHandler
+import io.nekohasekai.libbox.CommandClientOptions
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.ConnectionEvents
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LocalDNSTransport
+import io.nekohasekai.libbox.LogIterator
 import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification as LibboxNotification
+import io.nekohasekai.libbox.OutboundGroupItemIterator
+import io.nekohasekai.libbox.OutboundGroupIterator
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.PlatformInterface
 import io.nekohasekai.libbox.PlatformUser
 import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.ShellSession
+import io.nekohasekai.libbox.StatusMessage
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Strongly-typed foreground Android VpnService implementing official sing-box v1.14.6
- * `PlatformInterface` + `CommandServerHandler` + `DefaultNetworkMonitor` + `LocalResolver`.
+ * `PlatformInterface` + `CommandServerHandler` + SFA `CommandClient(CommandStatus)` +
+ * FlClash `SCREEN_OFF / USER_PRESENT` zero-wakeup & `distinctUntilChanged` notification design.
  */
 class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
@@ -56,6 +66,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         private const val TAG = "AxiomVpnService"
         private const val CHANNEL_ID = "axiom_vpn_status_v2"
         private const val NOTIFICATION_ID = 1001
+        private const val LAST_SESSION_FILE = "last_vpn_session.json"
 
         const val ACTION_START = "app.mifan.client.vpn.ACTION_START"
         const val ACTION_STOP = "app.mifan.client.vpn.ACTION_STOP"
@@ -108,23 +119,99 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private val worker = Executors.newSingleThreadExecutor()
-    private val tickerExecutor: ScheduledExecutorService =
-        Executors.newSingleThreadScheduledExecutor()
-    private var tickerFuture: ScheduledFuture<*>? = null
+    private val statusIoExecutor = Executors.newSingleThreadExecutor()
 
-    private var tunPfd: ParcelFileDescriptor? = null
-    private var commandServer: CommandServer? = null
+    private val tunPfdRef = AtomicReference<ParcelFileDescriptor?>(null)
+    private val commandServerRef = AtomicReference<CommandServer?>(null)
+    private val statusClientRef = AtomicReference<CommandClient?>(null)
+    private val statusEpoch = AtomicInteger(0)
+
+    private val uidPackagesCache = ConcurrentHashMap<Int, List<String>>()
 
     @Volatile
     private var activeNodeName: String = "AXIOM"
+
+    @Volatile
+    private var lastSpeedSummary: String = "↑ 0 B/s   ↓ 0 B/s"
+
+    @Volatile
+    private var lastNotifTitle: String = ""
+
+    @Volatile
+    private var lastNotifContent: String = ""
+
+    @Volatile
+    private var screenReceiverRegistered = false
+
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
 
-    private var baseTxBytes: Long = 0L
-    private var baseRxBytes: Long = 0L
-    private var lastTxBytes: Long = 0L
-    private var lastRxBytes: Long = 0L
-    private var lastClashUpdateMs: Long = 0L
+    private val notificationManager by lazy {
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    private val openPendingIntent: PendingIntent by lazy {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val stopPendingIntent: PendingIntent by lazy {
+        val stopIntent = Intent(this, MifanVpnService::class.java).apply {
+            action = ACTION_STOP
+        }
+        PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val notifLock = Any()
+    private val notificationBuilder: NotificationCompat.Builder by lazy {
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_axiom)
+            .setSubText("VPN 运行中")
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "断开连接", stopPendingIntent)
+    }
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (currentState != "connected") return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    // Disconnect libbox StatusClient so BOTH Go core ticker and SystemUI stop completely (0 wakeups)
+                    disconnectStatusClient()
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    // Refresh title/speed on unlock (handles ROMs like vivo/HyperOS that drop keyguard updates)
+                    lastNotifTitle = ""
+                    lastNotifContent = ""
+                    updateNotificationIfChanged(
+                        title = "AXIOM · $activeNodeName",
+                        content = lastSpeedSummary
+                    )
+                    connectStatusClientIfInteractive()
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -134,47 +221,58 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                worker.execute { stopTunnel(notify = true) }
+                runOnWorker { stopTunnel(notify = true) }
                 return START_NOT_STICKY
             }
 
             ACTION_UPDATE_NODE -> {
                 val newName = intent.getStringExtra(EXTRA_NODE_NAME)
-                if (!newName.isNullOrBlank()) {
+                if (!newName.isNullOrBlank() && newName != activeNodeName) {
                     activeNodeName = newName
-                    if (currentState == "connected") {
-                        updateNotification(
+                    if (currentState == "connected" && isScreenInteractive()) {
+                        updateNotificationIfChanged(
                             title = "AXIOM · $activeNodeName",
-                            content = "已切换节点 · 正在统计速率..."
+                            content = lastSpeedSummary
                         )
                     }
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_UPDATE_TRAFFIC -> {
-                val speed = intent.getStringExtra(EXTRA_SPEED_TEXT) ?: ""
-                val total = intent.getStringExtra(EXTRA_TOTAL_TEXT) ?: ""
                 val newNode = intent.getStringExtra(EXTRA_NODE_NAME)
                 if (!newNode.isNullOrBlank()) {
                     activeNodeName = newNode
                 }
-                if (currentState == "connected" && speed.isNotEmpty()) {
-                    lastClashUpdateMs = System.currentTimeMillis()
-                    updateNotification(
+                val speed = intent.getStringExtra(EXTRA_SPEED_TEXT) ?: ""
+                val total = intent.getStringExtra(EXTRA_TOTAL_TEXT) ?: ""
+                if (currentState == "connected" && speed.isNotEmpty() && isScreenInteractive()) {
+                    val summary = if (total.isNotEmpty()) "$speed  ·  $total" else speed
+                    lastSpeedSummary = summary
+                    updateNotificationIfChanged(
                         title = "AXIOM · $activeNodeName",
-                        content = if (total.isNotEmpty()) "$speed  ·  $total" else speed
+                        content = summary
                     )
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
-            ACTION_START, null -> {
-                val configJson = intent?.getStringExtra(EXTRA_CONFIG_JSON)
-                activeNodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "AXIOM"
-                perAppMode = intent?.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
-                perAppPackages =
-                    intent?.getStringArrayListExtra(EXTRA_PER_APP_PACKAGES) ?: emptyList()
+            ACTION_START, SERVICE_INTERFACE, null -> {
+                var configJson = intent?.getStringExtra(EXTRA_CONFIG_JSON)
+                if (!configJson.isNullOrBlank()) {
+                    activeNodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "AXIOM"
+                    perAppMode = intent?.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
+                    perAppPackages =
+                        intent?.getStringArrayListExtra(EXTRA_PER_APP_PACKAGES) ?: emptyList()
+                    saveSessionSnapshot(configJson)
+                } else {
+                    // System restart (START_STICKY) or Always-On VPN start: restore last saved session
+                    val restored = loadSessionSnapshot()
+                    if (restored != null) {
+                        configJson = restored.first
+                        activeNodeName = restored.second
+                    }
+                }
 
                 if (configJson.isNullOrBlank()) {
                     emitState("error", "未收到有效的 sing-box 配置内容")
@@ -182,13 +280,16 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     return START_NOT_STICKY
                 }
 
+                lastNotifTitle = ""
+                lastNotifContent = ""
                 startForegroundCompat(
-                    buildNotification(
+                    buildNotificationLocked(
                         title = "AXIOM · $activeNodeName",
                         content = "正在建立加密隧道..."
                     )
                 )
-                worker.execute { startTunnelInternal(configJson) }
+                val finalCfg = configJson
+                runOnWorker { startTunnelInternal(finalCfg) }
                 return START_STICKY
             }
         }
@@ -196,21 +297,58 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onRevoke() {
-        worker.execute { stopTunnel(notify = true) }
+        runOnWorker { stopTunnel(notify = true) }
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopNativeTrafficTicker()
-        stopCoreObjectsOnly()
-        tickerExecutor.shutdownNow()
+        unregisterScreenReceiver()
+        disconnectStatusClient()
+        if (currentState != "disconnected") {
+            emitState("disconnected", "VPN 服务已停止")
+        }
+        // Tear down Go CommandServer asynchronously if called on main thread to prevent ANR
+        val hasActiveCore = commandServerRef.get() != null || tunPfdRef.get() != null
+        if (hasActiveCore) {
+            Thread { stopCoreObjectsOnly() }.start()
+        }
         worker.shutdownNow()
+        statusIoExecutor.shutdownNow()
         super.onDestroy()
     }
 
+    private fun runOnWorker(task: () -> Unit) {
+        try {
+            worker.execute(task)
+        } catch (_: Throwable) {
+            Thread(task).start()
+        }
+    }
+
+    private fun saveSessionSnapshot(configJson: String) {
+        runCatching {
+            val file = File(filesDir, LAST_SESSION_FILE)
+            val header = "$activeNodeName\n$perAppMode\n${perAppPackages.joinToString(",")}\n"
+            file.writeText(header + configJson)
+        }
+    }
+
+    private fun loadSessionSnapshot(): Pair<String, String>? {
+        return runCatching {
+            val file = File(filesDir, LAST_SESSION_FILE)
+            if (!file.exists()) return null
+            val lines = file.readText().split("\n", limit = 4)
+            if (lines.size < 4 || lines[3].isBlank()) return null
+            perAppMode = lines[1].ifBlank { "off" }
+            perAppPackages = if (lines[2].isBlank()) emptyList() else lines[2].split(",")
+            Pair(lines[3], lines[0].ifBlank { "AXIOM" })
+        }.getOrNull()
+    }
+
     private fun startTunnelInternal(configJson: String) {
-        stopNativeTrafficTicker()
+        disconnectStatusClient()
         stopCoreObjectsOnly()
+        uidPackagesCache.clear()
         emitState("connecting", "正在启动 sing-box VPN 隧道...")
 
         try {
@@ -223,18 +361,133 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             server.start()
             server.startOrReloadService(configJson, OverrideOptions())
 
-            commandServer = server
+            commandServerRef.set(server)
+            lastSpeedSummary = "↑ 0 B/s   ↓ 0 B/s"
             emitState("connected", "AXIOM 隧道已连接 ($activeNodeName · sing-box $version)")
-            updateNotification(
+            updateNotificationIfChanged(
                 title = "AXIOM · $activeNodeName",
-                content = "↑ 0 B/s   ↓ 0 B/s"
+                content = lastSpeedSummary
             )
-            startNativeTrafficTicker()
+            registerScreenReceiver()
+            connectStatusClientIfInteractive()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start libbox service", t)
             stopCoreObjectsOnly()
             emitState("error", "内核启动失败: ${t.message ?: t.javaClass.simpleName}")
             stopSelf()
+        }
+    }
+
+    // ==================== SFA CommandClient + FlClash Screen-Off Gate ====================
+
+    private fun isScreenInteractive(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive ?: true
+    }
+
+    private fun areNotificationsPermitted(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return notificationManager.areNotificationsEnabled()
+        }
+        return true
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenStateReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(screenStateReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerScreenReceiver error: ${t.message}")
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        screenReceiverRegistered = false
+        runCatching { unregisterReceiver(screenStateReceiver) }
+    }
+
+    private fun connectStatusClientIfInteractive() {
+        if (currentState != "connected" || !isScreenInteractive() || !areNotificationsPermitted()) {
+            return
+        }
+        val epoch = statusEpoch.incrementAndGet()
+        val prev = statusClientRef.getAndSet(null)
+        try {
+            statusIoExecutor.execute {
+                if (prev != null) {
+                    runCatching { prev.disconnect() }
+                }
+                if (statusEpoch.get() != epoch || currentState != "connected" || !isScreenInteractive()) {
+                    return@execute
+                }
+                try {
+                    val opts = CommandClientOptions().apply {
+                        addCommand(Libbox.CommandStatus)
+                        // 1.5s interval in Go nanoseconds: crisp live feedback with 33% fewer IPC wakes than 1s
+                        statusInterval = 1_500_000_000L
+                    }
+                    val client = CommandClient(StatusClientHandler(epoch), opts)
+                    client.connect()
+                    if (statusEpoch.get() == epoch && currentState == "connected" && isScreenInteractive()) {
+                        statusClientRef.set(client)
+                    } else {
+                        runCatching { client.disconnect() }
+                    }
+                } catch (e: Throwable) {
+                    Log.d(TAG, "Status CommandClient connect skipped: ${e.message}")
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun disconnectStatusClient() {
+        statusEpoch.incrementAndGet()
+        val prev = statusClientRef.getAndSet(null) ?: return
+        try {
+            statusIoExecutor.execute {
+                runCatching { prev.disconnect() }
+            }
+        } catch (_: Throwable) {
+            Thread { runCatching { prev.disconnect() } }.start()
+        }
+    }
+
+    private inner class StatusClientHandler(private val epoch: Int) : CommandClientHandler {
+        override fun connected() {}
+        override fun disconnected(message: String?) {}
+        override fun clearLogs() {}
+        override fun setDefaultLogLevel(level: Int) {}
+        override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
+        override fun updateClashMode(newMode: String?) {}
+        override fun writeLogs(messageList: LogIterator?) {}
+        override fun writeGroups(message: OutboundGroupIterator?) {}
+        override fun writeOutbounds(message: OutboundGroupItemIterator?) {}
+        override fun writeConnectionEvents(events: ConnectionEvents?) {}
+
+        override fun writeStatus(message: StatusMessage?) {
+            if (message == null || statusEpoch.get() != epoch) return
+            if (currentState != "connected" || !isScreenInteractive()) return
+            val up = Libbox.formatBytes(message.uplink)
+            val down = Libbox.formatBytes(message.downlink)
+            val totalDown = Libbox.formatBytes(message.downlinkTotal)
+            val summary = "↑ $up/s   ↓ $down/s  ·  累计 ↓$totalDown"
+            lastSpeedSummary = summary
+            updateNotificationIfChanged(
+                title = "AXIOM · $activeNodeName",
+                content = summary
+            )
         }
     }
 
@@ -258,9 +511,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             .setSession("AXIOM")
             .setMtu(mtu)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
+        // Inherit metered status from the underlying Wi-Fi / Cellular network so Android
+        // will not run unmetered-only Play updates or cloud backups over mobile data!
 
         // 1. TUN Addresses (IPv4 + IPv6)
         var hasV4Addr = false
@@ -393,18 +645,18 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         val pfd = builder.establish()
             ?: error("Android VpnService.Builder.establish() 返回 null")
-        tunPfd = pfd
+        tunPfdRef.getAndSet(pfd)?.let { old -> runCatching { old.close() } }
         Log.i(TAG, "TUN established fd=${pfd.fd}, mtu=$mtu")
         return pfd.fd
     }
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         AxiomNetworkMonitor.start(applicationContext)
-        AxiomNetworkMonitor.setListener(listener)
+        AxiomNetworkMonitor.addListener(listener)
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        AxiomNetworkMonitor.setListener(null)
+        AxiomNetworkMonitor.removeListener(listener)
     }
 
     override fun getInterfaces(): NetworkInterfaceIterator {
@@ -442,7 +694,9 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             )
             owner.userId = uid
             if (uid >= 0) {
-                val pkgs = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+                val pkgs = uidPackagesCache.getOrPut(uid) {
+                    packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+                }
                 if (pkgs.isNotEmpty()) {
                     owner.userName = pkgs.first()
                     owner.processPath = pkgs.first()
@@ -481,7 +735,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     // ==================== CommandServerHandler Implementation ====================
 
     override fun serviceStop() {
-        worker.execute { stopTunnel(notify = true) }
+        runOnWorker { stopTunnel(notify = true) }
     }
 
     override fun serviceReload() {}
@@ -500,68 +754,24 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun triggerNativeCrash() {}
 
-    // ==================== Traffic Ticker & Notifications ====================
-
-    private fun startNativeTrafficTicker() {
-        stopNativeTrafficTicker()
-        val uid = Process.myUid()
-        baseTxBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
-        baseRxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
-        lastTxBytes = baseTxBytes
-        lastRxBytes = baseRxBytes
-
-        tickerFuture = tickerExecutor.scheduleAtFixedRate({
-            try {
-                if (currentState != "connected") return@scheduleAtFixedRate
-                val now = System.currentTimeMillis()
-                if (now - lastClashUpdateMs < 1800L) return@scheduleAtFixedRate
-
-                val curTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(lastTxBytes)
-                val curRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(lastRxBytes)
-                val upRate = (curTx - lastTxBytes).coerceAtLeast(0L)
-                val downRate = (curRx - lastRxBytes).coerceAtLeast(0L)
-                val totalDown = (curRx - baseRxBytes).coerceAtLeast(0L)
-                lastTxBytes = curTx
-                lastRxBytes = curRx
-
-                updateNotification(
-                    title = "AXIOM · $activeNodeName",
-                    content = "↑ ${fmtBytes(upRate)}/s   ↓ ${fmtBytes(downRate)}/s  ·  累计 ↓${fmtBytes(totalDown)}"
-                )
-            } catch (_: Throwable) {
-            }
-        }, 1L, 1L, TimeUnit.SECONDS)
-    }
-
-    private fun stopNativeTrafficTicker() {
-        tickerFuture?.cancel(false)
-        tickerFuture = null
-    }
-
-    private fun fmtBytes(bytes: Long): String {
-        if (bytes < 1024L) return "$bytes B"
-        val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format("%.1f KB", kb)
-        val mb = kb / 1024.0
-        if (mb < 1024.0) return String.format("%.2f MB", mb)
-        val gb = mb / 1024.0
-        return String.format("%.2f GB", gb)
-    }
+    // ==================== Core Teardown & Deduplicated Notifications ====================
 
     private fun stopCoreObjectsOnly() {
-        val srv = commandServer
-        commandServer = null
+        val srv = commandServerRef.getAndSet(null)
         if (srv != null) {
             runCatching { srv.closeService() }
             runCatching { srv.close() }
         }
+        val pfd = tunPfdRef.getAndSet(null)
+        if (pfd != null) {
+            runCatching { pfd.close() }
+        }
         AxiomNetworkMonitor.stop()
-        runCatching { tunPfd?.close() }
-        tunPfd = null
     }
 
     private fun stopTunnel(notify: Boolean) {
-        stopNativeTrafficTicker()
+        unregisterScreenReceiver()
+        disconnectStatusClient()
         stopCoreObjectsOnly()
         if (notify) {
             emitState("disconnected", "VPN 隧道已断开")
@@ -587,51 +797,26 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 enableVibration(false)
                 setSound(null, null)
             }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+            notificationManager.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(title: String, content: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    private fun buildNotificationLocked(title: String, content: String): Notification {
+        synchronized(notifLock) {
+            lastNotifTitle = title
+            lastNotifContent = content
+            return notificationBuilder
+                .setContentTitle(title)
+                .setContentText(content)
+                .build()
         }
-        val openPending = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = Intent(this, MifanVpnService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_axiom)
-            .setContentTitle(title)
-            .setContentText(content)
-            .setSubText("VPN 运行中")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "断开连接", stopPending)
-            .build()
     }
 
-    private fun updateNotification(title: String, content: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(title, content))
+    private fun updateNotificationIfChanged(title: String, content: String) {
+        if (title == lastNotifTitle && content == lastNotifContent) return
+        if (!areNotificationsPermitted()) return
+        val notif = buildNotificationLocked(title, content)
+        notificationManager.notify(NOTIFICATION_ID, notif)
     }
 
     private fun startForegroundCompat(notification: Notification) {

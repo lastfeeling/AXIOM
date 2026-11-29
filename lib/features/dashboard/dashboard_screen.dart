@@ -40,19 +40,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
     final group = ui.activeGroup;
+    final groupNodes = ui.activeGroupNodes;
     final allNodesById = {for (final n in ui.data.nodes) n.id: n};
+    final q = _searchQuery.trim().toLowerCase();
 
-    final filteredNodes = ui.activeGroupNodes.where((n) {
-      if (_searchQuery.trim().isEmpty) return true;
-      final q = _searchQuery.toLowerCase();
-      return n.name.toLowerCase().contains(q) ||
-          n.server.toLowerCase().contains(q) ||
-          n.protocol.displayName.toLowerCase().contains(q);
-    }).toList();
+    final filteredNodes = q.isEmpty
+        ? groupNodes
+        : groupNodes
+            .where(
+              (n) =>
+                  n.name.toLowerCase().contains(q) ||
+                  n.server.toLowerCase().contains(q) ||
+                  n.protocol.displayName.toLowerCase().contains(q),
+            )
+            .toList();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -467,23 +472,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final structure = ProfileStructureParser.parse(group);
     final liveGroupMap = {for (final pg in ui.proxyGroups) pg.name: pg};
     final scheme = Theme.of(context).colorScheme;
+    final groupNodes = ui.activeGroupNodes;
     final nodeByName = <String, ProxyNode>{
-      for (final n in ui.activeGroupNodes) n.name: n,
+      for (final n in groupNodes) n.name: n,
     };
     final sortedNodeRank = <String, int>{
-      for (int i = 0; i < ui.activeGroupNodes.length; i++)
-        ui.activeGroupNodes[i].name: i,
+      for (int i = 0; i < groupNodes.length; i++) groupNodes[i].name: i,
     };
     final latencyByNodeName = <String, int?>{
-      for (final n in ui.activeGroupNodes) n.name: (n.latencyMs ?? n.tcpPingMs),
+      for (final n in groupNodes) n.name: (n.latencyMs ?? n.tcpPingMs),
     };
-    final fullProfileFilteredNodes = ui.activeGroupNodes.where((n) {
-      if (_searchQuery.trim().isEmpty) return true;
-      final q = _searchQuery.toLowerCase();
-      return n.name.toLowerCase().contains(q) ||
-          n.server.toLowerCase().contains(q) ||
-          n.protocol.displayName.toLowerCase().contains(q);
-    }).toList();
+    final q = _searchQuery.trim().toLowerCase();
+    final fullProfileFilteredNodes = q.isEmpty
+        ? groupNodes
+        : groupNodes
+            .where(
+              (n) =>
+                  n.name.toLowerCase().contains(q) ||
+                  n.server.toLowerCase().contains(q) ||
+                  n.protocol.displayName.toLowerCase().contains(q),
+            )
+            .toList();
     final allNodesById = {for (final n in ui.data.nodes) n.id: n};
 
     // Collect distinct rule targets for quick filtering
@@ -1574,14 +1583,28 @@ class _HeroConnectionCard extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  isConnected
-                      ? '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}'
-                      : '${ui.data.routing.dnsMode == DnsMode.fakeIp ? 'FakeIP' : 'Real-IP DNS'} · Mixed :${ui.data.settings.mixedPort}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                ),
+                if (isConnected)
+                  RepaintBoundary(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final traffic = ref.watch(liveTrafficProvider);
+                        return Text(
+                          '↑ ${formatSpeed(traffic.upBytesPerSec)}   ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(fontWeight: FontWeight.w500),
+                        );
+                      },
+                    ),
+                  )
+                else
+                  Text(
+                    '${ui.data.routing.dnsMode == DnsMode.fakeIp ? 'FakeIP' : 'Real-IP DNS'} · Mixed :${ui.data.settings.mixedPort}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                  ),
               ],
             ),
           ),

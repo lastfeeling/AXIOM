@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +20,7 @@ class ConnectionsLogsScreen extends ConsumerStatefulWidget {
 class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  late final AppStateNotifier _notifier;
   String _connQuery = '';
   String _logLevelFilter = 'all';
 
@@ -25,18 +28,23 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _notifier = ref.read(appStateProvider.notifier);
+    Future.microtask(_notifier.enterMonitorScreen);
   }
 
   @override
   void dispose() {
+    _notifier.exitMonitorScreen();
     _tabController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
-    final notifier = ref.read(appStateProvider.notifier);
+    final ui = ref.watch(uiCoreStateProvider);
+    final connCount =
+        ref.watch(appStateProvider.select((s) => s.connections.length));
+    final logCount = ref.watch(appStateProvider.select((s) => s.logs.length));
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
     return LiquidGlassBackdrop(
@@ -57,16 +65,35 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           bottom: TabBar(
             controller: _tabController,
             tabs: [
-              Tab(text: '活跃连接 (${ui.connections.length})'),
-              Tab(text: '内核日志 (${ui.logs.length})'),
+              Tab(text: '活跃连接 ($connCount)'),
+              Tab(text: '内核日志 ($logCount)'),
             ],
           ),
         ),
         body: TabBarView(
           controller: _tabController,
           children: [
-            _buildConnectionsTab(context, ui, notifier, liquidGlass),
-            _buildLogsTab(context, ui, notifier, liquidGlass),
+            Consumer(
+              builder: (context, ref, _) {
+                final connections = ref.watch(
+                  appStateProvider.select((s) => s.connections),
+                );
+                return _buildConnectionsTab(
+                  context,
+                  ui,
+                  connections,
+                  _notifier,
+                  liquidGlass,
+                );
+              },
+            ),
+            Consumer(
+              builder: (context, ref, _) {
+                final logs =
+                    ref.watch(appStateProvider.select((s) => s.logs));
+                return _buildLogsTab(context, logs, _notifier);
+              },
+            ),
           ],
         ),
       ),
@@ -76,16 +103,21 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
   Widget _buildConnectionsTab(
     BuildContext context,
     AppUiState ui,
+    List<ActiveConnection> connections,
     AppStateNotifier notifier,
     bool liquidGlass,
   ) {
-    final filtered = ui.connections.where((c) {
-      if (_connQuery.trim().isEmpty) return true;
-      final q = _connQuery.toLowerCase();
-      return c.displayTarget.toLowerCase().contains(q) ||
-          c.processOrApp.toLowerCase().contains(q) ||
-          c.rule.toLowerCase().contains(q);
-    }).toList()
+    final q = _connQuery.trim().toLowerCase();
+    final filtered = (q.isEmpty
+            ? [...connections]
+            : connections
+                .where(
+                  (c) =>
+                      c.displayTarget.toLowerCase().contains(q) ||
+                      c.processOrApp.toLowerCase().contains(q) ||
+                      c.rule.toLowerCase().contains(q),
+                )
+                .toList())
       ..sort(
         (a, b) => (b.uploadBytes + b.downloadBytes)
             .compareTo(a.uploadBytes + a.downloadBytes),
@@ -102,26 +134,33 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}   ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '累计 ↑ ${formatBytes(ui.traffic.totalUpBytes)} · ↓ ${formatBytes(ui.traffic.totalDownBytes)}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
+                  child: RepaintBoundary(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final traffic = ref.watch(liveTrafficProvider);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '↑ ${formatSpeed(traffic.upBytesPerSec)}   ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '累计 ↑ ${formatBytes(traffic.totalUpBytes)} · ↓ ${formatBytes(traffic.totalDownBytes)}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: ui.connections.isEmpty
+                  onPressed: connections.isEmpty
                       ? null
                       : notifier.closeAllConnections,
                   icon: const Icon(Icons.close_fullscreen_rounded, size: 16),
@@ -211,14 +250,14 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
 
   Widget _buildLogsTab(
     BuildContext context,
-    AppUiState ui,
+    List<CoreLogEntry> logs,
     AppStateNotifier notifier,
-    bool liquidGlass,
   ) {
-    final filtered = ui.logs.where((l) {
-      if (_logLevelFilter == 'all') return true;
-      return l.level.toLowerCase().contains(_logLevelFilter);
-    }).toList();
+    final filtered = _logLevelFilter == 'all'
+        ? logs
+        : logs
+            .where((l) => l.level.toLowerCase().contains(_logLevelFilter))
+            .toList();
 
     return Column(
       children: [
@@ -271,57 +310,65 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                     child: Text('暂无运行日志'),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, idx) {
-                    final entry = filtered[filtered.length - 1 - idx];
-                    final lv = entry.level.toLowerCase();
-                    final lvColor = lv.contains('err')
-                        ? Theme.of(context).colorScheme.error
-                        : (lv.contains('warn')
-                            ? const Color(0xFFF59E0B)
-                            : Theme.of(context).colorScheme.primary);
-                    final ts =
-                        '${entry.timestamp.hour.toString().padLeft(2, '0')}:'
-                        '${entry.timestamp.minute.toString().padLeft(2, '0')}:'
-                        '${entry.timestamp.second.toString().padLeft(2, '0')}';
+              : SelectionArea(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, idx) {
+                      final entry = filtered[filtered.length - 1 - idx];
+                      final lv = entry.level.toLowerCase();
+                      final lvColor = lv.contains('err')
+                          ? Theme.of(context).colorScheme.error
+                          : (lv.contains('warn')
+                              ? const Color(0xFFF59E0B)
+                              : Theme.of(context).colorScheme.primary);
+                      final ts =
+                          '${entry.timestamp.hour.toString().padLeft(2, '0')}:'
+                          '${entry.timestamp.minute.toString().padLeft(2, '0')}:'
+                          '${entry.timestamp.second.toString().padLeft(2, '0')}';
 
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: SelectableText.rich(
-                        TextSpan(
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Text.rich(
+                          TextSpan(
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                            ),
+                            children: [
+                              TextSpan(
+                                text: '[$ts] ',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.outline,
+                                ),
+                              ),
+                              TextSpan(
+                                text: '[${entry.level.toUpperCase()}] ',
+                                style: TextStyle(
+                                  color: lvColor,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              TextSpan(text: entry.message),
+                            ],
                           ),
-                          children: [
-                            TextSpan(
-                              text: '[$ts] ',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.outline,
-                              ),
-                            ),
-                            TextSpan(
-                              text: '[${entry.level.toUpperCase()}] ',
-                              style: TextStyle(
-                                color: lvColor,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            TextSpan(text: entry.message),
-                          ],
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
         ),
       ],
     );
   }
 
-  void _showCompiledConfigModal(BuildContext context, String jsonText) {
+  void _showCompiledConfigModal(BuildContext context, String rawJsonText) {
+    String displayJson = rawJsonText;
+    try {
+      final decoded = jsonDecode(rawJsonText);
+      displayJson = const JsonEncoder.withIndent('  ').convert(decoded);
+    } catch (_) {}
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -338,7 +385,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
               trailing: IconButton(
                 icon: const Icon(Icons.copy_rounded),
                 onPressed: () {
-                  Clipboard.setData(ClipboardData(text: jsonText));
+                  Clipboard.setData(ClipboardData(text: displayJson));
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('已复制 JSON 配置')),
                   );
@@ -351,8 +398,9 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                 controller: scrollCtrl,
                 padding: const EdgeInsets.all(14),
                 child: SelectableText(
-                  jsonText,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                  displayJson,
+                  style:
+                      const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
                 ),
               ),
             ),

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
@@ -151,16 +153,28 @@ class SubscriptionParser {
         throw HttpException('订阅拉取失败：HTTP ${res.statusCode}', uri: uri);
       }
 
-      final bytes = await res.fold<List<int>>([], (acc, chunk) {
-        acc.addAll(chunk);
-        return acc;
-      }).timeout(timeout);
-      final body = utf8.decode(bytes, allowMalformed: true);
+      const int maxBytes = 25 * 1024 * 1024; // 25 MB safety cap
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in res.timeout(timeout)) {
+        if (builder.length + chunk.length > maxBytes) {
+          throw const FormatException('订阅内容超过 25 MB 安全上限');
+        }
+        builder.add(chunk);
+      }
+      final rawBytes = builder.takeBytes();
 
       final userInfoHeader = res.headers.value('subscription-userinfo');
       final trafficInfo = SubscriptionTrafficInfo.parseHeader(userInfoHeader);
       final suggestedName = _extractSuggestedName(res.headers);
-      final parsed = parseContent(body, groupId: groupId);
+      final parsed = rawBytes.length > 16384
+          ? await Isolate.run(() {
+              final text = utf8.decode(rawBytes, allowMalformed: true);
+              return parseContent(text, groupId: groupId);
+            })
+          : parseContent(
+              utf8.decode(rawBytes, allowMalformed: true),
+              groupId: groupId,
+            );
 
       if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
         throw const FormatException('未能从订阅内容中解析出有效节点或配置档，请尝试切换 User-Agent 后重试');

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
@@ -101,65 +103,205 @@ class AppDataSnapshot {
   }
 }
 
-/// Cross-platform atomic JSON repository (zero native DB binary issues across Android/Windows/macOS/iOS).
+/// Cross-platform crash-safe, serialized, debounced JSON repository.
+/// Protects user subscriptions/nodes against mid-write power loss, overlapping concurrent saves,
+/// and corrupt-read overwrites using `.tmp` + `.bak` recovery.
 class AppRepository {
   AppRepository({required Directory storageDir}) : _storageDir = storageDir;
 
   final Directory _storageDir;
 
+  Future<void> _writeChain = Future<void>.value();
+  Timer? _debounceTimer;
+  AppDataSnapshot? _pendingSnapshot;
+  Completer<void>? _debounceCompleter;
+
   File get _dataFile =>
       File('${_storageDir.path}${Platform.pathSeparator}mifan_store.json');
+  File get _tmpFile => File('${_dataFile.path}.tmp');
+  File get _bakFile => File('${_dataFile.path}.bak');
 
-  Future<AppDataSnapshot> load() async {
+  Future<AppDataSnapshot?> _tryDecodeFile(File file) async {
     try {
-      if (!await _dataFile.exists()) {
-        // Support seamless one-time Android signature migration seed if staged in external app dir
-        if (Platform.isAndroid) {
-          final seedFile = File(
-            '/storage/emulated/0/Android/data/app.mifan.client/files/mifan_migration.json',
-          );
-          if (await seedFile.exists()) {
-            final seedRaw = await seedFile.readAsString();
-            if (seedRaw.trim().isNotEmpty) {
-              final seedDecoded = jsonDecode(seedRaw);
-              if (seedDecoded is Map<String, dynamic>) {
-                final migrated = AppDataSnapshot.fromJson(seedDecoded);
-                await save(migrated);
-                try {
-                  await seedFile.delete();
-                } catch (_) {}
-                return migrated;
-              }
-            }
-          }
-        }
-        final init = AppDataSnapshot.initial();
-        await save(init);
-        return init;
-      }
-      final raw = await _dataFile.readAsString();
-      if (raw.trim().isEmpty) return AppDataSnapshot.initial();
-      final decoded = jsonDecode(raw);
+      if (!await file.exists()) return null;
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return null;
+      final decoded = raw.length > 65536
+          ? await Isolate.run(() => jsonDecode(raw))
+          : jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
         return AppDataSnapshot.fromJson(decoded);
       }
-      return AppDataSnapshot.initial();
-    } catch (_) {
-      return AppDataSnapshot.initial();
-    }
+      if (decoded is Map) {
+        return AppDataSnapshot.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return null;
   }
 
-  Future<void> save(AppDataSnapshot snapshot) async {
+  Future<AppDataSnapshot> load() async {
+    await flush();
+
+    // 1. Primary store file
+    final primary = await _tryDecodeFile(_dataFile);
+    if (primary != null) return primary;
+
+    // 2. Interrupted atomic-write recovery (.tmp -> .bak)
+    final fromTmp = await _tryDecodeFile(_tmpFile);
+    if (fromTmp != null) {
+      await _replaceTargetSafely(_tmpFile, _dataFile);
+      return fromTmp;
+    }
+
+    final fromBak = await _tryDecodeFile(_bakFile);
+    if (fromBak != null) {
+      try {
+        await _bakFile.copy(_dataFile.path);
+      } catch (_) {}
+      return fromBak;
+    }
+
+    // 3. If primary existed with non-empty corrupt content, preserve it rather than silently clobbering
+    if (await _dataFile.exists()) {
+      try {
+        final len = await _dataFile.length();
+        if (len > 0) {
+          final ts = DateTime.now().millisecondsSinceEpoch;
+          await _dataFile.copy('${_dataFile.path}.corrupt-$ts');
+        }
+      } catch (_) {}
+      return AppDataSnapshot.initial();
+    }
+
+    // 4. Support seamless one-time Android signature migration seed if staged in external app dir
+    if (Platform.isAndroid) {
+      try {
+        final seedFile = File(
+          '/storage/emulated/0/Android/data/app.mifan.client/files/mifan_migration.json',
+        );
+        final migrated = await _tryDecodeFile(seedFile);
+        if (migrated != null) {
+          await save(migrated);
+          try {
+            await seedFile.delete();
+          } catch (_) {}
+          return migrated;
+        }
+      } catch (_) {}
+    }
+
+    final init = AppDataSnapshot.initial();
+    await save(init);
+    return init;
+  }
+
+  /// Coalesces rapid consecutive state saves (e.g. toggling switches, selecting nodes) within [delay]
+  /// into a single serialized background write.
+  Future<void> saveDebounced(
+    AppDataSnapshot snapshot, {
+    Duration delay = const Duration(milliseconds: 300),
+  }) {
+    _pendingSnapshot = snapshot;
+    _debounceTimer?.cancel();
+    final completer = _debounceCompleter ??= Completer<void>();
+    _debounceTimer = Timer(delay, () {
+      final toWrite = _pendingSnapshot;
+      _pendingSnapshot = null;
+      _debounceTimer = null;
+      final activeCompleter = _debounceCompleter;
+      _debounceCompleter = null;
+      if (toWrite != null) {
+        save(toWrite).then(
+          (_) => activeCompleter?.complete(),
+          onError: (Object e, StackTrace st) =>
+              activeCompleter?.completeError(e, st),
+        );
+      } else {
+        activeCompleter?.complete();
+      }
+    });
+    return completer.future;
+  }
+
+  /// Flushes any pending debounced snapshot immediately and awaits active serialized writes.
+  Future<void> flush() async {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    final pending = _pendingSnapshot;
+    _pendingSnapshot = null;
+    final completer = _debounceCompleter;
+    _debounceCompleter = null;
+    if (pending != null) {
+      try {
+        await save(pending);
+        completer?.complete();
+      } catch (e, st) {
+        completer?.completeError(e, st);
+        rethrow;
+      }
+    } else {
+      completer?.complete();
+    }
+    await _writeChain;
+  }
+
+  /// Serialized, crash-safe atomic write (`write .tmp -> backup .bak -> replace target`).
+  Future<void> save(AppDataSnapshot snapshot) {
+    // Supersede any queued debounced snapshot since caller provided a newer explicit save
+    _pendingSnapshot = null;
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    final pendingCompleter = _debounceCompleter;
+    _debounceCompleter = null;
+
+    final next = _writeChain.then((_) async {
+      await _writeSnapshotSerialized(snapshot);
+    });
+    _writeChain = next.catchError((_) {});
+    if (pendingCompleter != null && !pendingCompleter.isCompleted) {
+      next.then(
+        (_) => pendingCompleter.complete(),
+        onError: (Object e, StackTrace st) =>
+            pendingCompleter.completeError(e, st),
+      );
+    }
+    return next;
+  }
+
+  Future<void> _writeSnapshotSerialized(AppDataSnapshot snapshot) async {
     if (!await _storageDir.exists()) {
       await _storageDir.create(recursive: true);
     }
-    final tmpFile = File('${_dataFile.path}.tmp');
-    final encoded = const JsonEncoder.withIndent('  ').convert(snapshot.toJson());
-    await tmpFile.writeAsString(encoded, flush: true);
+    final map = snapshot.toJson();
+    // Compact single-line JSON (35-45% smaller & faster than pretty-indent; offloaded to worker isolate when large)
+    final encoded = (snapshot.nodes.length > 80 ||
+            snapshot.groups.any((g) => (g.rawContent?.length ?? 0) > 32768))
+        ? await Isolate.run(() => jsonEncode(map))
+        : jsonEncode(map);
+
+    await _tmpFile.writeAsString(encoded, flush: true);
+
+    // Preserve previous valid store as .bak BEFORE touching primary file so power loss NEVER leaves zero valid files!
     if (await _dataFile.exists()) {
-      await _dataFile.delete();
+      try {
+        await _dataFile.copy(_bakFile.path);
+      } catch (_) {}
     }
-    await tmpFile.rename(_dataFile.path);
+
+    await _replaceTargetSafely(_tmpFile, _dataFile);
+  }
+
+  Future<void> _replaceTargetSafely(File src, File dst) async {
+    try {
+      await src.rename(dst.path);
+      return;
+    } on FileSystemException {
+      // Fallback on Windows if anti-virus or file indexer momentarily blocks direct overwrite rename
+      if (await dst.exists()) {
+        await dst.delete();
+      }
+      await src.rename(dst.path);
+    }
   }
 
   String exportBackupJson(AppDataSnapshot snapshot) {

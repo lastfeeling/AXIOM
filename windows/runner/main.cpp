@@ -16,6 +16,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   bool is_elevated_relaunch = false;
   bool auto_connect_requested = false;
   for (const auto& arg : command_line_arguments) {
+    if (arg == "--cleanup-proxy") {
+      DesktopBridge::CleanupResidualSystemProxyOnStartup();
+      return EXIT_SUCCESS;
+    }
     if (arg == "--elevated-relaunch") is_elevated_relaunch = true;
     if (arg == "--auto-connect") auto_connect_requested = true;
   }

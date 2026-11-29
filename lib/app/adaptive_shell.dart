@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,20 +56,23 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
   @override
   Widget build(BuildContext context) {
-    final uiState = ref.watch(appStateProvider);
+    final uiState = ref.watch(uiCoreStateProvider);
     final liquidGlass = uiState.data.settings.liquidGlassEnabled;
 
-    ref.listen<AppUiState>(appStateProvider, (prev, next) {
-      if (next.lastError != null && next.lastError != prev?.lastError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(next.lastError!),
-            backgroundColor: Theme.of(context).colorScheme.error,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    });
+    ref.listen<String?>(
+      appStateProvider.select((s) => s.lastError),
+      (prev, next) {
+        if (next != null && next != prev) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(next),
+              backgroundColor: Theme.of(context).colorScheme.error,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      },
+    );
 
     if (!uiState.initialized) {
       return LiquidGlassBackdrop(
@@ -339,11 +341,18 @@ class _DesktopSidebar extends ConsumerWidget {
                 ),
                 if (isConnected) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    '↑ ${formatSpeed(ui.traffic.upBytesPerSec)}  ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
+                  RepaintBoundary(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final traffic = ref.watch(liveTrafficProvider);
+                        return Text(
+                          '↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -417,15 +426,9 @@ class _DesktopSidebar extends ConsumerWidget {
       ),
     );
 
-    if (!liquidGlass) return RepaintBoundary(child: sidebarContent);
-    return RepaintBoundary(
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: sidebarContent,
-        ),
-      ),
-    );
+    // Sidebar sits in a side-by-side Row with no scrolling content beneath it;
+    // skipping a redundant full-height σ24 BackdropFilter saves desktop GPU cost with identical visuals.
+    return RepaintBoundary(child: sidebarContent);
   }
 }
 

@@ -15,7 +15,7 @@ class SubscriptionsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
     final liquidGlass = settings.liquidGlassEnabled;

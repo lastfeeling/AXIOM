@@ -6,6 +6,7 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +19,13 @@ class DesktopBridge {
   static constexpr UINT kWmCoreProcessExited = WM_APP + 103;
   static constexpr UINT kWmCoreLogLine = WM_APP + 104;
   static constexpr int kHotkeyToggleProxyId = 9001;
+
+  struct SharedLogQueue {
+    std::mutex mutex;
+    std::vector<std::string> pending_logs;
+    std::atomic<bool> post_pending{false};
+    std::atomic<bool> alive{true};
+  };
 
   DesktopBridge(HWND hwnd,
                 flutter::BinaryMessenger* messenger,
@@ -32,8 +40,6 @@ class DesktopBridge {
                            WPARAM wparam,
                            LPARAM lparam,
                            LRESULT* out_result);
-
-  void EnqueueCoreLogLine(const std::string& line);
 
   static void CleanupResidualSystemProxyOnStartup();
   static void ReleaseSingleInstanceMutex();
@@ -55,7 +61,7 @@ class DesktopBridge {
   void RestoreMainWindow();
   void NotifyDartEvent(const std::string& action, const std::string& payload);
 
-  // System Proxy (WinINet + Registry)
+  // System Proxy (WinINet + Registry + Crash/Shutdown Guard)
   static bool EnableSystemProxyNative(const std::wstring& server,
                                       const std::wstring& bypass);
   static bool DisableSystemProxyNative();
@@ -82,6 +88,7 @@ class DesktopBridge {
   flutter::BinaryMessenger* messenger_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
+  UINT wm_taskbar_created_ = 0;
   bool auto_connect_requested_ = false;
   bool close_to_tray_ = true;
   bool is_connected_ = false;
@@ -89,13 +96,13 @@ class DesktopBridge {
   bool tray_added_ = false;
   bool hotkey_registered_ = false;
   NOTIFYICONDATAW nid_{};
+  std::wstring last_tooltip_ = L"AXIOM \u00B7 \u672A\u8FDE\u63A5";
 
   std::mutex proc_mutex_;
   ManagedProcess main_core_{};
   ManagedProcess ephemeral_core_{};
 
-  std::mutex log_queue_mutex_;
-  std::vector<std::string> pending_logs_;
+  std::shared_ptr<SharedLogQueue> log_state_;
 };
 
 #endif  // RUNNER_DESKTOP_BRIDGE_H_

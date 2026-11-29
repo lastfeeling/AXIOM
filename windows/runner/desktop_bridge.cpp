@@ -28,7 +28,10 @@ constexpr const wchar_t kInternetSettingsKey[] =
 constexpr const wchar_t kAxiomGuardKey[] = L"Software\\AXIOM\\ProxyGuard";
 constexpr const wchar_t kAutoRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr const wchar_t kRunOnceKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
 constexpr const wchar_t kAutoRunValueName[] = L"AXIOM";
+constexpr const wchar_t kRunOnceCleanupValueName[] = L"AXIOMProxyCleanup";
 
 constexpr UINT kCmdTrayShow = 40001;
 constexpr UINT kCmdTrayToggleConnect = 40002;
@@ -40,7 +43,7 @@ constexpr UINT kCmdTrayExit = 40006;
 HANDLE g_single_instance_mutex = nullptr;
 
 struct PipeReaderContext {
-  DesktopBridge* bridge;
+  std::shared_ptr<DesktopBridge::SharedLogQueue> log_state;
   HANDLE read_pipe;
   HWND target_hwnd;
   bool forward_logs;
@@ -60,19 +63,30 @@ DWORD WINAPI PipeReaderThreadProc(LPVOID param) {
   while (ReadFile(ctx->read_pipe, buffer, sizeof(buffer) - 1, &bytes_read,
                   nullptr) &&
          bytes_read > 0) {
-    if (!ctx->forward_logs) {
+    if (!ctx->forward_logs || !ctx->log_state ||
+        !ctx->log_state->alive.load()) {
       continue;
     }
     buffer[bytes_read] = '\0';
     leftover.append(buffer, bytes_read);
     size_t pos = 0;
+    bool enqueued_any = false;
     while ((pos = leftover.find('\n')) != std::string::npos) {
       std::string line = leftover.substr(0, pos);
       if (!line.empty() && line.back() == '\r') line.pop_back();
       leftover.erase(0, pos + 1);
-      if (!line.empty() && ctx->target_hwnd != nullptr &&
-          IsWindow(ctx->target_hwnd)) {
-        ctx->bridge->EnqueueCoreLogLine(line);
+      if (!line.empty()) {
+        std::lock_guard<std::mutex> lock(ctx->log_state->mutex);
+        if (ctx->log_state->pending_logs.size() < 250) {
+          ctx->log_state->pending_logs.push_back(std::move(line));
+          enqueued_any = true;
+        }
+      }
+    }
+    // Coalesce PostMessageW so bursts of stdout lines never flood the Win32 queue
+    if (enqueued_any && ctx->log_state->alive.load() &&
+        ctx->target_hwnd != nullptr && IsWindow(ctx->target_hwnd)) {
+      if (!ctx->log_state->post_pending.exchange(true)) {
         PostMessageW(ctx->target_hwnd, DesktopBridge::kWmCoreLogLine, 0, 0);
       }
     }
@@ -105,6 +119,21 @@ std::wstring WideFromUtf8(const std::string& utf8) {
   MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
                       &out[0], count);
   return out;
+}
+
+std::wstring ReadRegString(HKEY root,
+                           const wchar_t* subkey,
+                           const wchar_t* value_name,
+                           bool* out_exists) {
+  wchar_t buf[2048] = {0};
+  DWORD sz = sizeof(buf);
+  if (RegGetValueW(root, subkey, value_name, RRF_RT_REG_SZ, nullptr, buf,
+                   &sz) == ERROR_SUCCESS) {
+    if (out_exists) *out_exists = true;
+    return std::wstring(buf);
+  }
+  if (out_exists) *out_exists = false;
+  return std::wstring();
 }
 
 const std::string* GetStringArg(const flutter::EncodableMap& map,
@@ -151,22 +180,21 @@ void DesktopBridge::CleanupResidualSystemProxyOnStartup() {
   }
 }
 
-void DesktopBridge::EnqueueCoreLogLine(const std::string& line) {
-  std::lock_guard<std::mutex> lock(log_queue_mutex_);
-  if (pending_logs_.size() < 200) {
-    pending_logs_.push_back(line);
-  }
-}
-
 DesktopBridge::DesktopBridge(HWND hwnd,
                              flutter::BinaryMessenger* messenger,
                              bool auto_connect_requested)
     : hwnd_(hwnd),
       messenger_(messenger),
-      auto_connect_requested_(auto_connect_requested) {
+      auto_connect_requested_(auto_connect_requested),
+      log_state_(std::make_shared<SharedLogQueue>()) {
+  wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
   if (hwnd_ != nullptr) {
     ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
                                 nullptr);
+    if (wm_taskbar_created_ != 0) {
+      ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
+                                  nullptr);
+    }
   }
   RegisterMethodChannel();
   SetupTrayIcon();
@@ -177,6 +205,9 @@ DesktopBridge::DesktopBridge(HWND hwnd,
 }
 
 DesktopBridge::~DesktopBridge() {
+  if (log_state_) {
+    log_state_->alive.store(false);
+  }
   ShutdownCleanup();
 }
 
@@ -388,7 +419,7 @@ void DesktopBridge::SetupTrayIcon() {
   nid_.uCallbackMessage = kWmTrayCallback;
   nid_.hIcon =
       LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
-  wcscpy_s(nid_.szTip, L"AXIOM \u00B7 \u672A\u8FDE\u63A5");
+  wcsncpy_s(nid_.szTip, last_tooltip_.c_str(), _TRUNCATE);
   if (Shell_NotifyIconW(NIM_ADD, &nid_)) {
     tray_added_ = true;
   }
@@ -402,6 +433,8 @@ void DesktopBridge::RemoveTrayIcon() {
 }
 
 void DesktopBridge::UpdateTrayTooltip(const std::wstring& tooltip) {
+  if (tooltip == last_tooltip_) return;
+  last_tooltip_ = tooltip;
   if (!tray_added_) return;
   wcsncpy_s(nid_.szTip, tooltip.c_str(), _TRUNCATE);
   nid_.uFlags = NIF_TIP;
@@ -426,38 +459,32 @@ void DesktopBridge::ShowTrayContextMenu() {
 
   const bool is_admin = IsRunningAsAdminNative();
 
-  // "显示 AXIOM 主窗口"
   AppendMenuW(menu, MF_STRING, kCmdTrayShow,
               L"\u663E\u793A AXIOM \u4E3B\u7A97\u53E3");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  // "断开代理连接 (Ctrl+Alt+A)" : "启动代理连接 (Ctrl+Alt+A)"
   AppendMenuW(
       menu, MF_STRING, kCmdTrayToggleConnect,
       is_connected_
           ? L"\u65AD\u5F00\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)"
           : L"\u542F\u52A8\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  // "接管模式：系统代理"
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
       kCmdTrayModeSystemProxy,
       L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u7CFB\u7EDF\u4EE3\u7406");
-  // "接管模式：TUN 虚拟网卡" / "接管模式：TUN 虚拟网卡 (需管理员)"
   AppendMenuW(
       menu, MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
       kCmdTrayModeTun,
       is_admin
           ? L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361"
           : L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361 (\u9700\u7BA1\u7406\u5458)");
-  // "接管模式：仅本地端口"
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
       kCmdTrayModeProxyOnly,
       L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u4EC5\u672C\u5730\u7AEF\u53E3");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  // "断开并彻底退出"
   AppendMenuW(menu, MF_STRING, kCmdTrayExit,
               L"\u65AD\u5F00\u5E76\u5F7B\u5E95\u9000\u51FA");
 
@@ -485,7 +512,27 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
                                         WPARAM wparam,
                                         LPARAM lparam,
                                         LRESULT* out_result) {
+  // Restore tray icon automatically if Windows Explorer restarts
+  if (wm_taskbar_created_ != 0 && message == wm_taskbar_created_) {
+    tray_added_ = false;
+    SetupTrayIcon();
+    *out_result = 0;
+    return true;
+  }
+
   switch (message) {
+    case WM_QUERYENDSESSION:
+      *out_result = TRUE;
+      return true;
+
+    case WM_ENDSESSION:
+      // Clear system proxy & stop child core before Windows shutdown / restart / logoff!
+      if (wparam != 0) {
+        ShutdownCleanup();
+      }
+      *out_result = 0;
+      return true;
+
     case WM_CLOSE:
       if (close_to_tray_) {
         ShowWindow(hwnd, SW_HIDE);
@@ -554,9 +601,10 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
 
     case kWmCoreLogLine: {
       std::vector<std::string> batch;
-      {
-        std::lock_guard<std::mutex> lock(log_queue_mutex_);
-        batch.swap(pending_logs_);
+      if (log_state_) {
+        std::lock_guard<std::mutex> lock(log_state_->mutex);
+        batch.swap(log_state_->pending_logs);
+        log_state_->post_pending.store(false);
       }
       for (const auto& line : batch) {
         NotifyDartEvent("coreLog", line);
@@ -599,6 +647,48 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
 
 bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
                                             const std::wstring& bypass) {
+  // Save pre-existing user proxy settings BEFORE overwriting (only when not already managed by AXIOM)
+  if (!IsSystemProxyManagedByAxiom()) {
+    DWORD prev_enable = 0;
+    DWORD sz = sizeof(prev_enable);
+    RegGetValueW(HKEY_CURRENT_USER, kInternetSettingsKey, L"ProxyEnable",
+                 RRF_RT_REG_DWORD, nullptr, &prev_enable, &sz);
+    bool has_prev_server = false;
+    bool has_prev_override = false;
+    std::wstring prev_server = ReadRegString(
+        HKEY_CURRENT_USER, kInternetSettingsKey, L"ProxyServer", &has_prev_server);
+    std::wstring prev_override = ReadRegString(
+        HKEY_CURRENT_USER, kInternetSettingsKey, L"ProxyOverride", &has_prev_override);
+
+    HKEY guard_save = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kAxiomGuardKey, 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &guard_save,
+                        nullptr) == ERROR_SUCCESS) {
+      RegSetValueExW(guard_save, L"PrevProxyEnable", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&prev_enable),
+                     sizeof(prev_enable));
+      DWORD flag_srv = has_prev_server ? 1 : 0;
+      DWORD flag_ovr = has_prev_override ? 1 : 0;
+      RegSetValueExW(guard_save, L"HasPrevServer", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&flag_srv), sizeof(flag_srv));
+      RegSetValueExW(guard_save, L"HasPrevOverride", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&flag_ovr), sizeof(flag_ovr));
+      if (has_prev_server) {
+        RegSetValueExW(
+            guard_save, L"PrevProxyServer", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(prev_server.c_str()),
+            static_cast<DWORD>((prev_server.size() + 1) * sizeof(wchar_t)));
+      }
+      if (has_prev_override) {
+        RegSetValueExW(
+            guard_save, L"PrevProxyOverride", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(prev_override.c_str()),
+            static_cast<DWORD>((prev_override.size() + 1) * sizeof(wchar_t)));
+      }
+      RegCloseKey(guard_save);
+    }
+  }
+
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, kInternetSettingsKey, 0, KEY_SET_VALUE,
                     &key) != ERROR_SUCCESS) {
@@ -629,20 +719,66 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
     RegCloseKey(guard_key);
   }
 
+  // Register RunOnce crash-recovery entry so even hard power-off / Task Manager kill restores internet on next login!
+  HKEY run_once = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunOnceKey, 0, nullptr, 0,
+                      KEY_SET_VALUE, nullptr, &run_once,
+                      nullptr) == ERROR_SUCCESS) {
+    wchar_t exe_path[MAX_PATH] = {0};
+    if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) > 0) {
+      std::wstring cleanup_cmd =
+          std::wstring(L"\"") + exe_path + L"\" --cleanup-proxy";
+      RegSetValueExW(
+          run_once, kRunOnceCleanupValueName, 0, REG_SZ,
+          reinterpret_cast<const BYTE*>(cleanup_cmd.c_str()),
+          static_cast<DWORD>((cleanup_cmd.size() + 1) * sizeof(wchar_t)));
+    }
+    RegCloseKey(run_once);
+  }
+
   RefreshWinInet();
   return s1 == ERROR_SUCCESS && s2 == ERROR_SUCCESS && s3 == ERROR_SUCCESS;
 }
 
 bool DesktopBridge::DisableSystemProxyNative() {
+  DWORD prev_enable = 0;
+  DWORD has_prev_srv = 0;
+  DWORD has_prev_ovr = 0;
+  DWORD sz = sizeof(DWORD);
+  RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyEnable",
+               RRF_RT_REG_DWORD, nullptr, &prev_enable, &sz);
+  sz = sizeof(DWORD);
+  RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"HasPrevServer",
+               RRF_RT_REG_DWORD, nullptr, &has_prev_srv, &sz);
+  sz = sizeof(DWORD);
+  RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"HasPrevOverride",
+               RRF_RT_REG_DWORD, nullptr, &has_prev_ovr, &sz);
+
+  std::wstring prev_server = ReadRegString(
+      HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyServer", nullptr);
+  std::wstring prev_override = ReadRegString(
+      HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyOverride", nullptr);
+
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, kInternetSettingsKey, 0, KEY_SET_VALUE,
                     &key) != ERROR_SUCCESS) {
     return false;
   }
-  DWORD enable = 0;
   LSTATUS s1 = RegSetValueExW(key, L"ProxyEnable", 0, REG_DWORD,
-                              reinterpret_cast<const BYTE*>(&enable),
-                              sizeof(enable));
+                              reinterpret_cast<const BYTE*>(&prev_enable),
+                              sizeof(prev_enable));
+  if (has_prev_srv == 1) {
+    RegSetValueExW(
+        key, L"ProxyServer", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(prev_server.c_str()),
+        static_cast<DWORD>((prev_server.size() + 1) * sizeof(wchar_t)));
+  }
+  if (has_prev_ovr == 1) {
+    RegSetValueExW(
+        key, L"ProxyOverride", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(prev_override.c_str()),
+        static_cast<DWORD>((prev_override.size() + 1) * sizeof(wchar_t)));
+  }
   RegCloseKey(key);
 
   HKEY guard_key = nullptr;
@@ -653,6 +789,13 @@ bool DesktopBridge::DisableSystemProxyNative() {
     RegSetValueExW(guard_key, L"ManagedByAxiom", 0, REG_DWORD,
                    reinterpret_cast<const BYTE*>(&managed), sizeof(managed));
     RegCloseKey(guard_key);
+  }
+
+  HKEY run_once = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunOnceKey, 0, KEY_SET_VALUE,
+                    &run_once) == ERROR_SUCCESS) {
+    RegDeleteValueW(run_once, kRunOnceCleanupValueName);
+    RegCloseKey(run_once);
   }
 
   RefreshWinInet();
@@ -688,8 +831,6 @@ bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
     return false;
   }
 
-  // Release single-instance mutex BEFORE ShellExecuteExW so the newly elevated
-  // process can acquire it immediately without any race condition.
   ReleaseSingleInstanceMutex();
 
   SHELLEXECUTEINFOW sei{};
@@ -700,7 +841,6 @@ bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
   sei.nShow = SW_SHOWNORMAL;
 
   if (!ShellExecuteExW(&sei)) {
-    // User cancelled UAC -> re-acquire single-instance mutex and stay alive.
     HANDLE restored =
         ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
     if (restored != nullptr) {
@@ -744,7 +884,6 @@ void DesktopBridge::ApplyWindowBackdropNative(HWND hwnd,
   MARGINS margins = {0, 0, 0, 0};
   DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-  // Use DWMSBT_MAINWINDOW (2) for clean native Mica titlebar without grey Desktop Acrylic washout.
   int backdrop_type = acrylic_enabled ? 2 : 1;
   DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type,
                         sizeof(backdrop_type));
@@ -861,7 +1000,7 @@ bool DesktopBridge::StartHiddenProcess(const std::wstring& exe_path,
   }
 
   auto* reader_ctx =
-      new PipeReaderContext{this, read_pipe, hwnd_, !is_ephemeral};
+      new PipeReaderContext{log_state_, read_pipe, hwnd_, !is_ephemeral};
   HANDLE reader_thread =
       CreateThread(nullptr, 0, PipeReaderThreadProc, reader_ctx, 0, nullptr);
   if (reader_thread != nullptr) {
@@ -898,7 +1037,7 @@ void DesktopBridge::StopHiddenProcess(bool is_ephemeral) {
 
   if (local.process_handle != nullptr) {
     TerminateProcess(local.process_handle, 0);
-    WaitForSingleObject(local.process_handle, 1500);
+    WaitForSingleObject(local.process_handle, 300);
     CloseHandle(local.process_handle);
   }
   if (local.job_handle != nullptr) {

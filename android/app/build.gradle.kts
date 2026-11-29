@@ -27,6 +27,24 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Filter AAR native libraries (e.g. 80 MB per-ABI libbox.so) strictly to the requested
+        // --target-platform while keeping versionCode unified across local & GitHub Release builds!
+        ndk {
+            val targetPlat = project.findProperty("target-platform")?.toString()
+            if (!targetPlat.isNullOrBlank()) {
+                val abiMap = mapOf(
+                    "android-arm" to "armeabi-v7a",
+                    "android-arm64" to "arm64-v8a",
+                    "android-x64" to "x86_64",
+                )
+                targetPlat.split(",")
+                    .mapNotNull { abiMap[it.trim()] }
+                    .forEach { abiFilters.add(it) }
+            } else {
+                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86_64"))
+            }
+        }
     }
 
     packaging {

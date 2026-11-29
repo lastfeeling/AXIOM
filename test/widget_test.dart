@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/providers.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
+import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/main.dart';
 import 'package:mifan/models/app_settings.dart';
@@ -332,10 +333,47 @@ rules:
     expect(byName, ['n2', 'n3', 'n1', 'n4']);
 
     // 3. Default sort: exact original order n1 -> n2 -> n3 -> n4 preserved!
-    final byDefault = buildState(NodeSortMode.defaultOrder)
-        .nodesForGroup('g1')
-        .map((n) => n.id)
-        .toList();
-    expect(byDefault, ['n1', 'n2', 'n3', 'n4']);
+    final st = buildState(NodeSortMode.defaultOrder);
+    final byDefault = st.nodesForGroup('g1');
+    expect(byDefault.map((n) => n.id).toList(), ['n1', 'n2', 'n3', 'n4']);
+    // Repeated calls on the same snapshot return the exact memoized list instance
+    expect(identical(byDefault, st.nodesForGroup('g1')), isTrue);
+  });
+
+  test('ProfileStructureParser memoizes parsed YAML and AppRepository recovers from .bak on corruption', () async {
+    const grp = SubscriptionGroup(
+      id: 'memo_grp',
+      name: 'Memo',
+      profileMode: ProfileMode.fullProfile,
+      rawFormat: RawProfileFormat.clashYaml,
+      rawContent: _sampleClashYaml,
+    );
+    final firstParse = ProfileStructureParser.parse(grp);
+    final secondParse = ProfileStructureParser.parse(grp);
+    expect(identical(firstParse, secondParse), isTrue);
+
+    final tmp = Directory.systemTemp.createTempSync('mifan_bak_test_');
+    try {
+      final repo = AppRepository(storageDir: tmp);
+      final snap1 = AppDataSnapshot.initial().copyWith(
+        groups: const [SubscriptionGroup(id: 'saved_g', name: 'SavedGroup')],
+      );
+      await repo.save(snap1);
+      // Save a second time so .bak holds a valid backup copy
+      final snap2 = snap1.copyWith(
+        settings: const AppSettings(mixedPort: 17890),
+      );
+      await repo.save(snap2);
+
+      // Simulate mid-crash truncated primary store file -> must recover from .bak without losing data!
+      final primaryFile =
+          File('${tmp.path}${Platform.pathSeparator}mifan_store.json');
+      await primaryFile.writeAsString('{corrupt_json');
+
+      final recovered = await repo.load();
+      expect(recovered.groups.first.id, 'saved_g');
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
   });
 }

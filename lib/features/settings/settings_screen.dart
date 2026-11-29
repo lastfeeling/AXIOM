@@ -17,7 +17,7 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
     final liquidGlass = settings.liquidGlassEnabled;
@@ -60,7 +60,7 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Universal Multi-Core Proxy Engine · v1.0.10',
+                            'Universal Multi-Core Proxy Engine · v1.0.12',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
@@ -240,11 +240,18 @@ class SettingsScreen extends ConsumerWidget {
                     '实时监控与内核日志',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: Text(
-                    ui.connectionState == VpnConnectionState.connected
-                        ? '活跃连接 ${ui.connections.length} · ↑ ${formatSpeed(ui.traffic.upBytesPerSec)}  ↓ ${formatSpeed(ui.traffic.downBytesPerSec)}'
-                        : '查看活跃连接、分流链路、sing-box 运行日志与编译配置',
-                  ),
+                  subtitle: ui.connectionState == VpnConnectionState.connected
+                      ? RepaintBoundary(
+                          child: Consumer(
+                            builder: (context, ref, _) {
+                              final traffic = ref.watch(liveTrafficProvider);
+                              return Text(
+                                '隧道运行中 · ↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                              );
+                            },
+                          ),
+                        )
+                      : const Text('查看活跃连接、分流链路、sing-box 运行日志与编译配置'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(

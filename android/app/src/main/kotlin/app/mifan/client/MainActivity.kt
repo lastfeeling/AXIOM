@@ -186,10 +186,10 @@ class MainActivity : FlutterActivity() {
                     override fun autoDetectInterfaceControl(fd: Int) {}
                     override fun openTun(options: TunOptions): Int = error("ephemeral core has no TUN")
                     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-                        AxiomNetworkMonitor.setListener(listener)
+                        AxiomNetworkMonitor.addListener(listener)
                     }
                     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-                        AxiomNetworkMonitor.setListener(null)
+                        AxiomNetworkMonitor.removeListener(listener)
                     }
                     override fun getInterfaces(): NetworkInterfaceIterator =
                         AxiomPlatformHelper.enumerateInterfaces(ctx)
@@ -269,6 +269,7 @@ class MainActivity : FlutterActivity() {
         if (srv != null) {
             runCatching { srv.closeService() }
             runCatching { srv.close() }
+            AxiomNetworkMonitor.stop()
         }
     }
 

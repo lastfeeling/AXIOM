@@ -35,7 +35,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
 
     return Scaffold(

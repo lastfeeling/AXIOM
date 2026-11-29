@@ -49,7 +49,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final perApp = ui.data.routing.perAppConfig;
     final selectedSet = perApp.packages.toSet();

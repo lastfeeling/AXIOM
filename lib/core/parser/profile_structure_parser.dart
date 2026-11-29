@@ -56,10 +56,41 @@ class ParsedProfileStructure {
 /// Offline static inspector for Full Profile Mode (Clash YAML & sing-box JSON).
 /// Allows inspecting policy groups & routing rules and pre-selecting outbounds BEFORE connecting.
 class ProfileStructureParser {
+  static final Map<int, ({String raw, RawProfileFormat? format, ParsedProfileStructure parsed})>
+      _cache = {};
+  static const int _maxCacheEntries = 12;
+
   static ParsedProfileStructure parse(SubscriptionGroup group) {
-    final content = group.rawContent?.trim() ?? '';
+    final raw = group.rawContent;
+    if (raw == null || raw.isEmpty) return ParsedProfileStructure.empty;
+    final content = raw.trim();
     if (content.isEmpty) return ParsedProfileStructure.empty;
 
+    final key = Object.hash(
+      group.id,
+      group.rawFormat,
+      content.length,
+      content.hashCode,
+    );
+    final hit = _cache[key];
+    if (hit != null &&
+        hit.format == group.rawFormat &&
+        (identical(hit.raw, raw) || hit.raw == content)) {
+      return hit.parsed;
+    }
+
+    final result = _parseUncached(group, content);
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = (raw: raw, format: group.rawFormat, parsed: result);
+    return result;
+  }
+
+  static ParsedProfileStructure _parseUncached(
+    SubscriptionGroup group,
+    String content,
+  ) {
     try {
       if (group.rawFormat == RawProfileFormat.clashYaml ||
           (!content.startsWith('{') &&

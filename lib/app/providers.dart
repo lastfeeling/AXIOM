@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -57,6 +61,11 @@ class AppUiState {
   final bool windowsIsAdmin;
   final bool windowsAutoStart;
 
+  static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
+      Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
+  static final Expando<String> _displayNameMemo =
+      Expando<String>('displayNameMemo');
+
   SubscriptionGroup get activeGroup {
     return data.groups.firstWhere(
       (g) => g.id == data.settings.selectedGroupId,
@@ -79,13 +88,24 @@ class AppUiState {
   }
 
   List<ProxyNode> nodesForGroup(String groupId) {
+    final perSnapshotCache =
+        _groupNodesMemo[data] ??= <String, List<ProxyNode>>{};
+    final cached = perSnapshotCache[groupId];
+    if (cached != null) return cached;
+
     final rawList = data.nodes.where((n) => n.groupId == groupId).toList();
-    if (rawList.length <= 1) return rawList;
+    if (rawList.length <= 1) {
+      final immutable = List<ProxyNode>.unmodifiable(rawList);
+      perSnapshotCache[groupId] = immutable;
+      return immutable;
+    }
 
     final group = data.groups.where((g) => g.id == groupId).firstOrNull;
     final sortMode = group?.sortMode ?? NodeSortMode.defaultOrder;
     if (sortMode == NodeSortMode.defaultOrder) {
-      return rawList;
+      final immutable = List<ProxyNode>.unmodifiable(rawList);
+      perSnapshotCache[groupId] = immutable;
+      return immutable;
     }
 
     final indexed = <(int, ProxyNode)>[
@@ -105,7 +125,11 @@ class AppUiState {
       });
     }
 
-    return [for (final item in indexed) item.$2];
+    final sorted = List<ProxyNode>.unmodifiable([
+      for (final item in indexed) item.$2,
+    ]);
+    perSnapshotCache[groupId] = sorted;
+    return sorted;
   }
 
   List<ProxyNode> get activeGroupNodes => nodesForGroup(activeGroup.id);
@@ -122,8 +146,16 @@ class AppUiState {
   }
 
   /// Resolves the human-readable leaf node name currently in effect for both
-  /// Node Mode and Full Profile Mode (used in Hero card & Android status bar notification).
+  /// Node Mode and Full Profile Mode (memoized per immutable state + cached YAML structure).
   String get activeDisplayNodeName {
+    final memoized = _displayNameMemo[this];
+    if (memoized != null) return memoized;
+    final computed = _computeActiveDisplayNodeName();
+    _displayNameMemo[this] = computed;
+    return computed;
+  }
+
+  String _computeActiveDisplayNodeName() {
     final group = activeGroup;
     if (!group.isFullProfile) {
       return activeNode?.name ?? group.name;
@@ -184,7 +216,7 @@ class AppUiState {
     bool? windowsIsAdmin,
     bool? windowsAutoStart,
   }) {
-    return AppUiState(
+    final nextState = AppUiState(
       data: data ?? this.data,
       initialized: initialized ?? this.initialized,
       connectionState: connectionState ?? this.connectionState,
@@ -204,17 +236,67 @@ class AppUiState {
       windowsIsAdmin: windowsIsAdmin ?? this.windowsIsAdmin,
       windowsAutoStart: windowsAutoStart ?? this.windowsAutoStart,
     );
+    // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
+    if (data == null && connectionState == null && proxyGroups == null) {
+      final cachedName = _displayNameMemo[this];
+      if (cachedName != null) {
+        _displayNameMemo[nextState] = cachedName;
+      }
+    }
+    return nextState;
   }
 }
 
 final appStateProvider =
     NotifierProvider<AppStateNotifier, AppUiState>(AppStateNotifier.new);
 
+/// Derived UI state excluding high-frequency `traffic`, `connections`, and `logs` updates.
+/// Watching this instead of `appStateProvider` prevents full-screen rebuilds across IndexedStack tabs!
+final uiCoreStateProvider = Provider<AppUiState>((ref) {
+  final core = ref.watch(
+    appStateProvider.select(
+      (s) => (
+        s.data,
+        s.initialized,
+        s.connectionState,
+        s.proxyGroups,
+        s.isTestingLatency,
+        s.testingNodeIds,
+        s.isUpdatingSubscription,
+        s.lastError,
+        s.lastCompiledConfigJson,
+        s.androidLibboxAvailable,
+        s.windowsIsAdmin,
+        s.windowsAutoStart,
+      ),
+    ),
+  );
+  return AppUiState(
+    data: core.$1,
+    initialized: core.$2,
+    connectionState: core.$3,
+    proxyGroups: core.$4,
+    isTestingLatency: core.$5,
+    testingNodeIds: core.$6,
+    isUpdatingSubscription: core.$7,
+    lastError: core.$8,
+    lastCompiledConfigJson: core.$9,
+    androidLibboxAvailable: core.$10,
+    windowsIsAdmin: core.$11,
+    windowsAutoStart: core.$12,
+  );
+});
+
+final liveTrafficProvider = Provider<TrafficSnapshot>(
+  (ref) => ref.watch(appStateProvider.select((s) => s.traffic)),
+);
+
 class AppStateNotifier extends Notifier<AppUiState> {
   AppRepository? _repository;
   RulesetPaths? _rulesetPaths;
   ProxyCoreAdapter? _coreAdapter;
   ClashApiClient? _clashApi;
+  AppLifecycleListener? _lifecycleListener;
 
   StreamSubscription<VpnConnectionState>? _stateSub;
   StreamSubscription<CoreLogEntry>? _bootstrapLogSub;
@@ -226,12 +308,73 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _autoUpdateTimer;
   Timer? _startupAutoUpdateTimer;
   Timer? _connectedAutoUpdateTimer;
+  Timer? _logFlushTimer;
+
+  final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
+  final Map<String, ({int failures, DateTime lastFailAt})> _autoUpdateBackoff =
+      {};
+
+  int _telemetryGen = 0;
+  int _monitorScreenWatchers = 0;
+  bool _isAppForeground = true;
+  DateTime _lastTraySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
+  String _lastTrayTooltip = '';
 
   @override
   AppUiState build() {
     ref.onDispose(_cleanup);
+    _lifecycleListener = AppLifecycleListener(
+      onShow: _handleForegroundResumed,
+      onResume: _handleForegroundResumed,
+      onHide: _handleBackgroundPaused,
+      onPause: _handleBackgroundPaused,
+      onDetach: () {
+        unawaited(_repository?.flush());
+      },
+    );
     Future.microtask(initialize);
     return AppUiState(data: AppDataSnapshot.initial());
+  }
+
+  void _handleForegroundResumed() {
+    if (_isAppForeground) return;
+    _isAppForeground = true;
+    if (state.connectionState == VpnConnectionState.connected) {
+      unawaited(_attachTelemetryStreams());
+    }
+  }
+
+  void _handleBackgroundPaused() {
+    if (!_isAppForeground) return;
+    _isAppForeground = false;
+    // Pause all Dart telemetry WebSockets when backgrounded / screen-off / hidden to tray!
+    // Android notifications run natively via libbox CommandClient (gated by SCREEN_OFF).
+    _detachTelemetryStreams();
+    unawaited(_repository?.flush());
+  }
+
+  /// Called when `ConnectionsLogsScreen` mounts so `/connections` & `/logs` streams run strictly on-demand.
+  void enterMonitorScreen() {
+    _monitorScreenWatchers++;
+    _flushLogsNow();
+    if (_monitorScreenWatchers == 1 &&
+        _isAppForeground &&
+        state.connectionState == VpnConnectionState.connected) {
+      _syncMonitorStreamsOnly();
+    }
+  }
+
+  /// Called when `ConnectionsLogsScreen` disposes so `/connections` & `/logs` stop immediately.
+  void exitMonitorScreen() {
+    if (_monitorScreenWatchers > 0) {
+      _monitorScreenWatchers--;
+    }
+    if (_monitorScreenWatchers == 0) {
+      _coreLogSub?.cancel();
+      _coreLogSub = null;
+      _connSub?.cancel();
+      _connSub = null;
+    }
   }
 
   Future<void> initialize() async {
@@ -330,6 +473,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
           now.difference(group.lastUpdatedAt!) >= Duration(hours: hours);
       if (!due) continue;
 
+      // Exponential backoff on repeated failures (15m -> 60m -> 240m) to prevent radio wake storms
+      final failInfo = _autoUpdateBackoff[group.id];
+      if (failInfo != null) {
+        final backoffMinutes = switch (failInfo.failures) {
+          <= 1 => 15,
+          2 => 60,
+          _ => 240,
+        };
+        if (now.difference(failInfo.lastFailAt) <
+            Duration(minutes: backoffMinutes)) {
+          continue;
+        }
+      }
+
       final onlyConnected = group.effectiveUpdateOnlyWhenConnected(
         globalDefault: settings.updateSubOnlyWhenConnected,
       );
@@ -340,6 +497,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
       try {
         final count = await refreshSubscription(group.id, isAuto: true);
+        _autoUpdateBackoff.remove(group.id);
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
@@ -348,6 +506,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
           ),
         );
       } catch (e) {
+        final prevFails = _autoUpdateBackoff[group.id]?.failures ?? 0;
+        _autoUpdateBackoff[group.id] =
+            (failures: prevFails + 1, lastFailAt: DateTime.now());
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
@@ -389,12 +550,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   void _syncWindowsTray({String? speedLine}) {
     if (!Platform.isWindows) return;
+    final now = DateTime.now();
+    if (speedLine != null &&
+        now.difference(_lastTraySyncAt) < const Duration(seconds: 3)) {
+      return;
+    }
     final connected = state.connectionState == VpnConnectionState.connected;
     final mode = state.data.settings.takeoverMode;
     final node = state.activeDisplayNodeName;
     final tip = connected
         ? 'AXIOM · ${mode.shortLabel}: $node${speedLine != null ? '\n$speedLine' : ''}'
         : 'AXIOM · 未连接 (${mode.shortLabel})';
+    if (tip == _lastTrayTooltip && speedLine != null) return;
+    _lastTrayTooltip = tip;
+    _lastTraySyncAt = now;
     unawaited(
       WindowsDesktopBridge.updateTrayStatus(
         connected: connected,
@@ -432,16 +601,31 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void _appendLog(CoreLogEntry entry) {
-    final updated = [...state.logs, entry];
-    if (updated.length > 500) {
-      updated.removeRange(0, updated.length - 500);
+    _logRingBuffer.addLast(entry);
+    while (_logRingBuffer.length > 500) {
+      _logRingBuffer.removeFirst();
     }
-    state = state.copyWith(logs: updated);
+    // Only publish log list to UI state when the monitor screen is actually open (throttled to 4 Hz)
+    if (_monitorScreenWatchers <= 0) return;
+    _logFlushTimer ??= Timer(const Duration(milliseconds: 250), () {
+      _logFlushTimer = null;
+      if (_monitorScreenWatchers > 0) {
+        _flushLogsNow();
+      }
+    });
+  }
+
+  void _flushLogsNow() {
+    _logFlushTimer?.cancel();
+    _logFlushTimer = null;
+    state = state.copyWith(
+      logs: List<CoreLogEntry>.unmodifiable(_logRingBuffer),
+    );
   }
 
   Future<void> _persist(AppDataSnapshot nextData) async {
     state = state.copyWith(data: nextData);
-    await _repository?.save(nextData);
+    unawaited(_repository?.saveDebounced(nextData));
   }
 
   // ==================== Connection Control ====================
@@ -518,7 +702,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         );
       }
 
-      final configJson = compiled.toPrettyJson();
+      final configJson = jsonEncode(compiled.configMap);
       state = state.copyWith(lastCompiledConfigJson: configJson);
 
       _appendLog(
@@ -542,6 +726,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         ),
       );
 
+      _clashApi?.close();
       _clashApi = ClashApiClient(
         port: compiled.clashApiPort,
         secret: compiled.clashSecret,
@@ -581,6 +766,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> disconnect() async {
     _detachTelemetryStreams();
+    _clashApi?.close();
+    _clashApi = null;
     await _coreAdapter?.stop();
     state = state.copyWith(
       connectionState: VpnConnectionState.disconnected,
@@ -588,13 +775,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       connections: const [],
       proxyGroups: const [],
     );
+    _lastTrayTooltip = '';
     _syncWindowsTray();
   }
 
   Future<void> _attachTelemetryStreams() async {
     _detachTelemetryStreams();
+    final gen = ++_telemetryGen;
     final api = _clashApi;
-    if (api == null) return;
+    if (api == null || !_isAppForeground) return;
 
     // Wait up to 3s for Clash API controller to become responsive
     bool ready = false;
@@ -603,8 +792,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
         ready = true;
         break;
       }
+      if (gen != _telemetryGen || !_isAppForeground) return;
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
+    if (gen != _telemetryGen || !_isAppForeground) return;
     if (!ready) {
       _appendLog(
         CoreLogEntry(
@@ -619,6 +810,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Load proxy groups immediately and sync leaf node name to Android notification
     try {
       final groups = await api.getProxyGroups();
+      if (gen != _telemetryGen || !_isAppForeground) return;
       state = state.copyWith(proxyGroups: groups);
       unawaited(
         SingBoxCoreAdapter.updateAndroidActiveNodeName(
@@ -627,32 +819,65 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
     } catch (_) {}
 
+    if (gen != _telemetryGen || !_isAppForeground) return;
+
     _trafficSub = api.watchTraffic().listen(
       (pair) {
-        final next = state.traffic.copyWith(
-          upBytesPerSec: pair.$1,
-          downBytesPerSec: pair.$2,
-        );
-        state = state.copyWith(traffic: next);
-        final speedStr =
-            '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}';
-        SingBoxCoreAdapter.updateAndroidNotificationTraffic(
-          speedText: speedStr,
-          totalText:
-              '累计 ↑${formatBytes(next.totalUpBytes)} ↓${formatBytes(next.totalDownBytes)}',
-          nodeDisplayName: state.activeDisplayNodeName,
-        );
-        _syncWindowsTray(speedLine: speedStr);
+        if (!_isAppForeground) return;
+        final prev = state.traffic;
+        final nextTotalUp = prev.totalUpBytes + pair.$1;
+        final nextTotalDown = prev.totalDownBytes + pair.$2;
+        final rateChanged =
+            pair.$1 != prev.upBytesPerSec || pair.$2 != prev.downBytesPerSec;
+
+        // Skip state emit completely when idle (0 B/s -> 0 B/s) so UI & GPU stay 100% still!
+        if (rateChanged || pair.$1 > 0 || pair.$2 > 0) {
+          state = state.copyWith(
+            traffic: prev.copyWith(
+              upBytesPerSec: pair.$1,
+              downBytesPerSec: pair.$2,
+              totalUpBytes: nextTotalUp,
+              totalDownBytes: nextTotalDown,
+            ),
+          );
+        }
+
+        // Note: Android notification is driven natively by libbox CommandClient (gated by SCREEN_OFF),
+        // so Dart makes ZERO per-second MethodChannel/startService calls on Android!
+        if (Platform.isWindows) {
+          final speedStr =
+              '↑ ${formatSpeed(pair.$1)}  ↓ ${formatSpeed(pair.$2)}';
+          _syncWindowsTray(speedLine: speedStr);
+        }
       },
       onError: (_) {},
     );
 
-    _coreLogSub = api
-        .watchLogs(level: state.data.settings.logLevel)
-        .listen(_appendLog, onError: (_) {});
+    if (_monitorScreenWatchers > 0) {
+      _syncMonitorStreamsOnly();
+    }
+  }
 
-    _connSub = api.watchConnections().listen(
+  void _syncMonitorStreamsOnly() {
+    final api = _clashApi;
+    if (api == null ||
+        !_isAppForeground ||
+        _monitorScreenWatchers <= 0 ||
+        state.connectionState != VpnConnectionState.connected) {
+      return;
+    }
+
+    // On Windows, SingBoxCoreAdapter already forwards child process stdout logs,
+    // so only subscribe to WS /logs on Android (or external cores) to avoid 2x duplicate logs!
+    if (!Platform.isWindows) {
+      _coreLogSub ??= api
+          .watchLogs(level: state.data.settings.logLevel)
+          .listen(_appendLog, onError: (_) {});
+    }
+
+    _connSub ??= api.watchConnections(intervalMs: 2000).listen(
       (snap) {
+        if (!_isAppForeground || _monitorScreenWatchers <= 0) return;
         state = state.copyWith(
           connections: snap.connections,
           traffic: state.traffic.copyWith(
@@ -666,6 +891,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void _detachTelemetryStreams() {
+    _telemetryGen++;
     _trafficSub?.cancel();
     _trafficSub = null;
     _coreLogSub?.cancel();
@@ -886,8 +1112,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
 
     final targetGroupId = groupId ?? state.activeGroup.id;
-    final parsed =
-        SubscriptionParser.parseContent(trimmed, groupId: targetGroupId);
+    final parsed = trimmed.length > 16384
+        ? await Isolate.run(
+            () => SubscriptionParser.parseContent(
+              trimmed,
+              groupId: targetGroupId,
+            ),
+          )
+        : SubscriptionParser.parseContent(trimmed, groupId: targetGroupId);
 
     if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
       return (
@@ -1158,25 +1390,53 @@ class AppStateNotifier extends Notifier<AppUiState> {
     return existing;
   }
 
+  /// Coalesces per-node latency results into 200ms batches so testing 500+ nodes causes ~5-10 smooth UI updates instead of 500 O(N) rebuilds.
+  ({void Function(String nodeId, int ms) onResult, void Function() flush})
+      _createBatchedLatencyCollector({required bool isUrlTest}) {
+    final pending = <String, int>{};
+    Timer? flushTimer;
+
+    void flushNow() {
+      flushTimer?.cancel();
+      flushTimer = null;
+      if (pending.isEmpty) return;
+      final batch = Map<String, int>.from(pending);
+      pending.clear();
+      final now = DateTime.now();
+      final updated = state.data.nodes.map((n) {
+        final ms = batch[n.id];
+        if (ms == null) return n;
+        return isUrlTest
+            ? n.copyWith(latencyMs: ms, lastTestedAt: now)
+            : n.copyWith(tcpPingMs: ms, lastTestedAt: now);
+      }).toList();
+      state = state.copyWith(data: state.data.copyWith(nodes: updated));
+    }
+
+    void onResult(String nodeId, int ms) {
+      pending[nodeId] = ms;
+      flushTimer ??= Timer(const Duration(milliseconds: 200), flushNow);
+    }
+
+    return (onResult: onResult, flush: flushNow);
+  }
+
   Future<void> runTcpPingForActiveGroup() async {
     if (state.isTestingLatency) return;
     final targets = await _ensureActiveGroupNodesHydrated();
     if (targets.isEmpty) return;
     state = state.copyWith(isTestingLatency: true);
+    final batcher = _createBatchedLatencyCollector(isUrlTest: false);
     try {
       await SpeedTester.batchTcpPing(
         targets,
         concurrency: state.data.settings.urlTestConcurrency,
-        onResult: (nodeId, ms) {
-          final updated = state.data.nodes.map((n) {
-            if (n.id != nodeId) return n;
-            return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
-          }).toList();
-          state = state.copyWith(data: state.data.copyWith(nodes: updated));
-        },
+        onResult: batcher.onResult,
       );
-      await _repository?.save(state.data);
+      batcher.flush();
+      await _repository?.saveDebounced(state.data);
     } finally {
+      batcher.flush();
       state = state.copyWith(isTestingLatency: false);
     }
   }
@@ -1272,22 +1532,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
       if (allTargetsLoaded) {
         int okCount = 0;
-        await SpeedTester.batchUrlTest(
-          clashApi: api,
-          nodes: targets,
-          outboundTagResolver: tagOf,
-          testUrl: state.data.settings.urlTestUrl,
-          timeoutMs: state.data.settings.urlTestTimeoutMs,
-          concurrency: state.data.settings.urlTestConcurrency,
-          onResult: (nodeId, ms) {
-            if (ms > 0) okCount++;
-            final updated = state.data.nodes.map((n) {
-              if (n.id != nodeId) return n;
-              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
-            }).toList();
-            state = state.copyWith(data: state.data.copyWith(nodes: updated));
-          },
-        );
+        final batcher = _createBatchedLatencyCollector(isUrlTest: true);
+        try {
+          await SpeedTester.batchUrlTest(
+            clashApi: api,
+            nodes: targets,
+            outboundTagResolver: tagOf,
+            testUrl: state.data.settings.urlTestUrl,
+            timeoutMs: state.data.settings.urlTestTimeoutMs,
+            concurrency: state.data.settings.urlTestConcurrency,
+            onResult: (nodeId, ms) {
+              if (ms > 0) okCount++;
+              batcher.onResult(nodeId, ms);
+            },
+          );
+        } finally {
+          batcher.flush();
+        }
         return (okCount: okCount, errorNote: null, usedTcpFallback: false);
       }
     }
@@ -1301,15 +1562,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
       clashSecret: secret,
       isAndroid: Platform.isAndroid,
     );
+    final compactTestJson = jsonEncode(cfg.configMap);
 
     // Case 2: Disconnected on Android -> spin up TUN-free user-space libbox CommandServer!
     if (Platform.isAndroid && state.androidLibboxAvailable) {
       final started = await SingBoxCoreAdapter.startAndroidEphemeralCore(
-        cfg.toPrettyJson(),
+        compactTestJson,
       );
       if (started) {
+        final testApi = ClashApiClient(port: testPort, secret: secret);
         try {
-          final testApi = ClashApiClient(port: testPort, secret: secret);
           bool ready = false;
           for (int i = 0; i < 16; i++) {
             if (await testApi.ping()) {
@@ -1320,29 +1582,26 @@ class AppStateNotifier extends Notifier<AppUiState> {
           }
           if (ready) {
             int okCount = 0;
-            await SpeedTester.batchUrlTest(
-              clashApi: testApi,
-              nodes: targets,
-              testUrl: state.data.settings.urlTestUrl,
-              timeoutMs: state.data.settings.urlTestTimeoutMs,
-              concurrency: state.data.settings.urlTestConcurrency,
-              onResult: (nodeId, ms) {
-                if (ms > 0) okCount++;
-                final updated = state.data.nodes.map((n) {
-                  if (n.id != nodeId) return n;
-                  return n.copyWith(
-                    latencyMs: ms,
-                    lastTestedAt: DateTime.now(),
-                  );
-                }).toList();
-                state = state.copyWith(
-                  data: state.data.copyWith(nodes: updated),
-                );
-              },
-            );
+            final batcher = _createBatchedLatencyCollector(isUrlTest: true);
+            try {
+              await SpeedTester.batchUrlTest(
+                clashApi: testApi,
+                nodes: targets,
+                testUrl: state.data.settings.urlTestUrl,
+                timeoutMs: state.data.settings.urlTestTimeoutMs,
+                concurrency: state.data.settings.urlTestConcurrency,
+                onResult: (nodeId, ms) {
+                  if (ms > 0) okCount++;
+                  batcher.onResult(nodeId, ms);
+                },
+              );
+            } finally {
+              batcher.flush();
+            }
             return (okCount: okCount, errorNote: null, usedTcpFallback: false);
           }
         } finally {
+          testApi.close();
           await SingBoxCoreAdapter.stopAndroidEphemeralCore();
         }
       }
@@ -1351,10 +1610,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Case 3: Disconnected (or testing another group) on Desktop -> spawn ephemeral hidden sing-box
     if (!Platform.isAndroid) {
       final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
+      final testApi = ClashApiClient(port: testPort, secret: secret);
       try {
         await ephemeral.start(
           CoreStartRequest(
-            configJson: cfg.toPrettyJson(),
+            configJson: compactTestJson,
             clashApiPort: testPort,
             clashSecret: secret,
             mixedPort: 0,
@@ -1363,7 +1623,6 @@ class AppStateNotifier extends Notifier<AppUiState> {
             nodeDisplayName: 'URLTest',
           ),
         );
-        final testApi = ClashApiClient(port: testPort, secret: secret);
         bool ready = false;
         for (int i = 0; i < 35; i++) {
           if (await testApi.ping()) {
@@ -1380,40 +1639,41 @@ class AppStateNotifier extends Notifier<AppUiState> {
           );
         }
         int okCount = 0;
-        await SpeedTester.batchUrlTest(
-          clashApi: testApi,
-          nodes: targets,
-          testUrl: state.data.settings.urlTestUrl,
-          timeoutMs: state.data.settings.urlTestTimeoutMs,
-          concurrency: state.data.settings.urlTestConcurrency,
-          onResult: (nodeId, ms) {
-            if (ms > 0) okCount++;
-            final updated = state.data.nodes.map((n) {
-              if (n.id != nodeId) return n;
-              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
-            }).toList();
-            state = state.copyWith(data: state.data.copyWith(nodes: updated));
-          },
-        );
+        final batcher = _createBatchedLatencyCollector(isUrlTest: true);
+        try {
+          await SpeedTester.batchUrlTest(
+            clashApi: testApi,
+            nodes: targets,
+            testUrl: state.data.settings.urlTestUrl,
+            timeoutMs: state.data.settings.urlTestTimeoutMs,
+            concurrency: state.data.settings.urlTestConcurrency,
+            onResult: (nodeId, ms) {
+              if (ms > 0) okCount++;
+              batcher.onResult(nodeId, ms);
+            },
+          );
+        } finally {
+          batcher.flush();
+        }
         return (okCount: okCount, errorNote: null, usedTcpFallback: false);
       } finally {
+        testApi.close();
         await ephemeral.stop();
         await ephemeral.dispose();
       }
     }
 
     // Fallback if libbox is unavailable
-    await SpeedTester.batchTcpPing(
-      targets,
-      concurrency: state.data.settings.urlTestConcurrency,
-      onResult: (nodeId, ms) {
-        final updated = state.data.nodes.map((n) {
-          if (n.id != nodeId) return n;
-          return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
-        }).toList();
-        state = state.copyWith(data: state.data.copyWith(nodes: updated));
-      },
-    );
+    final tcpBatcher = _createBatchedLatencyCollector(isUrlTest: false);
+    try {
+      await SpeedTester.batchTcpPing(
+        targets,
+        concurrency: state.data.settings.urlTestConcurrency,
+        onResult: tcpBatcher.onResult,
+      );
+    } finally {
+      tcpBatcher.flush();
+    }
     return (okCount: 0, errorNote: null, usedTcpFallback: true);
   }
 
@@ -1611,6 +1871,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void clearLogs() {
+    _logRingBuffer.clear();
+    _logFlushTimer?.cancel();
+    _logFlushTimer = null;
     state = state.copyWith(logs: const []);
   }
 
@@ -1626,13 +1889,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void _cleanup() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
     _autoUpdateTimer?.cancel();
     _startupAutoUpdateTimer?.cancel();
     _connectedAutoUpdateTimer?.cancel();
+    _logFlushTimer?.cancel();
     _detachTelemetryStreams();
+    _clashApi?.close();
     _stateSub?.cancel();
     _bootstrapLogSub?.cancel();
     _desktopEventSub?.cancel();
+    unawaited(_repository?.flush());
     _coreAdapter?.dispose();
   }
 }

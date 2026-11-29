@@ -20,7 +20,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(appStateProvider);
+    final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final nodes = ui.data.nodes;
     final byId = {for (final n in nodes) n.id: n};

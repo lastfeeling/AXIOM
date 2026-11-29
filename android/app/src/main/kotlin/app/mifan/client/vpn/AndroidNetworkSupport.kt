@@ -29,9 +29,11 @@ import java.net.InetAddress
 import java.net.InterfaceAddress
 import java.net.NetworkInterface
 import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Strongly-typed official sing-box-for-android network monitor, interface enumerator,
@@ -44,14 +46,24 @@ object AxiomNetworkMonitor {
     var defaultNetwork: Network? = null
         private set
 
-    @Volatile
-    private var listener: InterfaceUpdateListener? = null
+    private val listeners = CopyOnWriteArraySet<InterfaceUpdateListener>()
+    private val activeClients = AtomicInteger(0)
 
     @Volatile
     private var appContext: Context? = null
 
     @Volatile
     private var registered = false
+
+    private data class InterfaceSnapshot(
+        val netHandle: Long,
+        val ifaceName: String,
+        val ifaceIdx: Int,
+        val isExpensive: Boolean
+    )
+
+    @Volatile
+    private var lastReportedSnapshot: InterfaceSnapshot? = null
 
     private val callbackThread by lazy {
         HandlerThread("axiom-net-monitor").apply { start() }
@@ -67,7 +79,7 @@ object AxiomNetworkMonitor {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             defaultNetwork = network
-            notifyListener(network)
+            notifyListeners(network, force = false)
         }
 
         override fun onCapabilitiesChanged(
@@ -76,7 +88,7 @@ object AxiomNetworkMonitor {
         ) {
             if (!networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 defaultNetwork = network
-                notifyListener(network)
+                notifyListeners(network, force = false)
             }
         }
 
@@ -84,7 +96,7 @@ object AxiomNetworkMonitor {
             if (defaultNetwork == network) {
                 val fallback = findBestPhysicalNetwork(appContext)
                 defaultNetwork = fallback
-                notifyListener(fallback)
+                notifyListeners(fallback, force = true)
             }
         }
     }
@@ -93,6 +105,7 @@ object AxiomNetworkMonitor {
     fun start(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
+        activeClients.incrementAndGet()
         // Synchronously resolve the active physical non-VPN network BEFORE libbox starts!
         defaultNetwork = findBestPhysicalNetwork(ctx)
         if (registered) return
@@ -109,15 +122,18 @@ object AxiomNetworkMonitor {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
                     cm.requestNetwork(networkRequest, networkCallback, callbackHandler)
                 }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
+                    cm.registerDefaultNetworkCallback(networkCallback, callbackHandler)
+                }
                 else -> {
-                    cm.registerNetworkCallback(networkRequest, networkCallback)
+                    cm.registerDefaultNetworkCallback(networkCallback)
                 }
             }
             registered = true
         } catch (t: Throwable) {
-            Log.w(TAG, "BestMatching/requestNetwork failed, falling back to registerNetworkCallback", t)
+            Log.w(TAG, "BestMatching/requestNetwork failed, falling back to registerDefaultNetworkCallback", t)
             try {
-                cm.registerNetworkCallback(networkRequest, networkCallback)
+                cm.registerDefaultNetworkCallback(networkCallback)
                 registered = true
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to register network callback", e)
@@ -127,7 +143,9 @@ object AxiomNetworkMonitor {
 
     @Synchronized
     fun stop() {
-        listener = null
+        val remaining = activeClients.decrementAndGet().coerceAtLeast(0)
+        activeClients.set(remaining)
+        if (remaining > 0 || listeners.isNotEmpty()) return
         val ctx = appContext
         if (registered && ctx != null) {
             try {
@@ -137,14 +155,17 @@ object AxiomNetworkMonitor {
             }
         }
         registered = false
+        lastReportedSnapshot = null
     }
 
-    fun setListener(newListener: InterfaceUpdateListener?) {
-        listener = newListener
-        if (newListener != null) {
-            val net = defaultNetwork ?: findBestPhysicalNetwork(appContext).also { defaultNetwork = it }
-            notifyListener(net)
-        }
+    fun addListener(newListener: InterfaceUpdateListener) {
+        listeners.add(newListener)
+        val net = defaultNetwork ?: findBestPhysicalNetwork(appContext).also { defaultNetwork = it }
+        notifySingleListener(newListener, net)
+    }
+
+    fun removeListener(oldListener: InterfaceUpdateListener) {
+        listeners.remove(oldListener)
     }
 
     fun findBestPhysicalNetwork(context: Context?): Network? {
@@ -175,16 +196,11 @@ object AxiomNetworkMonitor {
         return best
     }
 
-    private fun notifyListener(network: Network?) {
-        val l = listener ?: return
-        val ctx = appContext ?: return
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    private fun resolveInterfaceSnapshot(network: Network?): InterfaceSnapshot? {
+        val ctx = appContext ?: return null
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         if (network == null) {
-            try {
-                l.updateDefaultInterface("", -1, false, false)
-            } catch (_: Throwable) {
-            }
-            return
+            return InterfaceSnapshot(-1L, "", -1, false)
         }
         for (attempt in 0 until 6) {
             val lp = cm.getLinkProperties(network)
@@ -205,12 +221,31 @@ object AxiomNetworkMonitor {
             val caps = cm.getNetworkCapabilities(network)
             val isExpensive =
                 caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            return InterfaceSnapshot(network.networkHandle, ifaceName, ifaceIdx, isExpensive)
+        }
+        return null
+    }
+
+    private fun notifySingleListener(target: InterfaceUpdateListener, network: Network?) {
+        val snap = resolveInterfaceSnapshot(network) ?: return
+        try {
+            target.updateDefaultInterface(snap.ifaceName, snap.ifaceIdx, snap.isExpensive, false)
+        } catch (t: Throwable) {
+            Log.w(TAG, "updateDefaultInterface error: ${t.message}")
+        }
+    }
+
+    private fun notifyListeners(network: Network?, force: Boolean) {
+        if (listeners.isEmpty()) return
+        val snap = resolveInterfaceSnapshot(network) ?: return
+        if (!force && snap == lastReportedSnapshot) return
+        lastReportedSnapshot = snap
+        for (l in listeners) {
             try {
-                l.updateDefaultInterface(ifaceName, ifaceIdx, isExpensive, false)
+                l.updateDefaultInterface(snap.ifaceName, snap.ifaceIdx, snap.isExpensive, false)
             } catch (t: Throwable) {
                 Log.w(TAG, "updateDefaultInterface error: ${t.message}")
             }
-            return
         }
     }
 }
