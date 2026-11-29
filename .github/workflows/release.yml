@@ -143,12 +143,8 @@ jobs:
           mkdir -p android/keystore
           printf '%s' "$KS_B64" | base64 --decode > android/keystore/axiom-release.jks
           test -s android/keystore/axiom-release.jks
-          cat > android/key.properties <<EOF
-          storePassword=${KS_PASS}
-          keyPassword=${KEY_PASS}
-          keyAlias=${KEY_ALIAS}
-          storeFile=keystore/axiom-release.jks
-          EOF
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=keystore/axiom-release.jks\n' \
+            "$KS_PASS" "$KEY_PASS" "$KEY_ALIAS" > android/key.properties
 
       - name: Build Android Release APKs (arm64-v8a & universal, unified versionCode & signature)
         run: |
@@ -158,7 +154,10 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-arm64.apk"
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-universal.apk"
-          keytool -printcert -jarfile "release-android/AXIOM-${TAG}-android-arm64.apk" | grep -E "Owner:|SHA256:"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "release-android/AXIOM-${TAG}-android-arm64.apk" | tee cert_info.txt
+          grep -qi "8bfcefb9eb0e439b33af19b05a39f2722ec263ca4ceda6ec26ee283dd4b952cd" cert_info.txt
+          rm -f cert_info.txt
           ls -lh release-android/
 
       - name: Upload Android Release Artifacts
