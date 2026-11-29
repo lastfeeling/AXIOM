@@ -272,4 +272,70 @@ rules:
       tmp.deleteSync(recursive: true);
     }
   });
+
+  test('Per-group NodeSortMode sorts non-destructively by latency, name, and restores default order', () {
+    const nodes = [
+      ProxyNode(
+        id: 'n1',
+        groupId: 'g1',
+        name: 'Charlie-Timeout',
+        protocol: ProxyProtocol.vless,
+        server: 'c.example.com',
+        port: 443,
+        latencyMs: -1,
+      ),
+      ProxyNode(
+        id: 'n2',
+        groupId: 'g1',
+        name: 'Alpha-Slow',
+        protocol: ProxyProtocol.vless,
+        server: 'a.example.com',
+        port: 443,
+        latencyMs: 210,
+      ),
+      ProxyNode(
+        id: 'n3',
+        groupId: 'g1',
+        name: 'Bravo-Fast',
+        protocol: ProxyProtocol.vless,
+        server: 'b.example.com',
+        port: 443,
+        latencyMs: 58,
+      ),
+      ProxyNode(
+        id: 'n4',
+        groupId: 'g1',
+        name: 'Delta-Untested',
+        protocol: ProxyProtocol.vless,
+        server: 'd.example.com',
+        port: 443,
+      ),
+    ];
+
+    AppUiState buildState(NodeSortMode mode) => AppUiState(
+          data: AppDataSnapshot.initial().copyWith(
+            groups: [
+              SubscriptionGroup(id: 'g1', name: 'TestGroup', sortMode: mode),
+            ],
+            nodes: nodes,
+          ),
+        );
+
+    // 1. Latency sort: 58ms -> 210ms -> untested -> timeout (-1)
+    final byLatency =
+        buildState(NodeSortMode.latency).nodesForGroup('g1').map((n) => n.id).toList();
+    expect(byLatency, ['n3', 'n2', 'n4', 'n1']);
+
+    // 2. Name sort: Alpha -> Bravo -> Charlie -> Delta
+    final byName =
+        buildState(NodeSortMode.name).nodesForGroup('g1').map((n) => n.id).toList();
+    expect(byName, ['n2', 'n3', 'n1', 'n4']);
+
+    // 3. Default sort: exact original order n1 -> n2 -> n3 -> n4 preserved!
+    final byDefault = buildState(NodeSortMode.defaultOrder)
+        .nodesForGroup('g1')
+        .map((n) => n.id)
+        .toList();
+    expect(byDefault, ['n1', 'n2', 'n3', 'n4']);
+  });
 }

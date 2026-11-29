@@ -32,6 +32,7 @@ class AppUiState {
     this.connections = const [],
     this.proxyGroups = const [],
     this.isTestingLatency = false,
+    this.testingNodeIds = const {},
     this.isUpdatingSubscription = false,
     this.lastError,
     this.lastCompiledConfigJson,
@@ -48,6 +49,7 @@ class AppUiState {
   final List<ActiveConnection> connections;
   final List<ProxyGroupStatus> proxyGroups;
   final bool isTestingLatency;
+  final Set<String> testingNodeIds;
   final bool isUpdatingSubscription;
   final String? lastError;
   final String? lastCompiledConfigJson;
@@ -62,8 +64,49 @@ class AppUiState {
     );
   }
 
-  List<ProxyNode> nodesForGroup(String groupId) =>
-      data.nodes.where((n) => n.groupId == groupId).toList();
+  static int _latencySortScore(ProxyNode n) {
+    final real = n.latencyMs;
+    if (real != null) {
+      if (real > 0) return real;
+      return 900000; // real URLTest timeout/failure goes to bottom
+    }
+    final tcp = n.tcpPingMs;
+    if (tcp != null) {
+      if (tcp > 0) return 200000 + tcp;
+      return 850000;
+    }
+    return 500000; // untested sits between valid & failed
+  }
+
+  List<ProxyNode> nodesForGroup(String groupId) {
+    final rawList = data.nodes.where((n) => n.groupId == groupId).toList();
+    if (rawList.length <= 1) return rawList;
+
+    final group = data.groups.where((g) => g.id == groupId).firstOrNull;
+    final sortMode = group?.sortMode ?? NodeSortMode.defaultOrder;
+    if (sortMode == NodeSortMode.defaultOrder) {
+      return rawList;
+    }
+
+    final indexed = <(int, ProxyNode)>[
+      for (int i = 0; i < rawList.length; i++) (i, rawList[i]),
+    ];
+
+    if (sortMode == NodeSortMode.latency) {
+      indexed.sort((a, b) {
+        final cmp = _latencySortScore(a.$2).compareTo(_latencySortScore(b.$2));
+        return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+      });
+    } else if (sortMode == NodeSortMode.name) {
+      indexed.sort((a, b) {
+        final cmp =
+            a.$2.name.toLowerCase().compareTo(b.$2.name.toLowerCase());
+        return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+      });
+    }
+
+    return [for (final item in indexed) item.$2];
+  }
 
   List<ProxyNode> get activeGroupNodes => nodesForGroup(activeGroup.id);
 
@@ -132,6 +175,7 @@ class AppUiState {
     List<ActiveConnection>? connections,
     List<ProxyGroupStatus>? proxyGroups,
     bool? isTestingLatency,
+    Set<String>? testingNodeIds,
     bool? isUpdatingSubscription,
     String? lastError,
     bool clearError = false,
@@ -149,6 +193,7 @@ class AppUiState {
       connections: connections ?? this.connections,
       proxyGroups: proxyGroups ?? this.proxyGroups,
       isTestingLatency: isTestingLatency ?? this.isTestingLatency,
+      testingNodeIds: testingNodeIds ?? this.testingNodeIds,
       isUpdatingSubscription:
           isUpdatingSubscription ?? this.isUpdatingSubscription,
       lastError: clearError ? null : (lastError ?? this.lastError),
@@ -1136,6 +1181,288 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
+  Future<void> setGroupSortMode(String groupId, NodeSortMode sortMode) async {
+    final nextGroups = state.data.groups
+        .map((g) => g.id == groupId ? g.copyWith(sortMode: sortMode) : g)
+        .toList();
+    await _persist(state.data.copyWith(groups: nextGroups));
+  }
+
+  Future<void> _autoSortGroupByLatency(String groupId) async {
+    final grp = state.data.groups.where((g) => g.id == groupId).firstOrNull;
+    if (grp != null && grp.sortMode != NodeSortMode.latency) {
+      final nextGroups = state.data.groups
+          .map(
+            (g) => g.id == groupId
+                ? g.copyWith(sortMode: NodeSortMode.latency)
+                : g,
+          )
+          .toList();
+      state = state.copyWith(data: state.data.copyWith(groups: nextGroups));
+    }
+    await _repository?.save(state.data);
+  }
+
+  Future<void> selectAndConnectNode(String nodeId) async {
+    final wasConnected = state.connectionState == VpnConnectionState.connected;
+    await selectNode(nodeId);
+    if (!wasConnected) {
+      await connect();
+    }
+  }
+
+  Future<ProxyNode?> duplicateNode(String nodeId) async {
+    final origIdx = state.data.nodes.indexWhere((n) => n.id == nodeId);
+    if (origIdx < 0) return null;
+    final orig = state.data.nodes[origIdx];
+    final copy = orig.copyWith(
+      id: generateId('node'),
+      name: '${orig.name} (副本)',
+      clearLatency: true,
+      clearTcpPing: true,
+    );
+    final nextNodes = [...state.data.nodes];
+    nextNodes.insert(origIdx + 1, copy);
+    await _persist(state.data.copyWith(nodes: nextNodes));
+    return copy;
+  }
+
+  Future<String> runTcpPingForSingleNode(String nodeId) async {
+    if (state.testingNodeIds.contains(nodeId)) return '该节点正在测速中';
+    final node = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
+    if (node == null) return '未找到该节点';
+
+    state = state.copyWith(
+      testingNodeIds: {...state.testingNodeIds, nodeId},
+    );
+    try {
+      final ms = await SpeedTester.tcpPing(node);
+      final updated = state.data.nodes.map((n) {
+        if (n.id != nodeId) return n;
+        return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
+      }).toList();
+      state = state.copyWith(data: state.data.copyWith(nodes: updated));
+      await _repository?.save(state.data);
+      return ms > 0
+          ? '「${node.name}」TCP 握手延迟: $ms ms'
+          : '「${node.name}」TCP 握手超时或被拒绝';
+    } finally {
+      final remaining = {...state.testingNodeIds}..remove(nodeId);
+      state = state.copyWith(testingNodeIds: remaining);
+    }
+  }
+
+  /// Shared core executor for both batch group URLTests and single-node URLTests.
+  Future<({int okCount, String? errorNote, bool usedTcpFallback})>
+      _executeUrlTestTargets({
+    required List<ProxyNode> targets,
+    required SubscriptionGroup group,
+    required int testPortOffset,
+  }) async {
+    final api = _clashApi;
+
+    // Case 1: VPN is already connected -> test directly via active Clash API
+    if (state.connectionState == VpnConnectionState.connected &&
+        api != null &&
+        await api.ping()) {
+      final loadedNames = await api.getProxyNames();
+      String tagOf(ProxyNode n) => group.isFullProfile ? n.name : n.tag;
+      final allTargetsLoaded =
+          targets.every((n) => loadedNames.contains(tagOf(n)));
+
+      if (allTargetsLoaded) {
+        int okCount = 0;
+        await SpeedTester.batchUrlTest(
+          clashApi: api,
+          nodes: targets,
+          outboundTagResolver: tagOf,
+          testUrl: state.data.settings.urlTestUrl,
+          timeoutMs: state.data.settings.urlTestTimeoutMs,
+          concurrency: state.data.settings.urlTestConcurrency,
+          onResult: (nodeId, ms) {
+            if (ms > 0) okCount++;
+            final updated = state.data.nodes.map((n) {
+              if (n.id != nodeId) return n;
+              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
+            }).toList();
+            state = state.copyWith(data: state.data.copyWith(nodes: updated));
+          },
+        );
+        return (okCount: okCount, errorNote: null, usedTcpFallback: false);
+      }
+    }
+
+    final testPort = state.data.settings.clashApiPort + testPortOffset;
+    final secret = generateId('t');
+    final cfg = SingBoxConfigCompiler.compileEphemeralTestConfig(
+      targetNodes: targets,
+      allNodes: state.data.nodes,
+      clashApiPort: testPort,
+      clashSecret: secret,
+      isAndroid: Platform.isAndroid,
+    );
+
+    // Case 2: Disconnected on Android -> spin up TUN-free user-space libbox CommandServer!
+    if (Platform.isAndroid && state.androidLibboxAvailable) {
+      final started = await SingBoxCoreAdapter.startAndroidEphemeralCore(
+        cfg.toPrettyJson(),
+      );
+      if (started) {
+        try {
+          final testApi = ClashApiClient(port: testPort, secret: secret);
+          bool ready = false;
+          for (int i = 0; i < 16; i++) {
+            if (await testApi.ping()) {
+              ready = true;
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          }
+          if (ready) {
+            int okCount = 0;
+            await SpeedTester.batchUrlTest(
+              clashApi: testApi,
+              nodes: targets,
+              testUrl: state.data.settings.urlTestUrl,
+              timeoutMs: state.data.settings.urlTestTimeoutMs,
+              concurrency: state.data.settings.urlTestConcurrency,
+              onResult: (nodeId, ms) {
+                if (ms > 0) okCount++;
+                final updated = state.data.nodes.map((n) {
+                  if (n.id != nodeId) return n;
+                  return n.copyWith(
+                    latencyMs: ms,
+                    lastTestedAt: DateTime.now(),
+                  );
+                }).toList();
+                state = state.copyWith(
+                  data: state.data.copyWith(nodes: updated),
+                );
+              },
+            );
+            return (okCount: okCount, errorNote: null, usedTcpFallback: false);
+          }
+        } finally {
+          await SingBoxCoreAdapter.stopAndroidEphemeralCore();
+        }
+      }
+    }
+
+    // Case 3: Disconnected (or testing another group) on Desktop -> spawn ephemeral hidden sing-box
+    if (!Platform.isAndroid) {
+      final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
+      try {
+        await ephemeral.start(
+          CoreStartRequest(
+            configJson: cfg.toPrettyJson(),
+            clashApiPort: testPort,
+            clashSecret: secret,
+            mixedPort: 0,
+            takeoverMode: InboundTakeoverMode.proxyOnly,
+            perAppConfig: const PerAppConfig(),
+            nodeDisplayName: 'URLTest',
+          ),
+        );
+        final testApi = ClashApiClient(port: testPort, secret: secret);
+        bool ready = false;
+        for (int i = 0; i < 35; i++) {
+          if (await testApi.ping()) {
+            ready = true;
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+        if (!ready) {
+          return (
+            okCount: 0,
+            errorNote: '临时测速内核 Clash API 启动超时（端口 $testPort 未就绪），请检查防火墙或端口占用',
+            usedTcpFallback: false,
+          );
+        }
+        int okCount = 0;
+        await SpeedTester.batchUrlTest(
+          clashApi: testApi,
+          nodes: targets,
+          testUrl: state.data.settings.urlTestUrl,
+          timeoutMs: state.data.settings.urlTestTimeoutMs,
+          concurrency: state.data.settings.urlTestConcurrency,
+          onResult: (nodeId, ms) {
+            if (ms > 0) okCount++;
+            final updated = state.data.nodes.map((n) {
+              if (n.id != nodeId) return n;
+              return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
+            }).toList();
+            state = state.copyWith(data: state.data.copyWith(nodes: updated));
+          },
+        );
+        return (okCount: okCount, errorNote: null, usedTcpFallback: false);
+      } finally {
+        await ephemeral.stop();
+        await ephemeral.dispose();
+      }
+    }
+
+    // Fallback if libbox is unavailable
+    await SpeedTester.batchTcpPing(
+      targets,
+      concurrency: state.data.settings.urlTestConcurrency,
+      onResult: (nodeId, ms) {
+        final updated = state.data.nodes.map((n) {
+          if (n.id != nodeId) return n;
+          return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
+        }).toList();
+        state = state.copyWith(data: state.data.copyWith(nodes: updated));
+      },
+    );
+    return (okCount: 0, errorNote: null, usedTcpFallback: true);
+  }
+
+  /// Tests real HTTP 204 latency for a SINGLE node (triggered via right-click / context menu)
+  /// and automatically sorts its group by latency upon completion!
+  Future<String> runUrlTestForSingleNode(String nodeId) async {
+    if (state.testingNodeIds.contains(nodeId)) return '该节点正在测速中';
+    if (state.isTestingLatency) return '正在执行分组批量测速，请稍候';
+    await _ensureActiveGroupNodesHydrated();
+    final node = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
+    if (node == null) return '未找到该节点';
+    final group = state.data.groups
+            .where((g) => g.id == node.groupId)
+            .firstOrNull ??
+        state.activeGroup;
+
+    // Prevent concurrent disconnected ephemeral core clashes
+    if (state.connectionState != VpnConnectionState.connected &&
+        state.testingNodeIds.isNotEmpty) {
+      return '请等待当前单节点测速完成后再试';
+    }
+
+    state = state.copyWith(
+      testingNodeIds: {...state.testingNodeIds, nodeId},
+    );
+    try {
+      final res = await _executeUrlTestTargets(
+        targets: [node],
+        group: group,
+        testPortOffset: 23,
+      );
+      if (res.errorNote != null) return res.errorNote!;
+      await _autoSortGroupByLatency(group.id);
+
+      final refreshed =
+          state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
+      final d = res.usedTcpFallback
+          ? refreshed?.tcpPingMs
+          : refreshed?.latencyMs;
+      if (d != null && d > 0) {
+        return '「${node.name}」${res.usedTcpFallback ? 'TCP' : '真连接'}延迟: $d ms（已按延迟自动排序）';
+      }
+      return '「${node.name}」真连接测速超时或不可用';
+    } finally {
+      final remaining = {...state.testingNodeIds}..remove(nodeId);
+      state = state.copyWith(testingNodeIds: remaining);
+    }
+  }
+
   Future<String?> runUrlTestForActiveGroup() async {
     if (state.isTestingLatency) return null;
     final targets = await _ensureActiveGroupNodesHydrated();
@@ -1143,191 +1470,30 @@ class AppStateNotifier extends Notifier<AppUiState> {
     state = state.copyWith(isTestingLatency: true);
     try {
       final group = state.activeGroup;
-      final api = _clashApi;
-
-      // Case 1: VPN is already connected -> test directly via active Clash API
-      // ONLY if the active core actually has all target outbound tags loaded!
-      if (state.connectionState == VpnConnectionState.connected &&
-          api != null &&
-          await api.ping()) {
-        final loadedNames = await api.getProxyNames();
-        String tagOf(ProxyNode n) => group.isFullProfile ? n.name : n.tag;
-        final allTargetsLoaded = targets.every((n) => loadedNames.contains(tagOf(n)));
-
-        if (allTargetsLoaded) {
-          int okCount = 0;
-          await SpeedTester.batchUrlTest(
-            clashApi: api,
-            nodes: targets,
-            outboundTagResolver: tagOf,
-            testUrl: state.data.settings.urlTestUrl,
-            timeoutMs: state.data.settings.urlTestTimeoutMs,
-            concurrency: state.data.settings.urlTestConcurrency,
-            onResult: (nodeId, ms) {
-              if (ms > 0) okCount++;
-              final updated = state.data.nodes.map((n) {
-                if (n.id != nodeId) return n;
-                return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
-              }).toList();
-              state = state.copyWith(data: state.data.copyWith(nodes: updated));
-            },
-          );
-          await _repository?.save(state.data);
-          if (okCount == 0) {
-            return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝，请检查节点是否过期）';
-          }
-          return '已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
-        }
-      }
-
-      final testPort = state.data.settings.clashApiPort + 17;
-      final secret = generateId('t');
-      final cfg = SingBoxConfigCompiler.compileEphemeralTestConfig(
-        targetNodes: targets,
-        allNodes: state.data.nodes,
-        clashApiPort: testPort,
-        clashSecret: secret,
-        isAndroid: Platform.isAndroid,
+      final res = await _executeUrlTestTargets(
+        targets: targets,
+        group: group,
+        testPortOffset: 17,
       );
-
-      // Case 2: Disconnected on Android -> spin up TUN-free user-space libbox CommandServer!
-      if (Platform.isAndroid && state.androidLibboxAvailable) {
-        final started = await SingBoxCoreAdapter.startAndroidEphemeralCore(
-          cfg.toPrettyJson(),
-        );
-        if (started) {
-          try {
-            final testApi = ClashApiClient(port: testPort, secret: secret);
-            bool ready = false;
-            for (int i = 0; i < 16; i++) {
-              if (await testApi.ping()) {
-                ready = true;
-                break;
-              }
-              await Future<void>.delayed(const Duration(milliseconds: 150));
-            }
-            if (ready) {
-              int okCount = 0;
-              await SpeedTester.batchUrlTest(
-                clashApi: testApi,
-                nodes: targets,
-                testUrl: state.data.settings.urlTestUrl,
-                timeoutMs: state.data.settings.urlTestTimeoutMs,
-                concurrency: state.data.settings.urlTestConcurrency,
-                onResult: (nodeId, ms) {
-                  if (ms > 0) okCount++;
-                  final updated = state.data.nodes.map((n) {
-                    if (n.id != nodeId) return n;
-                    return n.copyWith(
-                      latencyMs: ms,
-                      lastTestedAt: DateTime.now(),
-                    );
-                  }).toList();
-                  state = state.copyWith(
-                    data: state.data.copyWith(nodes: updated),
-                  );
-                },
-              );
-              await _repository?.save(state.data);
-              if (okCount == 0) {
-                return '未连接测速完成：0/${targets.length} 可用（节点超时或被服务端拒绝）';
-              }
-              return '未连接状态下已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
-            }
-          } finally {
-            await SingBoxCoreAdapter.stopAndroidEphemeralCore();
-          }
-        }
+      if (res.errorNote != null) return res.errorNote;
+      if (res.usedTcpFallback) {
+        await _autoSortGroupByLatency(group.id);
+        return '已完成 TCP 握手测速并自动排序';
       }
 
-      // Case 3: Disconnected (or testing another group) on Desktop -> spawn ephemeral hidden sing-box binary
-      if (!Platform.isAndroid) {
-        final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
-        try {
-          await ephemeral.start(
-            CoreStartRequest(
-              configJson: cfg.toPrettyJson(),
-              clashApiPort: testPort,
-              clashSecret: secret,
-              mixedPort: 0,
-              takeoverMode: InboundTakeoverMode.proxyOnly,
-              perAppConfig: const PerAppConfig(),
-              nodeDisplayName: 'URLTest',
-            ),
-          );
-          final testApi = ClashApiClient(port: testPort, secret: secret);
-          // Windows sing-box takes ~1.1-1.9s to enumerate network interfaces and bind Clash API.
-          bool ready = false;
-          for (int i = 0; i < 35; i++) {
-            if (await testApi.ping()) {
-              ready = true;
-              break;
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 150));
-          }
-          if (!ready) {
-            return '临时测速内核 Clash API 启动超时（端口 $testPort 未就绪），请检查防火墙或端口占用';
-          }
-          int okCount = 0;
-          await SpeedTester.batchUrlTest(
-            clashApi: testApi,
-            nodes: targets,
-            testUrl: state.data.settings.urlTestUrl,
-            timeoutMs: state.data.settings.urlTestTimeoutMs,
-            concurrency: state.data.settings.urlTestConcurrency,
-            onResult: (nodeId, ms) {
-              if (ms > 0) okCount++;
-              final updated = state.data.nodes.map((n) {
-                if (n.id != nodeId) return n;
-                return n.copyWith(latencyMs: ms, lastTestedAt: DateTime.now());
-              }).toList();
-              state = state.copyWith(data: state.data.copyWith(nodes: updated));
-            },
-          );
-          await _repository?.save(state.data);
-          if (okCount == 0) {
-            return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝，请检查节点是否过期）';
-          }
-          return '已完成 ${targets.length} 个节点真延迟测速：$okCount 个可用';
-        } finally {
-          await ephemeral.stop();
-          await ephemeral.dispose();
-        }
+      // Automatically sort group by latency right after real URLTest completes!
+      await _autoSortGroupByLatency(group.id);
+      if (res.okCount == 0) {
+        return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝）';
       }
-
-      // Fallback if libbox is unavailable
-      await SpeedTester.batchTcpPing(
-        targets,
-        concurrency: state.data.settings.urlTestConcurrency,
-        onResult: (nodeId, ms) {
-          final updated = state.data.nodes.map((n) {
-            if (n.id != nodeId) return n;
-            return n.copyWith(tcpPingMs: ms, lastTestedAt: DateTime.now());
-          }).toList();
-          state = state.copyWith(data: state.data.copyWith(nodes: updated));
-        },
-      );
-      await _repository?.save(state.data);
-      return '已完成 TCP 握手测速';
+      return '已完成 ${targets.length} 个节点真延迟测速：${res.okCount} 个可用（已自动按延迟排序）';
     } finally {
       state = state.copyWith(isTestingLatency: false);
     }
   }
 
   Future<void> sortActiveGroupByLatency() async {
-    final gid = state.activeGroup.id;
-    final groupNodes = state.nodesForGroup(gid);
-    final otherNodes = state.data.nodes.where((n) => n.groupId != gid).toList();
-
-    int score(ProxyNode n) {
-      final d = n.latencyMs ?? n.tcpPingMs;
-      if (d == null) return 999999;
-      if (d < 0) return 888888;
-      return d;
-    }
-
-    groupNodes.sort((a, b) => score(a).compareTo(score(b)));
-    await _persist(state.data.copyWith(nodes: [...otherNodes, ...groupNodes]));
+    await setGroupSortMode(state.activeGroup.id, NodeSortMode.latency);
   }
 
   // ==================== Routing, DNS & Settings ====================

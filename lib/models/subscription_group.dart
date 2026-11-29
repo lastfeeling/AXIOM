@@ -12,6 +12,30 @@ enum ProfileMode {
   }
 }
 
+enum NodeSortMode {
+  defaultOrder,
+  latency,
+  name;
+
+  String get displayName => switch (this) {
+        NodeSortMode.defaultOrder => '默认排序',
+        NodeSortMode.latency => '按延迟排序',
+        NodeSortMode.name => '按名称排序',
+      };
+
+  String get shortLabel => switch (this) {
+        NodeSortMode.defaultOrder => '默认',
+        NodeSortMode.latency => '按延迟',
+        NodeSortMode.name => '按名称',
+      };
+
+  static NodeSortMode fromString(String? value) => switch (value) {
+        'latency' => NodeSortMode.latency,
+        'name' => NodeSortMode.name,
+        _ => NodeSortMode.defaultOrder,
+      };
+}
+
 enum RawProfileFormat {
   none,
   singBoxJson,
@@ -130,6 +154,7 @@ class SubscriptionGroup {
     this.url,
     this.userAgent = 'clash.meta/v1.18.0',
     this.profileMode = ProfileMode.nodeList,
+    this.sortMode = NodeSortMode.defaultOrder,
     this.rawFormat = RawProfileFormat.none,
     this.rawContent,
     this.selectedGroupOverrides = const {},
@@ -147,6 +172,7 @@ class SubscriptionGroup {
   final String? url;
   final String userAgent;
   final ProfileMode profileMode;
+  final NodeSortMode sortMode;
   final RawProfileFormat rawFormat;
   final String? rawContent;
 
@@ -194,6 +220,7 @@ class SubscriptionGroup {
     bool clearUrl = false,
     String? userAgent,
     ProfileMode? profileMode,
+    NodeSortMode? sortMode,
     RawProfileFormat? rawFormat,
     String? rawContent,
     bool clearRawContent = false,
@@ -219,6 +246,7 @@ class SubscriptionGroup {
       url: clearUrl ? null : (url ?? this.url),
       userAgent: userAgent ?? this.userAgent,
       profileMode: profileMode ?? this.profileMode,
+      sortMode: sortMode ?? this.sortMode,
       rawFormat: rawFormat ?? this.rawFormat,
       rawContent: clearRawContent ? null : (rawContent ?? this.rawContent),
       selectedGroupOverrides:
@@ -243,6 +271,7 @@ class SubscriptionGroup {
         'url': url,
         'userAgent': userAgent,
         'profileMode': profileMode.name,
+        'sortMode': sortMode.name,
         'rawFormat': rawFormat.name,
         'rawContent': rawContent,
         'selectedGroupOverrides': selectedGroupOverrides,
@@ -270,6 +299,7 @@ class SubscriptionGroup {
       url: json['url']?.toString(),
       userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
       profileMode: ProfileMode.fromString(json['profileMode']?.toString()),
+      sortMode: NodeSortMode.fromString(json['sortMode']?.toString()),
       rawFormat: RawProfileFormat.fromString(json['rawFormat']?.toString()),
       rawContent: json['rawContent']?.toString(),
       selectedGroupOverrides: overrides,

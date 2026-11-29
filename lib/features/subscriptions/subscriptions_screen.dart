@@ -365,6 +365,7 @@ class SubscriptionsScreen extends ConsumerWidget {
     final urlCtrl = TextEditingController(text: group.url ?? '');
     final uaCtrl = TextEditingController(text: group.userAgent);
     ProfileMode mode = group.profileMode;
+    NodeSortMode sortMode = group.sortMode;
 
     bool? autoUpdateOverride = group.autoUpdateEnabled;
     int? customHoursOverride = group.customAutoUpdateHours;
@@ -438,6 +439,38 @@ class SubscriptionsScreen extends ConsumerWidget {
                             setLocal(() => mode = s.first),
                       ),
                     ],
+                    const SizedBox(height: 12),
+                    const Text(
+                      '本分组节点排序方式（测真延迟后自动按延迟排序）',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<NodeSortMode>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(
+                            value: NodeSortMode.defaultOrder,
+                            label: Text('默认排序'),
+                          ),
+                          ButtonSegment(
+                            value: NodeSortMode.latency,
+                            label: Text('按延迟'),
+                          ),
+                          ButtonSegment(
+                            value: NodeSortMode.name,
+                            label: Text('按名称'),
+                          ),
+                        ],
+                        selected: {sortMode},
+                        onSelectionChanged: (s) =>
+                            setLocal(() => sortMode = s.first),
+                      ),
+                    ),
                     if (isRemoteUrl) ...[
                       const SizedBox(height: 14),
                       const Divider(height: 1),
@@ -579,6 +612,7 @@ class SubscriptionsScreen extends ConsumerWidget {
                   ? group.userAgent
                   : uaCtrl.text.trim(),
               profileMode: mode,
+              sortMode: sortMode,
               autoUpdateEnabled: autoUpdateOverride,
               clearAutoUpdateEnabled: autoUpdateOverride == null,
               customAutoUpdateHours: customHoursOverride,
@@ -664,7 +698,7 @@ class _SubscriptionCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '${group.profileMode.displayName} · $nodeCount 个节点'
+                      '${group.profileMode.displayName} · $nodeCount 个节点 · ${group.sortMode.displayName}'
                       '${group.lastUpdatedAt != null ? ' · 更新于 ${_fmtTime(group.lastUpdatedAt!)}' : ''}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/parser/profile_structure_parser.dart';
+import '../../core/parser/uri_parser.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
@@ -100,7 +101,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             },
           ),
           PopupMenuButton<String>(
-            tooltip: '测速与排序',
+            tooltip: '测速与分组排序',
             icon: ui.isTestingLatency
                 ? const SizedBox(
                     width: 20,
@@ -119,21 +120,34 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   }
                 case 'tcpping':
                   await notifier.runTcpPingForActiveGroup();
-                case 'sort':
-                  await notifier.sortActiveGroupByLatency();
+                case 'sort_default':
+                  await notifier.setGroupSortMode(
+                    group.id,
+                    NodeSortMode.defaultOrder,
+                  );
+                case 'sort_latency':
+                  await notifier.setGroupSortMode(
+                    group.id,
+                    NodeSortMode.latency,
+                  );
+                case 'sort_name':
+                  await notifier.setGroupSortMode(
+                    group.id,
+                    NodeSortMode.name,
+                  );
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
+            itemBuilder: (_) => [
+              const PopupMenuItem(
                 value: 'urltest',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.bolt_rounded),
-                  title: Text('真连接延迟测速 (HTTP 204)'),
+                  title: Text('分组真连接测速 (测完自动排序)'),
                 ),
               ),
-              PopupMenuItem(
+              const PopupMenuItem(
                 value: 'tcpping',
                 child: ListTile(
                   dense: true,
@@ -142,14 +156,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   title: Text('快速 TCP 握手测速'),
                 ),
               ),
-              PopupMenuItem(
-                value: 'sort',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.sort_rounded),
-                  title: Text('按延迟升序排列'),
-                ),
+              const PopupMenuDivider(),
+              CheckedPopupMenuItem(
+                value: 'sort_default',
+                checked: group.sortMode == NodeSortMode.defaultOrder,
+                child: const Text('排序：默认顺序'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'sort_latency',
+                checked: group.sortMode == NodeSortMode.latency,
+                child: const Text('排序：按延迟升序'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'sort_name',
+                checked: group.sortMode == NodeSortMode.name,
+                child: const Text('排序：按名称 A-Z'),
               ),
             ],
           ),
@@ -299,6 +320,85 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
 
+          // 2.5 Per-Group Sort Mode Bar (默认 / 按延迟 / 按名称 + 一键真延迟测速自动排序)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.swap_vert_rounded,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final mode in NodeSortMode.values) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                showCheckmark: false,
+                                label: Text(
+                                  mode.shortLabel,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                selected: group.sortMode == mode,
+                                onSelected: (_) {
+                                  HapticFeedback.selectionClick();
+                                  notifier.setGroupSortMode(group.id, mode);
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!group.isFullProfile && filteredNodes.isNotEmpty)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                      ),
+                      onPressed: ui.isTestingLatency
+                          ? null
+                          : () async {
+                              final note =
+                                  await notifier.runUrlTestForActiveGroup();
+                              if (note != null && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(note)),
+                                );
+                              }
+                            },
+                      icon: ui.isTestingLatency
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.bolt_rounded, size: 16),
+                      label: const Text(
+                        '测真延迟',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
           // 3. Inline Subscription Traffic & Expiry Card
           if (group.trafficInfo != null || group.isRemote)
             SliverToBoxAdapter(
@@ -367,6 +467,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final structure = ProfileStructureParser.parse(group);
     final liveGroupMap = {for (final pg in ui.proxyGroups) pg.name: pg};
     final scheme = Theme.of(context).colorScheme;
+    final nodeByName = <String, ProxyNode>{
+      for (final n in ui.activeGroupNodes) n.name: n,
+    };
+    final sortedNodeRank = <String, int>{
+      for (int i = 0; i < ui.activeGroupNodes.length; i++)
+        ui.activeGroupNodes[i].name: i,
+    };
     final latencyByNodeName = <String, int?>{
       for (final n in ui.activeGroupNodes) n.name: (n.latencyMs ?? n.tcpPingMs),
     };
@@ -600,52 +707,128 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final member in pg.members)
-                                  Builder(
-                                    builder: (context) {
-                                      final memberDelay =
-                                          latencyByNodeName[member];
-                                      return ChoiceChip(
-                                        label: memberDelay == null
-                                            ? Text(member)
-                                            : Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Text(member),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    formatLatency(memberDelay),
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: MifanTheme
-                                                          .latencyColor(
-                                                        memberDelay,
-                                                        context,
+                            child: Builder(
+                              builder: (context) {
+                                final orderedMembers = [...pg.members];
+                                if (group.sortMode !=
+                                    NodeSortMode.defaultOrder) {
+                                  final origIdx = <String, int>{
+                                    for (int i = 0; i < pg.members.length; i++)
+                                      pg.members[i]: i,
+                                  };
+                                  orderedMembers.sort((a, b) {
+                                    final ra = sortedNodeRank[a];
+                                    final rb = sortedNodeRank[b];
+                                    if (ra == null && rb == null) {
+                                      return (origIdx[a] ?? 0)
+                                          .compareTo(origIdx[b] ?? 0);
+                                    }
+                                    if (ra == null) return -1;
+                                    if (rb == null) return 1;
+                                    return ra.compareTo(rb);
+                                  });
+                                }
+
+                                return Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final member in orderedMembers)
+                                      Builder(
+                                        builder: (context) {
+                                          final memberNode = nodeByName[member];
+                                          final isTestingMember = memberNode !=
+                                                  null &&
+                                              ui.testingNodeIds
+                                                  .contains(memberNode.id);
+                                          final memberDelay =
+                                              latencyByNodeName[member];
+
+                                          final chip = ChoiceChip(
+                                            label: isTestingMember
+                                                ? Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Text(member),
+                                                      const SizedBox(width: 6),
+                                                      const SizedBox(
+                                                        width: 11,
+                                                        height: 11,
+                                                        child:
+                                                            CircularProgressIndicator(
+                                                          strokeWidth: 1.8,
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                        selected: currentSelected == member,
-                                        onSelected: pg.isSelectable
-                                            ? (_) {
-                                                HapticFeedback.selectionClick();
-                                                notifier.selectClashGroupProxy(
-                                                  pg.name,
-                                                  member,
-                                                );
-                                              }
-                                            : null,
-                                      );
-                                    },
-                                  ),
-                              ],
+                                                    ],
+                                                  )
+                                                : (memberDelay == null
+                                                    ? Text(member)
+                                                    : Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Text(member),
+                                                          const SizedBox(
+                                                            width: 5,
+                                                          ),
+                                                          Text(
+                                                            formatLatency(
+                                                              memberDelay,
+                                                            ),
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                              color: MifanTheme
+                                                                  .latencyColor(
+                                                                memberDelay,
+                                                                context,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      )),
+                                            selected: currentSelected == member,
+                                            onSelected: pg.isSelectable
+                                                ? (_) {
+                                                    HapticFeedback
+                                                        .selectionClick();
+                                                    notifier
+                                                        .selectClashGroupProxy(
+                                                      pg.name,
+                                                      member,
+                                                    );
+                                                  }
+                                                : null,
+                                          );
+
+                                          if (memberNode == null) return chip;
+                                          return GestureDetector(
+                                            onSecondaryTapUp: (d) =>
+                                                _showNodeContextMenu(
+                                              context,
+                                              d.globalPosition,
+                                              memberNode,
+                                              fullProfileGroupName: pg.name,
+                                            ),
+                                            onLongPressStart: (d) {
+                                              HapticFeedback.mediumImpact();
+                                              _showNodeContextMenu(
+                                                context,
+                                                d.globalPosition,
+                                                memberNode,
+                                                fullProfileGroupName: pg.name,
+                                              );
+                                            },
+                                            child: chip,
+                                          );
+                                        },
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -896,14 +1079,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ? allNodesById[node.detourNodeId]
                   : null,
               selected: node.id == selectedId,
+              isTestingSingleNode: ui.testingNodeIds.contains(node.id),
               liquidGlass: liquidGlass,
               onSelect: () {
                 HapticFeedback.selectionClick();
                 notifier.selectNode(node.id);
               },
-              onEdit: () => _openNodeEditor(context, node),
-              onShare: () => _showQrShare(context, node),
-              onDelete: () => notifier.deleteNode(node.id),
+              onContextMenuAt: (pos) =>
+                  _showNodeContextMenu(context, pos, node),
+              onMenuAction: (action) =>
+                  _handleNodeMenuAction(context, node, action),
             );
           },
         ),
@@ -923,18 +1108,206 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ? allNodesById[node.detourNodeId]
                 : null,
             selected: node.id == selectedId,
+            isTestingSingleNode: ui.testingNodeIds.contains(node.id),
             liquidGlass: liquidGlass,
             onSelect: () {
               HapticFeedback.selectionClick();
               notifier.selectNode(node.id);
             },
-            onEdit: () => _openNodeEditor(context, node),
-            onShare: () => _showQrShare(context, node),
-            onDelete: () => notifier.deleteNode(node.id),
+            onContextMenuAt: (pos) =>
+                _showNodeContextMenu(context, pos, node),
+            onMenuAction: (action) =>
+                _handleNodeMenuAction(context, node, action),
           );
         },
       ),
     );
+  }
+
+  static List<PopupMenuEntry<String>> _buildNodePopupMenuItems({
+    bool isPolicyGroupChip = false,
+  }) {
+    return [
+      const PopupMenuItem(
+        value: 'urltest',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.bolt_rounded, size: 19),
+          title: Text('测真连接延迟 (HTTP 204)'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'tcpping',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.network_ping_rounded, size: 19),
+          title: Text('快速 TCP 握手测速'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'connect_now',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.play_circle_outline_rounded, size: 19),
+          title: Text('选中并立即连接'),
+        ),
+      ),
+      const PopupMenuDivider(),
+      const PopupMenuItem(
+        value: 'copy_link',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.copy_rounded, size: 19),
+          title: Text('复制分享链接'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'share',
+        child: ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.qr_code_rounded, size: 19),
+          title: Text('分享二维码'),
+        ),
+      ),
+      if (!isPolicyGroupChip) ...[
+        const PopupMenuItem(
+          value: 'edit',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.edit_outlined, size: 19),
+            title: Text('编辑节点 / 链式代理'),
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'duplicate',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.control_point_duplicate_rounded, size: 19),
+            title: Text('克隆节点副本'),
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
+          value: 'delete',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              Icons.delete_outline_rounded,
+              size: 19,
+              color: Color(0xFFEF4444),
+            ),
+            title: Text(
+              '删除节点',
+              style: TextStyle(color: Color(0xFFEF4444)),
+            ),
+          ),
+        ),
+      ],
+    ];
+  }
+
+  Future<void> _showNodeContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+    ProxyNode node, {
+    String? fullProfileGroupName,
+  }) async {
+    final overlay =
+        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: _buildNodePopupMenuItems(
+        isPolicyGroupChip: fullProfileGroupName != null,
+      ),
+    );
+    if (selected != null && context.mounted) {
+      await _handleNodeMenuAction(
+        context,
+        node,
+        selected,
+        fullProfileGroupName: fullProfileGroupName,
+      );
+    }
+  }
+
+  Future<void> _handleNodeMenuAction(
+    BuildContext context,
+    ProxyNode node,
+    String action, {
+    String? fullProfileGroupName,
+  }) async {
+    final notifier = ref.read(appStateProvider.notifier);
+    switch (action) {
+      case 'urltest':
+        final msg = await notifier.runUrlTestForSingleNode(node.id);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(msg),
+            ),
+          );
+        }
+      case 'tcpping':
+        final msg = await notifier.runTcpPingForSingleNode(node.id);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(msg),
+            ),
+          );
+        }
+      case 'connect_now':
+        if (fullProfileGroupName != null) {
+          await notifier.selectClashGroupProxy(fullProfileGroupName, node.name);
+          if (ref.read(appStateProvider).connectionState !=
+              VpnConnectionState.connected) {
+            await notifier.connect();
+          }
+        } else {
+          await notifier.selectAndConnectNode(node.id);
+        }
+      case 'copy_link':
+        final uri = ShareUriParser.toShareUri(node);
+        await Clipboard.setData(ClipboardData(text: uri));
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已复制「${node.name}」分享链接')),
+          );
+        }
+      case 'share':
+        if (context.mounted) {
+          _showQrShare(context, node);
+        }
+      case 'edit':
+        if (context.mounted) {
+          await _openNodeEditor(context, node);
+        }
+      case 'duplicate':
+        final copy = await notifier.duplicateNode(node.id);
+        if (copy != null && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已克隆节点：${copy.name}')),
+          );
+        }
+      case 'delete':
+        await notifier.deleteNode(node.id);
+    }
   }
 
   Future<void> _importFromClipboard(BuildContext context) async {
@@ -1370,21 +1743,21 @@ class _NodeGlassCard extends StatelessWidget {
     required this.node,
     required this.relayNode,
     required this.selected,
+    required this.isTestingSingleNode,
     required this.liquidGlass,
     required this.onSelect,
-    required this.onEdit,
-    required this.onShare,
-    required this.onDelete,
+    required this.onContextMenuAt,
+    required this.onMenuAction,
   });
 
   final ProxyNode node;
   final ProxyNode? relayNode;
   final bool selected;
+  final bool isTestingSingleNode;
   final bool liquidGlass;
   final VoidCallback onSelect;
-  final VoidCallback onEdit;
-  final VoidCallback onShare;
-  final VoidCallback onDelete;
+  final ValueChanged<Offset> onContextMenuAt;
+  final ValueChanged<String> onMenuAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1392,136 +1765,143 @@ class _NodeGlassCard extends StatelessWidget {
     final delay = node.latencyMs ?? node.tcpPingMs;
     final isRealUrlTest = node.latencyMs != null;
 
-    return LiquidGlassCard(
-      liquidGlass: liquidGlass,
-      highlighted: selected,
-      borderRadius: 18,
-      padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
-      onTap: onSelect,
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 40,
-            decoration: BoxDecoration(
-              color: selected ? scheme.primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(4),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapUp: (d) => onContextMenuAt(d.globalPosition),
+      onLongPressStart: (d) {
+        HapticFeedback.mediumImpact();
+        onContextMenuAt(d.globalPosition);
+      },
+      child: LiquidGlassCard(
+        liquidGlass: liquidGlass,
+        highlighted: selected,
+        borderRadius: 18,
+        padding: const EdgeInsets.fromLTRB(12, 11, 4, 11),
+        onTap: onSelect,
+        child: Row(
+          children: [
+            Container(
+              width: 4,
+              height: 40,
+              decoration: BoxDecoration(
+                color: selected ? scheme.primary : Colors.transparent,
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: node.protocol.badgeColor.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        node.protocol.displayName,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: node.protocol.badgeColor,
-                        ),
-                      ),
-                    ),
-                    if (node.tls == TlsSecurityType.reality) ...[
-                      const SizedBox(width: 4),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
+                          horizontal: 6,
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: scheme.tertiary.withValues(alpha: 0.18),
+                          color:
+                              node.protocol.badgeColor.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'REALITY',
+                          node.protocol.displayName,
                           style: TextStyle(
-                            fontSize: 9,
+                            fontSize: 10,
                             fontWeight: FontWeight.w700,
-                            color: scheme.tertiary,
+                            color: node.protocol.badgeColor,
+                          ),
+                        ),
+                      ),
+                      if (node.tls == TlsSecurityType.reality) ...[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.tertiary.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'REALITY',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.tertiary,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          node.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
                           ),
                         ),
                       ),
                     ],
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        node.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    relayNode != null
+                        ? '🔗 ${relayNode!.name} ➔ ${node.endpointSummary}'
+                        : '${node.endpointSummary} · ${node.transport.displayName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: relayNode != null
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  relayNode != null
-                      ? '🔗 ${relayNode!.name} ➔ ${node.endpointSummary}'
-                      : '${node.endpointSummary} · ${node.transport.displayName}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: relayNode != null
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                formatLatency(delay),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: MifanTheme.latencyColor(delay, context),
-                ),
+                  ),
+                ],
               ),
-              if (delay != null)
-                Text(
-                  isRealUrlTest ? 'URL' : 'TCP',
-                  style: TextStyle(fontSize: 9.5, color: scheme.outline),
+            ),
+            const SizedBox(width: 6),
+            if (isTestingSingleNode)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-            ],
-          ),
-          PopupMenuButton<String>(
-            iconSize: 20,
-            onSelected: (v) {
-              switch (v) {
-                case 'edit':
-                  onEdit();
-                case 'share':
-                  onShare();
-                case 'delete':
-                  onDelete();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('编辑节点 / 链式代理')),
-              PopupMenuItem(value: 'share', child: Text('分享二维码 / 链接')),
-              PopupMenuItem(value: 'delete', child: Text('删除节点')),
-            ],
-          ),
-        ],
+              )
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    formatLatency(delay),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: MifanTheme.latencyColor(delay, context),
+                    ),
+                  ),
+                  if (delay != null)
+                    Text(
+                      isRealUrlTest ? 'URL' : 'TCP',
+                      style: TextStyle(fontSize: 9.5, color: scheme.outline),
+                    ),
+                ],
+              ),
+            PopupMenuButton<String>(
+              iconSize: 20,
+              tooltip: '节点操作 (右键或长按卡片亦可唤出)',
+              onSelected: onMenuAction,
+              itemBuilder: (_) => _DashboardScreenState._buildNodePopupMenuItems(),
+            ),
+          ],
+        ),
       ),
     );
   }
