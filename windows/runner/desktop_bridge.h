@@ -66,6 +66,9 @@ class DesktopBridge {
   bool RelaunchAsAdminNative(const std::wstring& extra_args);
   static bool IsAutoStartEnabledNative();
   static bool SetAutoStartEnabledNative(bool enabled);
+  static void ApplyWindowBackdropNative(HWND hwnd,
+                                        bool acrylic_enabled,
+                                        int dark_mode_override);
 
   // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
   bool StartHiddenProcess(const std::wstring& exe_path,

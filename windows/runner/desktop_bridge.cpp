@@ -1,12 +1,43 @@
 #include "desktop_bridge.h"
 
+#include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <wininet.h>
 
 #include "resource.h"
 
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+
 namespace {
+
+struct AccentPolicy {
+  int accent_state;
+  int accent_flags;
+  DWORD gradient_color;
+  int animation_id;
+};
+
+struct WindowCompositionAttribData {
+  int attrib;
+  PVOID pv_data;
+  SIZE_T cb_data;
+};
+
+using SetWindowCompositionAttributeFn =
+    BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+
+constexpr const wchar_t kPersonalizeRegKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+constexpr const wchar_t kAppsUseLightThemeValue[] = L"AppsUseLightTheme";
+constexpr const wchar_t kSingleInstanceMutexName[] =
+    L"Local\\AXIOM_Desktop_SingleInstance_Mutex";
 
 constexpr const wchar_t kInternetSettingsKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -149,6 +180,10 @@ DesktopBridge::DesktopBridge(HWND hwnd,
     : hwnd_(hwnd),
       messenger_(messenger),
       auto_connect_requested_(auto_connect_requested) {
+  if (hwnd_ != nullptr) {
+    ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
+                                nullptr);
+  }
   RegisterMethodChannel();
   SetupTrayIcon();
   if (RegisterHotKey(hwnd_, kHotkeyToggleProxyId,
@@ -264,6 +299,20 @@ void DesktopBridge::RegisterMethodChannel() {
           return;
         }
 
+        if (method == "setWindowAcrylic") {
+          bool enabled = true;
+          int32_t dark_mode = -1;
+          if (args != nullptr) {
+            if (const auto* e = GetBoolArg(*args, "enabled")) enabled = *e;
+            if (const auto* d = GetIntArg(*args, "darkMode")) dark_mode = *d;
+          }
+          if (hwnd_ != nullptr) {
+            ApplyWindowBackdropNative(hwnd_, enabled, dark_mode);
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
         if (method == "updateTrayStatus") {
           if (args != nullptr) {
             if (const auto* c = GetBoolArg(*args, "connected")) {
@@ -355,7 +404,7 @@ void DesktopBridge::SetupTrayIcon() {
   nid_.uCallbackMessage = kWmTrayCallback;
   nid_.hIcon =
       LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
-  wcscpy_s(nid_.szTip, L"AXIOM · 未连接");
+  wcscpy_s(nid_.szTip, L"AXIOM \u00B7 \u672A\u8FDE\u63A5");
   if (Shell_NotifyIconW(NIM_ADD, &nid_)) {
     tray_added_ = true;
   }
@@ -391,25 +440,42 @@ void DesktopBridge::ShowTrayContextMenu() {
   HMENU menu = CreatePopupMenu();
   if (menu == nullptr) return;
 
-  AppendMenuW(menu, MF_STRING, kCmdTrayShow, L"显示 AXIOM 主窗口");
+  const bool is_admin = IsRunningAsAdminNative();
+
+  // "显示 AXIOM 主窗口"
+  AppendMenuW(menu, MF_STRING, kCmdTrayShow,
+              L"\u663E\u793A AXIOM \u4E3B\u7A97\u53E3");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdTrayToggleConnect,
-              is_connected_ ? L"断开代理连接 (Ctrl+Alt+A)"
-                            : L"启动代理连接 (Ctrl+Alt+A)");
+  // "断开代理连接 (Ctrl+Alt+A)" : "启动代理连接 (Ctrl+Alt+A)"
+  AppendMenuW(
+      menu, MF_STRING, kCmdTrayToggleConnect,
+      is_connected_
+          ? L"\u65AD\u5F00\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)"
+          : L"\u542F\u52A8\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  // "接管模式：系统代理"
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeSystemProxy, L"接管模式：系统代理");
-  AppendMenuW(menu,
-              MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
-              kCmdTrayModeTun, L"接管模式：TUN 虚拟网卡");
+      kCmdTrayModeSystemProxy,
+      L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u7CFB\u7EDF\u4EE3\u7406");
+  // "接管模式：TUN 虚拟网卡" / "接管模式：TUN 虚拟网卡 (需管理员)"
+  AppendMenuW(
+      menu, MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
+      kCmdTrayModeTun,
+      is_admin
+          ? L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361"
+          : L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361 (\u9700\u7BA1\u7406\u5458)");
+  // "接管模式：仅本地端口"
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeProxyOnly, L"接管模式：仅本地端口");
+      kCmdTrayModeProxyOnly,
+      L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u4EC5\u672C\u5730\u7AEF\u53E3");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdTrayExit, L"断开并彻底退出");
+  // "断开并彻底退出"
+  AppendMenuW(menu, MF_STRING, kCmdTrayExit,
+              L"\u65AD\u5F00\u5E76\u5F7B\u5E95\u9000\u51FA");
 
   POINT pt;
   GetCursorPos(&pt);
@@ -638,6 +704,10 @@ bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
     return false;
   }
 
+  // Release single-instance mutex BEFORE ShellExecuteExW so the newly elevated
+  // process can acquire it immediately without any race condition.
+  ReleaseSingleInstanceMutex();
+
   SHELLEXECUTEINFOW sei{};
   sei.cbSize = sizeof(sei);
   sei.lpVerb = L"runas";
@@ -646,18 +716,78 @@ bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
   sei.nShow = SW_SHOWNORMAL;
 
   if (!ShellExecuteExW(&sei)) {
+    // User cancelled UAC -> re-acquire single-instance mutex and stay alive.
+    HANDLE restored =
+        ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
+    if (restored != nullptr) {
+      SetSingleInstanceMutex(restored);
+    }
     return false;
   }
 
   close_to_tray_ = false;
   ShutdownCleanup();
-  ReleaseSingleInstanceMutex();
   if (hwnd_ != nullptr) {
     DestroyWindow(hwnd_);
   } else {
     PostQuitMessage(0);
   }
   return true;
+}
+
+void DesktopBridge::ApplyWindowBackdropNative(HWND hwnd,
+                                              bool acrylic_enabled,
+                                              int dark_mode_override) {
+  if (hwnd == nullptr) return;
+
+  BOOL use_dark = FALSE;
+  if (dark_mode_override == 1) {
+    use_dark = TRUE;
+  } else if (dark_mode_override == 0) {
+    use_dark = FALSE;
+  } else {
+    DWORD light_mode = 1;
+    DWORD sz = sizeof(light_mode);
+    if (RegGetValueW(HKEY_CURRENT_USER, kPersonalizeRegKey,
+                     kAppsUseLightThemeValue, RRF_RT_REG_DWORD, nullptr,
+                     &light_mode, &sz) == ERROR_SUCCESS) {
+      use_dark = (light_mode == 0) ? TRUE : FALSE;
+    }
+  }
+  DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark,
+                        sizeof(use_dark));
+
+  MARGINS margins = acrylic_enabled ? MARGINS{-1, -1, -1, -1}
+                                    : MARGINS{0, 0, 0, 0};
+  DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+  // Windows 11 22H2+: DWMSBT_TRANSIENTWINDOW (3) = Desktop Acrylic blur,
+  // DWMSBT_DISABLE (1) = Solid surface.
+  int backdrop_type = acrylic_enabled ? 3 : 1;
+  HRESULT hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+                                     &backdrop_type, sizeof(backdrop_type));
+
+  // Fallback for Windows 10 / older builds without DWMWA_SYSTEMBACKDROP_TYPE
+  if (FAILED(hr)) {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 != nullptr) {
+      auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
+          reinterpret_cast<void*>(
+              GetProcAddress(user32, "SetWindowCompositionAttribute")));
+      if (set_wca != nullptr) {
+        AccentPolicy policy{};
+        policy.accent_state = acrylic_enabled ? 4 : 0;  // 4 = ACRYLICBLURBEHIND
+        policy.accent_flags = 2;
+        policy.gradient_color =
+            use_dark ? 0x99121826 : 0x88F4F8FF;  // AABBGGRR tint
+        WindowCompositionAttribData data{};
+        data.attrib = 19;  // WCA_ACCENT_POLICY
+        data.pv_data = &policy;
+        data.cb_data = sizeof(policy);
+        set_wca(hwnd, &data);
+      }
+    }
+  }
 }
 
 bool DesktopBridge::IsAutoStartEnabledNative() {

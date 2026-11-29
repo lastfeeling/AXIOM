@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -120,13 +121,6 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                     ui: uiState,
                     liquidGlass: liquidGlass,
                   ),
-                  VerticalDivider(
-                    width: 1,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
-                        .withValues(alpha: 0.45),
-                  ),
                   Expanded(
                     child: IndexedStack(
                       index: _selectedIndex,
@@ -158,8 +152,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   }
 }
 
-/// Modern wide-screen frosted glass sidebar for Windows / Desktop & Tablet layouts.
-/// Keeps a hidden `NavigationRail` semantics compatibility or clean desktop rail cards + quick mode controls.
+/// Real optical frosted-glass sidebar for Windows / Desktop & Tablet layouts.
 class _DesktopSidebar extends ConsumerWidget {
   const _DesktopSidebar({
     required this.destinations,
@@ -183,13 +176,38 @@ class _DesktopSidebar extends ConsumerWidget {
     final isConnected = ui.connectionState == VpnConnectionState.connected;
     final currentMode = ui.data.settings.takeoverMode;
 
-    return Container(
-      width: 226,
-      color: liquidGlass
-          ? (isDark
-              ? const Color(0xFF0F1626).withValues(alpha: 0.58)
-              : Colors.white.withValues(alpha: 0.62))
-          : (isDark ? const Color(0xFF121928) : Colors.white),
+    final sidebarContent = Container(
+      width: 232,
+      decoration: BoxDecoration(
+        gradient: liquidGlass
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isDark
+                    ? [
+                        const Color(0xFF131C30).withValues(alpha: 0.50),
+                        const Color(0xFF0D1424).withValues(alpha: 0.34),
+                      ]
+                    : [
+                        Colors.white.withValues(alpha: 0.46),
+                        Colors.white.withValues(alpha: 0.28),
+                      ],
+              )
+            : null,
+        color: liquidGlass
+            ? null
+            : (isDark ? const Color(0xFF121928) : Colors.white),
+        border: Border(
+          right: BorderSide(
+            color: liquidGlass
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.white.withValues(alpha: 0.85))
+                : scheme.outlineVariant.withValues(alpha: 0.5),
+            width: 1.1,
+          ),
+        ),
+      ),
       padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -239,7 +257,7 @@ class _DesktopSidebar extends ConsumerWidget {
                               ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFF10B981)
-                                    .withValues(alpha: 0.16),
+                                    .withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: const Text(
@@ -267,9 +285,10 @@ class _DesktopSidebar extends ConsumerWidget {
             _SidebarNavTile(
               destination: destinations[i],
               selected: selectedIndex == i,
+              liquidGlass: liquidGlass,
               onTap: () => onSelected(i),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
           ],
 
           const Spacer(),
@@ -349,26 +368,43 @@ class _DesktopSidebar extends ConsumerWidget {
                           ),
                           decoration: BoxDecoration(
                             color: currentMode == m
-                                ? scheme.primary.withValues(alpha: 0.16)
+                                ? scheme.primary.withValues(alpha: 0.18)
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: currentMode == m
-                                  ? scheme.primary.withValues(alpha: 0.55)
+                                  ? scheme.primary.withValues(alpha: 0.62)
                                   : scheme.outlineVariant.withValues(alpha: 0.6),
                             ),
                           ),
-                          child: Text(
-                            m.shortLabel,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: currentMode == m
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: currentMode == m
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (Platform.isWindows &&
+                                  m == InboundTakeoverMode.tun &&
+                                  !ui.windowsIsAdmin) ...[
+                                Icon(
+                                  Icons.shield_outlined,
+                                  size: 11,
+                                  color: currentMode == m
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 2),
+                              ],
+                              Text(
+                                m.shortLabel,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: currentMode == m
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: currentMode == m
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -380,6 +416,14 @@ class _DesktopSidebar extends ConsumerWidget {
         ],
       ),
     );
+
+    if (!liquidGlass) return sidebarContent;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
+        child: sidebarContent,
+      ),
+    );
   }
 }
 
@@ -387,43 +431,79 @@ class _SidebarNavTile extends StatelessWidget {
   const _SidebarNavTile({
     required this.destination,
     required this.selected,
+    required this.liquidGlass,
     required this.onTap,
   });
 
   final DropletNavDestination destination;
   final bool selected;
+  final bool liquidGlass;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: selected
-          ? scheme.primary.withValues(alpha: 0.12)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          child: Row(
-            children: [
-              Icon(
-                selected ? destination.selectedIcon : destination.icon,
-                size: 20,
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      decoration: selected && liquidGlass
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isDark
+                    ? [
+                        scheme.primary.withValues(alpha: 0.26),
+                        scheme.primary.withValues(alpha: 0.12),
+                      ]
+                    : [
+                        Colors.white.withValues(alpha: 0.72),
+                        Colors.white.withValues(alpha: 0.44),
+                      ],
               ),
-              const SizedBox(width: 12),
-              Text(
-                destination.label,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? scheme.primary : scheme.onSurface,
+              border: Border.all(
+                color: isDark
+                    ? scheme.primary.withValues(alpha: 0.55)
+                    : Colors.white.withValues(alpha: 0.92),
+                width: 1.1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.primary.withValues(alpha: isDark ? 0.18 : 0.10),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
                 ),
-              ),
-            ],
+              ],
+            )
+          : null,
+      child: Material(
+        color: selected && !liquidGlass
+            ? scheme.primary.withValues(alpha: 0.12)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(
+              children: [
+                Icon(
+                  selected ? destination.selectedIcon : destination.icon,
+                  size: 20,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  destination.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? scheme.primary : scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -355,17 +355,25 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<InboundTakeoverMode>(
+                      key: ValueKey(settings.takeoverMode),
                       initialValue: settings.takeoverMode,
                       decoration: const InputDecoration(labelText: '流量接管方式'),
                       items: [
                         for (final m in InboundTakeoverMode.values)
-                          DropdownMenuItem(value: m, child: Text(m.displayName)),
+                          DropdownMenuItem(
+                            value: m,
+                            child: Text(
+                              Platform.isWindows &&
+                                      m == InboundTakeoverMode.tun &&
+                                      !ui.windowsIsAdmin
+                                  ? '${m.displayName} (切换将请求管理员权限)'
+                                  : m.displayName,
+                            ),
+                          ),
                       ],
                       onChanged: (v) {
                         if (v != null) {
-                          notifier.updateSettings(
-                            settings.copyWith(takeoverMode: v),
-                          );
+                          notifier.setTakeoverModeAndReconnectIfNeeded(v);
                         }
                       },
                     ),

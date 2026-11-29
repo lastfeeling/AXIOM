@@ -69,16 +69,18 @@ class MifanTheme {
           side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
         ),
         color: liquidGlass
-            ? Colors.white.withValues(alpha: 0.78)
+            ? Colors.white.withValues(alpha: 0.54)
             : Colors.white,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: liquidGlass
-            ? Colors.white.withValues(alpha: 0.72)
+            ? Colors.white.withValues(alpha: 0.55)
             : const Color(0xFFFFFFFF),
         selectedColor: const Color(0xFFDBEAFE),
         side: BorderSide(
-          color: const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+          color: liquidGlass
+              ? Colors.white.withValues(alpha: 0.85)
+              : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
         ),
         labelStyle: const TextStyle(
           fontSize: 13,
@@ -91,10 +93,10 @@ class MifanTheme {
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
-              return _sapphireLight.withValues(alpha: 0.13);
+              return _sapphireLight.withValues(alpha: 0.16);
             }
             return liquidGlass
-                ? Colors.white.withValues(alpha: 0.62)
+                ? Colors.white.withValues(alpha: 0.50)
                 : Colors.white;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -104,7 +106,11 @@ class MifanTheme {
             return const Color(0xFF475569);
           }),
           side: WidgetStatePropertyAll(
-            BorderSide(color: const Color(0xFFCBD5E1).withValues(alpha: 0.65)),
+            BorderSide(
+              color: liquidGlass
+                  ? Colors.white.withValues(alpha: 0.85)
+                  : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+            ),
           ),
         ),
       ),
@@ -120,7 +126,7 @@ class MifanTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: liquidGlass
-            ? Colors.white.withValues(alpha: 0.78)
+            ? Colors.white.withValues(alpha: 0.56)
             : Colors.white,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),

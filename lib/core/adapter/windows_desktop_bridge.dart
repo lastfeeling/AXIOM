@@ -148,6 +148,21 @@ class WindowsDesktopBridge {
     } catch (_) {}
   }
 
+  /// Configures native Windows 11 DWM Acrylic (`DWMSBT_TRANSIENTWINDOW`) / Win10 Acrylic
+  /// and synchronizes immersive dark mode (`-1` = system, `0` = light, `1` = dark).
+  static Future<void> setWindowAcrylic({
+    required bool enabled,
+    int darkMode = -1,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) return;
+    try {
+      await _channel.invokeMethod<bool>('setWindowAcrylic', {
+        'enabled': enabled,
+        'darkMode': darkMode,
+      });
+    } catch (_) {}
+  }
+
   static Future<void> updateTrayStatus({
     required bool connected,
     required String mode,

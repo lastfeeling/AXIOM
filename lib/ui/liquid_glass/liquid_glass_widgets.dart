@@ -1,9 +1,13 @@
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-/// Clean, refined atmospheric canvas that gives Liquid Glass surfaces subtle pearlescent
-/// sapphire/lavender depth without muddy colors. Falls back to crisp solid surface when disabled.
+/// Multi-layered atmospheric canvas for AXIOM Liquid Glass.
+/// On Windows 11/10, uses a translucent base wash so real native DWM Desktop Acrylic
+/// shines right through the window, paired with responsive multi-color Aurora light pools
+/// so frosted glass cards and sidebars visibly diffuse and refract color gradients.
 class LiquidGlassBackdrop extends StatelessWidget {
   const LiquidGlassBackdrop({
     super.key,
@@ -24,64 +28,97 @@ class LiquidGlassBackdrop extends StatelessWidget {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // Crisp alabaster-porcelain (light) or neutral obsidian-slate (dark) base canvas
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: isDark
-                  ? const [
-                      Color(0xFF0A0E17),
-                      Color(0xFF0E1422),
-                      Color(0xFF0B0F1A),
-                    ]
-                  : const [
-                      Color(0xFFF7F9FD),
-                      Color(0xFFF1F5FC),
-                      Color(0xFFF6F4FD),
-                    ],
+    final isDesktopTranslucent = Platform.isWindows;
+    final baseAlpha = isDesktopTranslucent ? (isDark ? 0.50 : 0.40) : 1.0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 1080.0;
+        final h = constraints.maxHeight.isFinite ? constraints.maxHeight : 760.0;
+        final orbBase = math.max(math.min(w, h) * 0.68, 340.0);
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // Translucent porcelain/obsidian wash (allows Windows DWM Acrylic desktop blur through!)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isDark
+                      ? [
+                          const Color(0xFF090E1A).withValues(alpha: baseAlpha),
+                          const Color(0xFF0E1628).withValues(alpha: baseAlpha),
+                          const Color(0xFF0B1020).withValues(alpha: baseAlpha),
+                        ]
+                      : [
+                          const Color(0xFFF4F8FF).withValues(alpha: baseAlpha),
+                          const Color(0xFFEDF3FE).withValues(alpha: baseAlpha),
+                          const Color(0xFFF3F0FF).withValues(alpha: baseAlpha),
+                        ],
+                ),
+              ),
             ),
-          ),
-        ),
-        // Subtle top-right sapphire mist aura
-        Positioned(
-          top: -110,
-          right: -80,
-          child: _AmbientOrb(
-            size: 320,
-            color: isDark
-                ? const Color(0xFF2563EB).withValues(alpha: 0.20)
-                : const Color(0xFF60A5FA).withValues(alpha: 0.18),
-          ),
-        ),
-        // Delicate mid-left periwinkle-indigo aura
-        Positioned(
-          top: 240,
-          left: -120,
-          child: _AmbientOrb(
-            size: 300,
-            color: isDark
-                ? const Color(0xFF4F46E5).withValues(alpha: 0.15)
-                : const Color(0xFFA5B4FC).withValues(alpha: 0.16),
-          ),
-        ),
-        // Soft bottom sky aura (gives the floating Liquid Glass Dock subtle refraction depth)
-        Positioned(
-          bottom: -95,
-          right: -30,
-          child: _AmbientOrb(
-            size: 280,
-            color: isDark
-                ? const Color(0xFF3B82F6).withValues(alpha: 0.16)
-                : const Color(0xFF93C5FD).withValues(alpha: 0.18),
-          ),
-        ),
-        child,
-      ],
+            // 1. Top-left cyan-aqua aurora (illuminates desktop sidebar & app header)
+            Positioned(
+              top: -orbBase * 0.24,
+              left: -orbBase * 0.16,
+              child: _AmbientOrb(
+                size: orbBase * 0.95,
+                color: isDark
+                    ? const Color(0xFF06B6D4).withValues(alpha: 0.28)
+                    : const Color(0xFF38BDF8).withValues(alpha: 0.34),
+              ),
+            ),
+            // 2. Top-right royal sapphire aurora (illuminates Hero connection card)
+            Positioned(
+              top: -orbBase * 0.22,
+              right: -orbBase * 0.14,
+              child: _AmbientOrb(
+                size: orbBase * 1.05,
+                color: isDark
+                    ? const Color(0xFF2563EB).withValues(alpha: 0.32)
+                    : const Color(0xFF3B82F6).withValues(alpha: 0.32),
+              ),
+            ),
+            // 3. Mid-left electric violet-indigo ribbon (crosses sidebar -> content glass edge!)
+            Positioned(
+              top: h * 0.26,
+              left: w * 0.04,
+              child: _AmbientOrb(
+                size: orbBase * 0.88,
+                color: isDark
+                    ? const Color(0xFF7C3AED).withValues(alpha: 0.25)
+                    : const Color(0xFF8B5CF6).withValues(alpha: 0.26),
+              ),
+            ),
+            // 4. Center-right turquoise-sky pool (sits directly behind node cards grid)
+            Positioned(
+              top: h * 0.34,
+              right: w * 0.08,
+              child: _AmbientOrb(
+                size: orbBase * 0.86,
+                color: isDark
+                    ? const Color(0xFF0EA5E9).withValues(alpha: 0.24)
+                    : const Color(0xFF22D3EE).withValues(alpha: 0.26),
+              ),
+            ),
+            // 5. Bottom periwinkle-indigo glow (depths for floating dock & lower cards)
+            Positioned(
+              bottom: -orbBase * 0.26,
+              left: w * 0.28,
+              child: _AmbientOrb(
+                size: orbBase * 0.94,
+                color: isDark
+                    ? const Color(0xFF4F46E5).withValues(alpha: 0.26)
+                    : const Color(0xFF6366F1).withValues(alpha: 0.25),
+              ),
+            ),
+            child,
+          ],
+        );
+      },
     );
   }
 }
@@ -100,7 +137,12 @@ class _AmbientOrb extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: RadialGradient(
-            colors: [color, color.withValues(alpha: 0.0)],
+            stops: const [0.0, 0.55, 1.0],
+            colors: [
+              color,
+              color.withValues(alpha: color.a * 0.45),
+              color.withValues(alpha: 0.0),
+            ],
           ),
         ),
       ),
@@ -108,7 +150,8 @@ class _AmbientOrb extends StatelessWidget {
   }
 }
 
-/// Crisp frosted Liquid Glass card with clean porcelain/obsidian contrast and specular hairline rim.
+/// High-translucency frosted Liquid Glass card with deep Gaussian blur,
+/// diagonal specular reflection sheen, and crisp luminous beveled rim.
 class LiquidGlassCard extends StatelessWidget {
   const LiquidGlassCard({
     super.key,
@@ -117,7 +160,7 @@ class LiquidGlassCard extends StatelessWidget {
     this.borderRadius = 20,
     this.padding,
     this.margin,
-    this.blurSigma = 20,
+    this.blurSigma = 28,
     this.highlighted = false,
     this.tintColor,
     this.onTap,
@@ -184,23 +227,47 @@ class LiquidGlassCard extends StatelessWidget {
     }
 
     final baseFillTop = highlighted
-        ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.11)
+        ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
         : (tintColor ??
             (isDark
-                ? const Color(0xFF1A2438).withValues(alpha: 0.72)
-                : Colors.white.withValues(alpha: 0.84)));
-    final baseFillBottom = highlighted
-        ? scheme.primary.withValues(alpha: isDark ? 0.11 : 0.05)
-        : (tintColor?.withValues(alpha: 0.6) ??
+                ? const Color(0xFF1E293B).withValues(alpha: 0.50)
+                : Colors.white.withValues(alpha: 0.52)));
+    final baseFillMid = highlighted
+        ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.10)
+        : (tintColor?.withValues(alpha: 0.42) ??
             (isDark
-                ? const Color(0xFF111827).withValues(alpha: 0.62)
-                : Colors.white.withValues(alpha: 0.66)));
+                ? const Color(0xFF151F32).withValues(alpha: 0.40)
+                : Colors.white.withValues(alpha: 0.38)));
+    final baseFillBottom = highlighted
+        ? scheme.primary.withValues(alpha: isDark ? 0.12 : 0.07)
+        : (tintColor?.withValues(alpha: 0.34) ??
+            (isDark
+                ? const Color(0xFF0F172A).withValues(alpha: 0.34)
+                : Colors.white.withValues(alpha: 0.30)));
 
     final borderColor = highlighted
-        ? scheme.primary.withValues(alpha: isDark ? 0.70 : 0.55)
+        ? scheme.primary.withValues(alpha: isDark ? 0.78 : 0.62)
         : (isDark
-            ? Colors.white.withValues(alpha: 0.12)
-            : Colors.white.withValues(alpha: 0.95));
+            ? Colors.white.withValues(alpha: 0.18)
+            : Colors.white.withValues(alpha: 0.88));
+
+    final innerBody = Material(
+      color: Colors.transparent,
+      borderRadius: radius,
+      child: onTap != null
+          ? InkWell(
+              borderRadius: radius,
+              onTap: onTap,
+              child: Padding(
+                padding: padding ?? EdgeInsets.zero,
+                child: child,
+              ),
+            )
+          : Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: child,
+            ),
+    );
 
     final content = Container(
       decoration: BoxDecoration(
@@ -208,43 +275,57 @@ class LiquidGlassCard extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [baseFillTop, baseFillBottom],
+          stops: const [0.0, 0.52, 1.0],
+          colors: [baseFillTop, baseFillMid, baseFillBottom],
         ),
         border: Border.all(
           color: borderColor,
-          width: highlighted ? 1.35 : 1.0,
+          width: highlighted ? 1.45 : 1.15,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.30)
-                : const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: radius,
-        child: onTap != null
-            ? InkWell(
-                borderRadius: radius,
-                onTap: onTap,
-                child: Padding(
-                  padding: padding ?? EdgeInsets.zero,
-                  child: child,
+      child: Stack(
+        children: [
+          // Top specular glass edge highlight (gives crisp 3D optical glass depth)
+          Positioned(
+            top: 0,
+            left: borderRadius * 0.65,
+            right: borderRadius * 0.65,
+            child: IgnorePointer(
+              child: Container(
+                height: 1.0,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.white.withValues(alpha: 0.0),
+                      Colors.white.withValues(alpha: isDark ? 0.32 : 0.95),
+                      Colors.white.withValues(alpha: 0.0),
+                    ],
+                  ),
                 ),
-              )
-            : Padding(
-                padding: padding ?? EdgeInsets.zero,
-                child: child,
               ),
+            ),
+          ),
+          innerBody,
+        ],
       ),
     );
 
     return Container(
       margin: margin,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: highlighted
+                ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14)
+                : (isDark
+                    ? Colors.black.withValues(alpha: 0.32)
+                    : const Color(0xFF1E3A8A).withValues(alpha: 0.07)),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
       child: ClipRRect(
         borderRadius: radius,
         child: BackdropFilter(

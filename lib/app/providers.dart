@@ -199,6 +199,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final libboxOk = await SingBoxCoreAdapter.isAndroidLibboxAvailable();
     final initialVpnState = await _coreAdapter!.queryStatus();
 
+    var effectiveLoaded = loaded;
     var winAdmin = false;
     var winAutoStart = false;
     var shouldAutoConnect = false;
@@ -207,12 +208,25 @@ class AppStateNotifier extends Notifier<AppUiState> {
       winAdmin = desktopInit.isAdmin;
       winAutoStart = desktopInit.autoStart;
       shouldAutoConnect = desktopInit.autoConnect;
-      await WindowsDesktopBridge.setCloseToTray(loaded.settings.closeToTray);
+      if (desktopInit.nativeAvailable &&
+          !winAdmin &&
+          effectiveLoaded.settings.takeoverMode == InboundTakeoverMode.tun) {
+        effectiveLoaded = effectiveLoaded.copyWith(
+          settings: effectiveLoaded.settings.copyWith(
+            takeoverMode: InboundTakeoverMode.systemProxy,
+          ),
+        );
+        await _repository!.save(effectiveLoaded);
+      }
+      await WindowsDesktopBridge.setCloseToTray(
+        effectiveLoaded.settings.closeToTray,
+      );
+      await _syncWindowsAcrylic(effectiveLoaded.settings);
       _attachWindowsDesktopEvents();
     }
 
     state = state.copyWith(
-      data: loaded,
+      data: effectiveLoaded,
       initialized: true,
       connectionState: initialVpnState,
       androidLibboxAvailable: libboxOk,
@@ -224,6 +238,19 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (shouldAutoConnect) {
       unawaited(connect());
     }
+  }
+
+  Future<void> _syncWindowsAcrylic(AppSettings settings) async {
+    if (!Platform.isWindows) return;
+    final darkMode = switch (settings.themePreference) {
+      ThemePreference.system => -1,
+      ThemePreference.light => 0,
+      ThemePreference.dark => 1,
+    };
+    await WindowsDesktopBridge.setWindowAcrylic(
+      enabled: settings.liquidGlassEnabled,
+      darkMode: darkMode,
+    );
   }
 
   void _attachWindowsDesktopEvents() {
@@ -1166,12 +1193,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> updateSettings(AppSettings settings) async {
-    final engineChanged = settings.activeCore != state.data.settings.activeCore;
-    final closeTrayChanged =
-        settings.closeToTray != state.data.settings.closeToTray;
+    final prevSettings = state.data.settings;
+    final engineChanged = settings.activeCore != prevSettings.activeCore;
+    final closeTrayChanged = settings.closeToTray != prevSettings.closeToTray;
+    final acrylicChanged =
+        settings.liquidGlassEnabled != prevSettings.liquidGlassEnabled ||
+            settings.themePreference != prevSettings.themePreference;
     await _persist(state.data.copyWith(settings: settings));
-    if (Platform.isWindows && closeTrayChanged) {
-      await WindowsDesktopBridge.setCloseToTray(settings.closeToTray);
+    if (Platform.isWindows) {
+      if (closeTrayChanged) {
+        await WindowsDesktopBridge.setCloseToTray(settings.closeToTray);
+      }
+      if (acrylicChanged) {
+        await _syncWindowsAcrylic(settings);
+      }
     }
     _syncWindowsTray();
     if (engineChanged) {
@@ -1185,8 +1220,48 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> setTakeoverModeAndReconnectIfNeeded(
     InboundTakeoverMode mode,
   ) async {
-    if (state.data.settings.takeoverMode == mode) return;
+    final previousMode = state.data.settings.takeoverMode;
     final wasConnected = state.connectionState.isActive;
+
+    // On Windows, TUN virtual NIC (Wintun) requires Administrator privileges.
+    // Prompt Windows UAC elevation relaunch immediately upon selecting TUN!
+    if (Platform.isWindows &&
+        mode == InboundTakeoverMode.tun &&
+        WindowsDesktopBridge.isNativeAvailable) {
+      final isAdmin =
+          state.windowsIsAdmin || await WindowsDesktopBridge.isRunningAsAdmin();
+      if (!isAdmin) {
+        // Persist TUN mode first so the elevated process boots directly into TUN mode.
+        await updateSettings(state.data.settings.copyWith(takeoverMode: mode));
+        _appendLog(
+          CoreLogEntry(
+            timestamp: DateTime.now(),
+            level: 'warn',
+            message: 'TUN 虚拟网卡模式需要管理员权限，正在请求 Windows UAC 提权重启...',
+          ),
+        );
+        final relaunched = await WindowsDesktopBridge.relaunchAsAdmin(
+          args: wasConnected
+              ? '--elevated-relaunch --auto-connect'
+              : '--elevated-relaunch',
+        );
+        if (!relaunched) {
+          final fallback = previousMode == InboundTakeoverMode.tun
+              ? InboundTakeoverMode.systemProxy
+              : previousMode;
+          await updateSettings(
+            state.data.settings.copyWith(takeoverMode: fallback),
+          );
+          state = state.copyWith(
+            lastError:
+                'TUN 虚拟网卡需要管理员权限，已取消 UAC 授权并恢复为「${fallback.shortLabel}」',
+          );
+        }
+        return;
+      }
+    }
+
+    if (previousMode == mode) return;
     await updateSettings(state.data.settings.copyWith(takeoverMode: mode));
     if (wasConnected) {
       await disconnect();
