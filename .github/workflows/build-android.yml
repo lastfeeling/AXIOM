@@ -1,8 +1,6 @@
 name: Build Android APK
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -14,13 +12,13 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Mifan
-        uses: actions/checkout@v4
+      - name: Free disk space on ubuntu-latest
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
+      - name: Checkout AXIOM
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -33,21 +31,38 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/libbox.aar
-          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v2
+          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v3
+
+      - name: Clone sing-box for libbox build
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+
+      - name: Set up Go matching sing-box/go.mod
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'sing-box-tmp/go.mod'
 
       - name: Build libbox.aar if cache miss
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git /tmp/sing-box
           NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK_DIR" ]; then
+            SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+            yes | "$SDKMGR" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
           export ANDROID_NDK_HOME="$NDK_DIR"
-          echo "Using NDK: $ANDROID_NDK_HOME"
-          cd /tmp/sing-box
+          cd sing-box-tmp
           make lib_install
           gomobile init
           go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          cd "$GITHUB_WORKSPACE"
+          rm -rf sing-box-tmp
+          go clean -cache -modcache || true
 
       - name: Download curated MetaCubeX .srs rulesets
         run: |
@@ -60,9 +75,10 @@ jobs:
             curl -fL -o "assets/rulesets/geoip-${name}.srs" "${BASE}/geoip/${name}.srs"
           done
 
-      - name: Setup Flutter
+      - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.1'
           channel: 'stable'
           cache: true
 
@@ -72,7 +88,7 @@ jobs:
           flutter analyze --no-fatal-infos
           flutter test
 
-      - name: Build release split APKs (arm64-v8a, x86_64) & universal APK
+      - name: Build release split APKs (arm64-v8a) & universal APK
         run: |
           flutter build apk --release --split-per-abi
           flutter build apk --release
@@ -80,5 +96,5 @@ jobs:
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: mifan-android-apks
+          name: axiom-android-apks
           path: build/app/outputs/flutter-apk/*.apk

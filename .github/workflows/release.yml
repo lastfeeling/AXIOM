@@ -1,0 +1,274 @@
+name: Release AXIOM (Android & Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.5). Leave blank to auto-read from pubspec.yaml'
+        required: false
+        default: ''
+      sing_box_version:
+        description: 'sing-box version (without leading v)'
+        required: false
+        default: '1.14.6'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sing_box_version: ${{ steps.meta.outputs.sing_box_version }}
+    steps:
+      - name: Checkout AXIOM
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag & version
+        id: meta
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+            TAG="v${VER}"
+          fi
+          VERSION="${TAG#v}"
+          SB_VER="${{ github.event.inputs.sing_box_version || '1.14.6' }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "sing_box_version=${SB_VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Release: tag=${TAG}, version=${VERSION}, sing-box=v${SB_VER}"
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space on ubuntu-latest
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Checkout AXIOM
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache libbox.aar
+        id: cache-libbox
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/libbox.aar
+          key: libbox-android-v${{ needs.prepare.outputs.sing_box_version }}-v3
+
+      - name: Clone sing-box for Go version & libbox build
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "v${{ needs.prepare.outputs.sing_box_version }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+
+      - name: Set up Go matching sing-box/go.mod
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'sing-box-tmp/go.mod'
+
+      - name: Build libbox.aar if cache miss
+        if: steps.cache-libbox.outputs.cache-hit != 'true'
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK_DIR" ]; then
+            SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+            yes | "$SDKMGR" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          echo "Using NDK: $ANDROID_NDK_HOME"
+          cd sing-box-tmp
+          make lib_install
+          gomobile init
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
+          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+          cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          cd "$GITHUB_WORKSPACE"
+          rm -rf sing-box-tmp
+          go clean -cache -modcache || true
+          df -h
+
+      - name: Download curated MetaCubeX .srs rulesets
+        run: |
+          mkdir -p assets/rulesets
+          BASE="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
+          for name in category-ads-all category-ai-!cn openai anthropic telegram youtube netflix disney spotify tiktok github google microsoft apple steam bilibili cn geolocation-!cn; do
+            curl -fL -o "assets/rulesets/geosite-${name}.srs" "${BASE}/geosite/${name}.srs"
+          done
+          for name in cn telegram; do
+            curl -fL -o "assets/rulesets/geoip-${name}.srs" "${BASE}/geoip/${name}.srs"
+          done
+
+      - name: Setup Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & verify tests
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Android Release APKs (arm64-v8a & universal)
+        run: |
+          flutter build apk --release --split-per-abi
+          flutter build apk --release
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p release-android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release-android/AXIOM-${TAG}-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-universal.apk"
+          ls -lh release-android/
+
+      - name: Upload Android Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-android/*.apk
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout AXIOM
+        uses: actions/checkout@v4
+
+      - name: Fetch sing-box.exe & 20 .srs rulesets
+        shell: pwsh
+        run: |
+          ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ needs.prepare.outputs.sing_box_version }}"
+
+      - name: Setup Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & verify tests
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build AXIOM Windows x64 Release
+        shell: pwsh
+        run: |
+          flutter build windows --release
+          $rel = "build/windows/x64/runner/Release"
+          Copy-Item "tools/sing-box/sing-box.exe" "$rel/sing-box.exe" -Force
+          New-Item -ItemType Directory -Path "$rel/cores" -Force | Out-Null
+          Set-Content -Path "$rel/cores/README.txt" -Value "Drop optional mihomo.exe or xray.exe into this folder to unlock additional cores in AXIOM Settings." -Encoding UTF8
+
+      - name: Package Portable ZIP & Inno Setup Installer EXE
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.prepare.outputs.tag }}"
+          $ver = "${{ needs.prepare.outputs.version }}"
+          New-Item -ItemType Directory -Path "release-windows" -Force | Out-Null
+
+          # 1. Portable ZIP
+          $zipPath = "release-windows/AXIOM-$tag-windows-x64-portable.zip"
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zipPath -Force
+
+          # 2. One-click Installer EXE via Inno Setup (preinstalled on windows-latest)
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+          if ($iscc) {
+            $srcAbs = (Resolve-Path "build/windows/x64/runner/Release").Path
+            $outAbs = (Resolve-Path "release-windows").Path
+            & $iscc "/DMyAppVersion=$ver" "/DSourceDir=$srcAbs" "/DOutputDir=$outAbs" "/DOutputBaseFilename=AXIOM-$tag-windows-x64-setup" "windows/installer/axiom_setup.iss"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Warning "ISCC.exe not found; skipping setup.exe packaging"
+          }
+
+          Get-ChildItem "release-windows" | Select-Object Name, Length
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-windows/*
+
+  publish-release:
+    needs: [prepare, build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout AXIOM
+        uses: actions/checkout@v4
+
+      - name: Download Android Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: dist-release
+
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist-release
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist-release
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release with Installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SB_VER: ${{ needs.prepare.outputs.sing_box_version }}
+        run: |
+          cat > release_notes.md <<EOF
+          ## AXIOM ${TAG}
+
+          跨平台液态玻璃（Liquid Glass）全能代理客户端，内置 \`sing-box v${SB_VER}\` 内核与 20 份精选 MetaCubeX 分流规则集（\`.srs\`）。
+
+          ### 安装包说明
+          - **Windows 安装向导（推荐）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击一键安装，支持覆盖升级与桌面/开始菜单快捷方式
+          - **Windows 绿色便携版**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 解压后直接运行 \`AXIOM.exe\`
+          - **Android 手机版（推荐）**：\`AXIOM-${TAG}-android-arm64.apk\` — 适配绝大多数现代安卓手机（ARM64），内置 \`libbox.aar\`
+          - **Android 通用版**：\`AXIOM-${TAG}-android-universal.apk\` — 包含全部 CPU 架构
+          - **完整性校验**：\`SHA256SUMS.txt\`
+
+          ### 核心特性
+          - **Windows 桌面端**：原生 Windows 11 亚克力毛玻璃（DWM Acrylic）+ 多层极光折射、系统托盘控制、WinINet 系统代理与异常残留清理、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\`、开机自启与无黑框隐藏内核。
+          - **Android 移动端**：Impeller GPU 光学折射透明水滴底栏、离线查看与切换完整配置档策略组/分流规则、未连接真延迟测速（HTTP 204）、Telegram 专有分流与前台常驻通知栏实时网速显示。
+          - **通用多内核架构**：支持 VLESS (Reality/Vision)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、SOCKS5、HTTP 与链式代理，桌面端支持放入 \`cores/mihomo.exe\` 或 \`cores/xray.exe\` 扩展内核。
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-release/* --clobber
+            gh release edit "${TAG}" --title "AXIOM ${TAG}" --notes-file release_notes.md
+          else
+            gh release create "${TAG}" dist-release/* \
+              --title "AXIOM ${TAG}" \
+              --notes-file release_notes.md \
+              --target "${{ github.sha }}"
+          fi
