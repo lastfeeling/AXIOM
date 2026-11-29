@@ -1,15 +1,29 @@
-import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-/// Multi-layered atmospheric canvas for AXIOM Liquid Glass.
-/// Wrapped in a `RepaintBoundary` so the Aurora light field is rasterized once and
-/// cached on GPU with ZERO per-frame repaint cost during scrolling or animations.
-/// On Windows, uses a translucent base wash so real native Windows 11/10 DWM Desktop
-/// Acrylic shines through cleanly.
-class LiquidGlassBackdrop extends StatelessWidget {
+class _LiquidMeshShaderCache {
+  static ui.FragmentProgram? program;
+  static Future<ui.FragmentProgram?>? _loading;
+
+  static Future<ui.FragmentProgram?> load() {
+    if (program != null) return Future.value(program);
+    _loading ??= ui.FragmentProgram.fromAsset('shaders/liquid_mesh.frag')
+        .then<ui.FragmentProgram?>((p) {
+      program = p;
+      return p;
+    }).catchError((Object _) => null);
+    return _loading!;
+  }
+}
+
+/// Airy, luminous mesh backdrop ported 1:1 from `扫书` (`LiquidMeshBackdrop` in `LiquidGlass.kt` + `Theme.kt`).
+/// Rendered via a TPDF-dithered GPU `FragmentShader` inside a `RepaintBoundary` so there are:
+/// - ZERO 8-bit concentric color-banding rings on Windows & Android monitors,
+/// - ZERO muddy grey DWM washout on Windows,
+/// - ZERO per-frame repaint cost while scrolling at 120Hz.
+class LiquidGlassBackdrop extends StatefulWidget {
   const LiquidGlassBackdrop({
     super.key,
     required this.enabled,
@@ -20,162 +34,184 @@ class LiquidGlassBackdrop extends StatelessWidget {
   final Widget child;
 
   @override
+  State<LiquidGlassBackdrop> createState() => _LiquidGlassBackdropState();
+}
+
+class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop> {
+  ui.FragmentShader? _meshShader;
+
+  @override
+  void initState() {
+    super.initState();
+    _LiquidMeshShaderCache.load().then((prog) {
+      if (mounted && prog != null) {
+        setState(() {
+          _meshShader = prog.fragmentShader();
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _meshShader?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!enabled) {
+    if (!widget.enabled) {
       return ColoredBox(
         color: Theme.of(context).scaffoldBackgroundColor,
-        child: child,
+        child: widget.child,
       );
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isDesktopTranslucent = Platform.isWindows;
-    final baseAlpha = isDesktopTranslucent ? (isDark ? 0.50 : 0.40) : 1.0;
+    final scheme = Theme.of(context).colorScheme;
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Cached static Aurora backdrop layer (zero frame-drop overhead during scroll!)
         RepaintBoundary(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth.isFinite
-                  ? constraints.maxWidth
-                  : 1080.0;
-              final h = constraints.maxHeight.isFinite
-                  ? constraints.maxHeight
-                  : 760.0;
-              final orbBase = math.max(math.min(w, h) * 0.68, 340.0);
-
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: isDark
-                            ? [
-                                const Color(0xFF090E1A)
-                                    .withValues(alpha: baseAlpha),
-                                const Color(0xFF0E1628)
-                                    .withValues(alpha: baseAlpha),
-                                const Color(0xFF0B1020)
-                                    .withValues(alpha: baseAlpha),
-                              ]
-                            : [
-                                const Color(0xFFF4F8FF)
-                                    .withValues(alpha: baseAlpha),
-                                const Color(0xFFEDF3FE)
-                                    .withValues(alpha: baseAlpha),
-                                const Color(0xFFF3F0FF)
-                                    .withValues(alpha: baseAlpha),
-                              ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: -orbBase * 0.24,
-                    left: -orbBase * 0.16,
-                    child: _AmbientOrb(
-                      size: orbBase * 0.95,
-                      color: isDark
-                          ? const Color(0xFF06B6D4).withValues(alpha: 0.26)
-                          : const Color(0xFF38BDF8).withValues(alpha: 0.30),
-                    ),
-                  ),
-                  Positioned(
-                    top: -orbBase * 0.22,
-                    right: -orbBase * 0.14,
-                    child: _AmbientOrb(
-                      size: orbBase * 1.05,
-                      color: isDark
-                          ? const Color(0xFF2563EB).withValues(alpha: 0.30)
-                          : const Color(0xFF3B82F6).withValues(alpha: 0.30),
-                    ),
-                  ),
-                  Positioned(
-                    top: h * 0.26,
-                    left: w * 0.04,
-                    child: _AmbientOrb(
-                      size: orbBase * 0.88,
-                      color: isDark
-                          ? const Color(0xFF7C3AED).withValues(alpha: 0.23)
-                          : const Color(0xFF8B5CF6).withValues(alpha: 0.24),
-                    ),
-                  ),
-                  Positioned(
-                    top: h * 0.34,
-                    right: w * 0.08,
-                    child: _AmbientOrb(
-                      size: orbBase * 0.86,
-                      color: isDark
-                          ? const Color(0xFF0EA5E9).withValues(alpha: 0.22)
-                          : const Color(0xFF22D3EE).withValues(alpha: 0.24),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: -orbBase * 0.26,
-                    left: w * 0.28,
-                    child: _AmbientOrb(
-                      size: orbBase * 0.94,
-                      color: isDark
-                          ? const Color(0xFF4F46E5).withValues(alpha: 0.24)
-                          : const Color(0xFF6366F1).withValues(alpha: 0.23),
-                    ),
-                  ),
-                ],
-              );
-            },
+          child: CustomPaint(
+            painter: _SaoshuLiquidMeshPainter(
+              isDark: isDark,
+              primary: scheme.primary,
+              tertiary: scheme.tertiary,
+              meshShader: _meshShader,
+            ),
+            child: const SizedBox.expand(),
           ),
         ),
-        child,
+        widget.child,
       ],
     );
   }
 }
 
-class _AmbientOrb extends StatelessWidget {
-  const _AmbientOrb({required this.size, required this.color});
-  final double size;
-  final Color color;
+class _SaoshuLiquidMeshPainter extends CustomPainter {
+  const _SaoshuLiquidMeshPainter({
+    required this.isDark,
+    required this.primary,
+    required this.tertiary,
+    required this.meshShader,
+  });
+
+  final bool isDark;
+  final Color primary;
+  final Color tertiary;
+  final ui.FragmentShader? meshShader;
 
   @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              stops: const [0.0, 0.55, 1.0],
-              colors: [
-                color,
-                color.withValues(alpha: color.a * 0.45),
-                color.withValues(alpha: 0.0),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final shader = meshShader;
+    if (shader != null) {
+      shader
+        ..setFloat(0, size.width)
+        ..setFloat(1, size.height)
+        ..setFloat(2, isDark ? 1.0 : 0.0);
+      canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
+      return;
+    }
+
+    final w = size.width;
+    final h = size.height;
+    final maxSide = math.max(w, h);
+
+    // Clean airy glacier-porcelain (Light #EEF3FC) or deep sapphire-obsidian (Dark #080D1A) from 扫书 Theme.kt
+    final baseColor =
+        isDark ? const Color(0xFF080D1A) : const Color(0xFFEEF3FC);
+    canvas.drawRect(Offset.zero & size, Paint()..color = baseColor);
+
+    void drawOrb({
+      required Offset center,
+      required double radius,
+      required Color innerColor,
+      required Color midColor,
+    }) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      final paint = Paint()
+        ..isAntiAlias = true
+        ..shader = RadialGradient(
+          colors: [
+            innerColor,
+            midColor,
+            midColor.withValues(alpha: (midColor.a * 0.30).clamp(0.0, 1.0)),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.36, 0.72, 1.0],
+        ).createShader(rect);
+      canvas.drawCircle(center, radius, paint);
+    }
+
+    if (isDark) {
+      // 1. Deep sapphire top-left luminous orb
+      drawOrb(
+        center: Offset(w * 0.15, h * 0.12),
+        radius: maxSide * 0.76,
+        innerColor: primary.withValues(alpha: 0.28),
+        midColor: const Color(0xFF1A3A8F).withValues(alpha: 0.14),
+      );
+      // 2. Soft cyan-teal mid-right glow
+      drawOrb(
+        center: Offset(w * 0.88, h * 0.42),
+        radius: maxSide * 0.68,
+        innerColor: const Color(0xFF00C2FF).withValues(alpha: 0.18),
+        midColor: const Color(0xFF0D4E7A).withValues(alpha: 0.08),
+      );
+      // 3. Warm amethyst lower-left orb
+      drawOrb(
+        center: Offset(w * 0.22, h * 0.84),
+        radius: maxSide * 0.72,
+        innerColor: const Color(0xFF8B5CF6).withValues(alpha: 0.20),
+        midColor: tertiary.withValues(alpha: 0.08),
+      );
+    } else {
+      // 1. Airy glacier-blue top-left orb (扫书 exact palette)
+      drawOrb(
+        center: Offset(w * 0.12, h * 0.08),
+        radius: maxSide * 0.80,
+        innerColor: const Color(0xFF2F6BFF).withValues(alpha: 0.22),
+        midColor: const Color(0xFF93C5FD).withValues(alpha: 0.14),
+      );
+      // 2. Iridescent aqua-lavender mid-right orb
+      drawOrb(
+        center: Offset(w * 0.90, h * 0.40),
+        radius: maxSide * 0.72,
+        innerColor: const Color(0xFF38BDF8).withValues(alpha: 0.18),
+        midColor: const Color(0xFFC4B5FD).withValues(alpha: 0.14),
+      );
+      // 3. Soft rose-pearl bottom-left orb
+      drawOrb(
+        center: Offset(w * 0.18, h * 0.86),
+        radius: maxSide * 0.76,
+        innerColor: const Color(0xFFFDA4AF).withValues(alpha: 0.18),
+        midColor: const Color(0xFFA5B4FC).withValues(alpha: 0.12),
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(covariant _SaoshuLiquidMeshPainter oldDelegate) =>
+      oldDelegate.isDark != isDark ||
+      oldDelegate.primary != primary ||
+      oldDelegate.tertiary != tertiary ||
+      oldDelegate.meshShader != meshShader;
 }
 
-/// Smooth 120Hz Crystal Liquid Glass card modeled after `compose-liquid-glass-nav-bar`:
-/// - Single luminous crystal-glass gradient + curved top meniscus sheen + diagonal Fresnel border.
-/// - By default avoids spawning expensive per-item `BackdropFilter` blur passes inside scrolling
-///   lists (eliminating scroll stutter and GPU frame drops on mobile & Windows!), while allowing
-///   opt-in `enableBackdropBlur: true` for isolated floating chrome surfaces.
+/// Pure, airy, shadow-free translucent Liquid Glass card modeled after `扫书` (`LiquidGlassCard`):
+/// - ZERO `BoxShadow` behind the translucent body (eliminates all muddy dark grey shadow bleed!).
+/// - ZERO inner plastic gloss bar.
+/// - Clean translucent vertical crystal gradient + `1.1dp` `liquidSpecularBorderBrush` rim so the
+///   glacier-blue / aqua-lavender / rose-pearl backdrop shines cleanly through every card!
 class LiquidGlassCard extends StatelessWidget {
   const LiquidGlassCard({
     super.key,
     required this.liquidGlass,
     required this.child,
-    this.borderRadius = 20,
+    this.borderRadius = 22,
     this.padding,
     this.margin,
     this.blurSigma = 22,
@@ -218,15 +254,6 @@ class LiquidGlassCard extends StatelessWidget {
                 : scheme.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.8),
             width: highlighted ? 1.4 : 1.0,
           ),
-          boxShadow: isDark
-              ? null
-              : [
-                  BoxShadow(
-                    color: const Color(0xFF0F172A).withValues(alpha: 0.04),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
         ),
         child: Material(
           color: Colors.transparent,
@@ -267,7 +294,7 @@ class LiquidGlassCard extends StatelessWidget {
     );
 
     final glassSurface = CustomPaint(
-      painter: _CrystalCardGlassPainter(
+      painter: _SaoshuGlassCardPainter(
         radius: borderRadius,
         isDark: isDark,
         highlighted: highlighted,
@@ -281,7 +308,7 @@ class LiquidGlassCard extends StatelessWidget {
         ? ClipRRect(
             borderRadius: radius,
             child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+              filter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
               child: glassSurface,
             ),
           )
@@ -290,31 +317,13 @@ class LiquidGlassCard extends StatelessWidget {
             child: glassSurface,
           );
 
-    return Container(
-      margin: margin,
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: highlighted
-                ? scheme.primary.withValues(alpha: isDark ? 0.20 : 0.13)
-                : (isDark
-                    ? Colors.black.withValues(alpha: 0.28)
-                    : const Color(0xFF1E3A5F).withValues(alpha: 0.065)),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: cardBody,
-    );
+    if (margin == null) return cardBody;
+    return Padding(padding: margin!, child: cardBody);
   }
 }
 
-/// Paints the crystal-glass gradient, curved top sheen, and diagonal Fresnel border
-/// in a single lightweight GPU pass with zero extra widget allocations.
-class _CrystalCardGlassPainter extends CustomPainter {
-  const _CrystalCardGlassPainter({
+class _SaoshuGlassCardPainter extends CustomPainter {
+  const _SaoshuGlassCardPainter({
     required this.radius,
     required this.isDark,
     required this.highlighted,
@@ -334,78 +343,76 @@ class _CrystalCardGlassPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
 
-    // 1. Translucent crystal glass vertical fill
-    final topColor = highlighted
-        ? primary.withValues(alpha: isDark ? 0.26 : 0.16)
-        : (tintColor ??
-            (isDark
-                ? const Color(0xFF1A253B).withValues(alpha: 0.56)
-                : Colors.white.withValues(alpha: 0.64)));
-    final botColor = highlighted
-        ? primary.withValues(alpha: isDark ? 0.12 : 0.07)
-        : (tintColor?.withValues(alpha: 0.42) ??
-            (isDark
-                ? const Color(0xFF101828).withValues(alpha: 0.44)
-                : const Color(0xFFF0F6FF).withValues(alpha: 0.46)));
+    // 1. Pure crystal-translucent vertical fill (modeled on 扫书: luminous sky-white top, airy see-through bottom, ZERO dark mud!)
+    final Color topColor;
+    final Color botColor;
+    if (highlighted) {
+      topColor = isDark
+          ? primary.withValues(alpha: 0.22)
+          : const Color(0xFFF2F7FF).withValues(alpha: 0.64);
+      botColor = isDark
+          ? primary.withValues(alpha: 0.06)
+          : primary.withValues(alpha: 0.11);
+    } else if (tintColor != null) {
+      topColor = isDark
+          ? tintColor!.withValues(alpha: 0.22)
+          : Colors.white.withValues(alpha: 0.58);
+      botColor = isDark
+          ? tintColor!.withValues(alpha: 0.07)
+          : tintColor!.withValues(alpha: 0.14);
+    } else if (isDark) {
+      topColor = Colors.white.withValues(alpha: 0.12);
+      botColor = Colors.white.withValues(alpha: 0.04);
+    } else {
+      topColor = Colors.white.withValues(alpha: 0.58);
+      botColor = Colors.white.withValues(alpha: 0.30);
+    }
 
     canvas.drawRRect(
       rrect,
       Paint()
         ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
           colors: [topColor, botColor],
         ).createShader(rect),
     );
 
-    // 2. Subtle top specular glass sheen
-    final sheenH = math.min(size.height * 0.36, 36.0);
-    if (sheenH > 4) {
-      final sheenRect = Rect.fromLTWH(1.5, 1.0, math.max(1.0, size.width - 3.0), sheenH);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(sheenRect, Radius.circular(math.max(4.0, radius - 1.5))),
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: isDark ? 0.11 : 0.46),
-              Colors.transparent,
-            ],
-          ).createShader(sheenRect),
-      );
+    // 2. Crisp 1.1dp `liquidSpecularBorderBrush` from 扫书
+    final List<Color> borderColors;
+    if (highlighted) {
+      borderColors = [
+        Colors.white.withValues(alpha: isDark ? 0.62 : 0.92),
+        primary.withValues(alpha: 0.48),
+        Colors.white.withValues(alpha: isDark ? 0.24 : 0.52),
+      ];
+    } else if (isDark) {
+      borderColors = [
+        Colors.white.withValues(alpha: 0.36),
+        Colors.white.withValues(alpha: 0.08),
+        const Color(0xFF7DD3FC).withValues(alpha: 0.20),
+      ];
+    } else {
+      borderColors = [
+        Colors.white.withValues(alpha: 0.95),
+        Colors.white.withValues(alpha: 0.42),
+        const Color(0xFF60A5FA).withValues(alpha: 0.26),
+      ];
     }
 
-    // 3. Crisp diagonal Fresnel specular rim border
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = highlighted ? 1.4 : 1.05
+      ..strokeWidth = highlighted ? 1.3 : 1.1
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: highlighted
-            ? [
-                primary.withValues(alpha: isDark ? 0.85 : 0.72),
-                Colors.white.withValues(alpha: isDark ? 0.40 : 0.85),
-                primary.withValues(alpha: isDark ? 0.65 : 0.52),
-              ]
-            : (isDark
-                ? [
-                    Colors.white.withValues(alpha: 0.30),
-                    const Color(0xFF93C5FD).withValues(alpha: 0.10),
-                    Colors.white.withValues(alpha: 0.18),
-                  ]
-                : [
-                    Colors.white.withValues(alpha: 0.96),
-                    const Color(0xFF60A5FA).withValues(alpha: 0.22),
-                    Colors.white.withValues(alpha: 0.82),
-                  ]),
+        colors: borderColors,
       ).createShader(rect);
     canvas.drawRRect(rrect.deflate(0.55), rimPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _CrystalCardGlassPainter oldDelegate) =>
+  bool shouldRepaint(covariant _SaoshuGlassCardPainter oldDelegate) =>
       oldDelegate.radius != radius ||
       oldDelegate.isDark != isDark ||
       oldDelegate.highlighted != highlighted ||

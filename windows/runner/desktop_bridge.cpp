@@ -17,22 +17,6 @@
 
 namespace {
 
-struct AccentPolicy {
-  int accent_state;
-  int accent_flags;
-  DWORD gradient_color;
-  int animation_id;
-};
-
-struct WindowCompositionAttribData {
-  int attrib;
-  PVOID pv_data;
-  SIZE_T cb_data;
-};
-
-using SetWindowCompositionAttributeFn =
-    BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
-
 constexpr const wchar_t kPersonalizeRegKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kAppsUseLightThemeValue[] = L"AppsUseLightTheme";
@@ -757,37 +741,13 @@ void DesktopBridge::ApplyWindowBackdropNative(HWND hwnd,
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark,
                         sizeof(use_dark));
 
-  MARGINS margins = acrylic_enabled ? MARGINS{-1, -1, -1, -1}
-                                    : MARGINS{0, 0, 0, 0};
+  MARGINS margins = {0, 0, 0, 0};
   DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-  // Windows 11 22H2+: DWMSBT_TRANSIENTWINDOW (3) = Desktop Acrylic blur,
-  // DWMSBT_DISABLE (1) = Solid surface.
-  int backdrop_type = acrylic_enabled ? 3 : 1;
-  HRESULT hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                                     &backdrop_type, sizeof(backdrop_type));
-
-  // Fallback for Windows 10 / older builds without DWMWA_SYSTEMBACKDROP_TYPE
-  if (FAILED(hr)) {
-    HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    if (user32 != nullptr) {
-      auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
-          reinterpret_cast<void*>(
-              GetProcAddress(user32, "SetWindowCompositionAttribute")));
-      if (set_wca != nullptr) {
-        AccentPolicy policy{};
-        policy.accent_state = acrylic_enabled ? 4 : 0;  // 4 = ACRYLICBLURBEHIND
-        policy.accent_flags = 2;
-        policy.gradient_color =
-            use_dark ? 0x99121826 : 0x88F4F8FF;  // AABBGGRR tint
-        WindowCompositionAttribData data{};
-        data.attrib = 19;  // WCA_ACCENT_POLICY
-        data.pv_data = &policy;
-        data.cb_data = sizeof(policy);
-        set_wca(hwnd, &data);
-      }
-    }
-  }
+  // Use DWMSBT_MAINWINDOW (2) for clean native Mica titlebar without grey Desktop Acrylic washout.
+  int backdrop_type = acrylic_enabled ? 2 : 1;
+  DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type,
+                        sizeof(backdrop_type));
 }
 
 bool DesktopBridge::IsAutoStartEnabledNative() {

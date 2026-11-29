@@ -293,9 +293,9 @@ void Win32Window::UpdateTheme(HWND const window) {
                           &enable_dark_mode, sizeof(enable_dark_mode));
   }
 
-  MARGINS margins = {-1, -1, -1, -1};
+  MARGINS margins = {0, 0, 0, 0};
   DwmExtendFrameIntoClientArea(window, &margins);
-  int backdrop_type = 3;  // DWMSBT_TRANSIENTWINDOW (Windows 11 Desktop Acrylic)
+  int backdrop_type = 2;  // DWMSBT_MAINWINDOW (Clean Windows 11 Mica titlebar, zero grey client mud)
   DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type,
                         sizeof(backdrop_type));
 }

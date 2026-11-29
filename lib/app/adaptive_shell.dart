@@ -181,16 +181,16 @@ class _DesktopSidebar extends ConsumerWidget {
       decoration: BoxDecoration(
         gradient: liquidGlass
             ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
                 colors: isDark
                     ? [
-                        const Color(0xFF131C30).withValues(alpha: 0.50),
-                        const Color(0xFF0D1424).withValues(alpha: 0.34),
+                        Colors.white.withValues(alpha: 0.10),
+                        Colors.white.withValues(alpha: 0.03),
                       ]
                     : [
-                        Colors.white.withValues(alpha: 0.46),
-                        Colors.white.withValues(alpha: 0.28),
+                        Colors.white.withValues(alpha: 0.40),
+                        Colors.white.withValues(alpha: 0.20),
                       ],
               )
             : null,
@@ -202,9 +202,9 @@ class _DesktopSidebar extends ConsumerWidget {
             color: liquidGlass
                 ? (isDark
                     ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.white.withValues(alpha: 0.85))
+                    : Colors.white.withValues(alpha: 0.82))
                 : scheme.outlineVariant.withValues(alpha: 0.5),
-            width: 1.1,
+            width: 1.0,
           ),
         ),
       ),
@@ -451,31 +451,24 @@ class _SidebarNavTile extends StatelessWidget {
           ? BoxDecoration(
               borderRadius: BorderRadius.circular(14),
               gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
                 colors: isDark
                     ? [
-                        scheme.primary.withValues(alpha: 0.26),
-                        scheme.primary.withValues(alpha: 0.12),
+                        scheme.primary.withValues(alpha: 0.24),
+                        scheme.primary.withValues(alpha: 0.10),
                       ]
                     : [
-                        Colors.white.withValues(alpha: 0.72),
-                        Colors.white.withValues(alpha: 0.44),
+                        Colors.white.withValues(alpha: 0.56),
+                        Colors.white.withValues(alpha: 0.30),
                       ],
               ),
               border: Border.all(
                 color: isDark
-                    ? scheme.primary.withValues(alpha: 0.55)
+                    ? scheme.primary.withValues(alpha: 0.48)
                     : Colors.white.withValues(alpha: 0.92),
                 width: 1.1,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.primary.withValues(alpha: isDark ? 0.18 : 0.10),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             )
           : null,
       child: Material(

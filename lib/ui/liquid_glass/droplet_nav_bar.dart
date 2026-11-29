@@ -463,72 +463,57 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                             child: SizedBox(
                               width: totalWidth,
                               height: _dockHeight,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  borderRadius: dockRadius,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: isDark
-                                          ? Colors.black.withValues(alpha: 0.48)
-                                          : const Color(0xFF1E3A5F)
-                                              .withValues(alpha: 0.14),
-                                      blurRadius: 20,
-                                      offset: const Offset(0, 7),
-                                    ),
-                                  ],
-                                ),
-                                child: ClipRRect(
-                                  borderRadius: dockRadius,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      // Layer 0: Floating 64dp frosted glass dock (separate from droplet shader!)
-                                      if (widget.liquidGlass)
-                                        BackdropFilter(
-                                          filter: ui.ImageFilter.blur(
-                                            sigmaX: 22,
-                                            sigmaY: 22,
-                                          ),
-                                          child: CustomPaint(
-                                            painter: _DockGlassSurfacePainter(
-                                              isDark: isDark,
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            borderRadius: dockRadius,
-                                            color: isDark
-                                                ? const Color(0xFF161F30)
-                                                : Colors.white,
-                                            border: Border.all(
-                                              color: scheme.outlineVariant
-                                                  .withValues(alpha: 0.7),
-                                            ),
+                              child: ClipRRect(
+                                borderRadius: dockRadius,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    // Layer 0: Pure shadow-free floating frosted glass dock!
+                                    if (widget.liquidGlass)
+                                      BackdropFilter(
+                                        filter: ui.ImageFilter.blur(
+                                          sigmaX: 24,
+                                          sigmaY: 24,
+                                        ),
+                                        child: CustomPaint(
+                                          painter: _DockGlassSurfacePainter(
+                                            isDark: isDark,
                                           ),
                                         ),
-
-                                      // Layer 1 (BEHIND icons): Single luminous crystal water droplet capsule
-                                      IgnorePointer(
-                                        child: CustomPaint(
-                                          painter: _CrystalDropletPainter(
-                                            centerX: dropCenterX,
-                                            centerY: dropCenterY,
-                                            halfW: dropHalfW,
-                                            halfH: dropHalfH,
-                                            pressProgress: pressProgress,
-                                            isDark: isDark,
-                                            liquidGlass: widget.liquidGlass,
-                                            accentColor: accentColor,
+                                      )
+                                    else
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          borderRadius: dockRadius,
+                                          color: isDark
+                                              ? const Color(0xFF161F30)
+                                              : Colors.white,
+                                          border: Border.all(
+                                            color: scheme.outlineVariant
+                                                .withValues(alpha: 0.7),
                                           ),
                                         ),
                                       ),
 
-                                      // Layer 2 (ABOVE droplet): Razor-sharp transparent icons + on-demand optical lens
-                                      iconRow,
-                                    ],
-                                  ),
+                                    // Layer 1 (BEHIND icons): Crystal-transparent water droplet capsule (zero shadow!)
+                                    IgnorePointer(
+                                      child: CustomPaint(
+                                        painter: _CrystalDropletPainter(
+                                          centerX: dropCenterX,
+                                          centerY: dropCenterY,
+                                          halfW: dropHalfW,
+                                          halfH: dropHalfH,
+                                          pressProgress: pressProgress,
+                                          isDark: isDark,
+                                          liquidGlass: widget.liquidGlass,
+                                          accentColor: accentColor,
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Layer 2 (ABOVE droplet): Razor-sharp transparent icons + on-demand optical lens
+                                    iconRow,
+                                  ],
                                 ),
                               ),
                             ),
@@ -547,7 +532,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
   }
 }
 
-/// Paints the frosted glass tint + diagonal specular rim border for Layer 0 (Dock Box).
+/// Paints the pure see-through frosted glass tint + `扫书` specular rim border for Layer 0 (Dock Box).
 class _DockGlassSurfacePainter extends CustomPainter {
   const _DockGlassSurfacePainter({required this.isDark});
 
@@ -558,33 +543,43 @@ class _DockGlassSurfacePainter extends CustomPainter {
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(32));
 
-    // Translucent frosted glass tint matching compose-liquid-glass-nav-bar
+    // Airy crystal-translucent overlay (ZERO dark shadow tint in both Light & Dark!)
     final bgPaint = Paint()
-      ..color = isDark
-          ? const Color(0xFF131926).withValues(alpha: 0.56)
-          : const Color(0xFFFAFAFC).withValues(alpha: 0.58);
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: isDark
+            ? [
+                Colors.white.withValues(alpha: 0.14),
+                Colors.white.withValues(alpha: 0.05),
+              ]
+            : [
+                Colors.white.withValues(alpha: 0.44),
+                Colors.white.withValues(alpha: 0.24),
+              ],
+      ).createShader(rect);
     canvas.drawRRect(rrect, bgPaint);
 
-    // 1.0dp diagonal specular rim border
+    // 1.2dp diagonal specular rim border from 扫书
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
+      ..strokeWidth = 1.2
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: isDark
             ? [
-                Colors.white.withValues(alpha: 0.42),
+                Colors.white.withValues(alpha: 0.40),
                 Colors.white.withValues(alpha: 0.10),
-                Colors.white.withValues(alpha: 0.28),
+                const Color(0xFF7DD3FC).withValues(alpha: 0.22),
               ]
             : [
-                Colors.white.withValues(alpha: 0.95),
-                Colors.white.withValues(alpha: 0.38),
-                Colors.white.withValues(alpha: 0.82),
+                Colors.white.withValues(alpha: 0.96),
+                Colors.white.withValues(alpha: 0.42),
+                const Color(0xFF60A5FA).withValues(alpha: 0.28),
               ],
       ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(0.5), rimPaint);
+    canvas.drawRRect(rrect.deflate(0.6), rimPaint);
   }
 
   @override
@@ -592,9 +587,8 @@ class _DockGlassSurfacePainter extends CustomPainter {
       oldDelegate.isDark != isDark;
 }
 
-/// Single-layer luminous crystal water-droplet capsule drawn strictly BEHIND the icon row
-/// (exact 1:1 port of Layer 1 Canvas in `LiquidGlassDropletNavBar.kt`: zero dark overlap,
-/// crisp top sheen, and diagonal Fresnel crystalline stroke).
+/// Crystal-transparent water-droplet capsule drawn strictly BEHIND the icon row
+/// (zero shadow, genuine see-through water clarity, crisp top meniscus arc & 45° Fresnel stroke).
 class _CrystalDropletPainter extends CustomPainter {
   const _CrystalDropletPainter({
     required this.centerX,
@@ -634,27 +628,27 @@ class _CrystalDropletPainter extends CustomPainter {
       return;
     }
 
-    // 1. Single bright crystal glass vertical gradient
+    // 1. See-through crystal water vertical gradient (transparent enough to show blurred content beneath!)
     final bodyPaint = Paint()
       ..shader = ui.Gradient.linear(
         Offset(left, top),
         Offset(left, top + h),
         isDark
             ? [
-                Colors.white.withValues(alpha: 0.22 + 0.08 * pressProgress),
+                Colors.white.withValues(alpha: 0.18 + 0.07 * pressProgress),
                 const Color(0xFF93C5FD)
-                    .withValues(alpha: 0.11 + 0.05 * pressProgress),
+                    .withValues(alpha: 0.08 + 0.05 * pressProgress),
               ]
             : [
-                Colors.white.withValues(alpha: 0.88 + 0.08 * pressProgress),
+                Colors.white.withValues(alpha: 0.52 + 0.10 * pressProgress),
                 const Color(0xFFEFF6FF)
-                    .withValues(alpha: 0.68 + 0.12 * pressProgress),
+                    .withValues(alpha: 0.26 + 0.08 * pressProgress),
               ],
       );
     canvas.drawRRect(rrect, bodyPaint);
 
-    // 2. Curved top meniscus specular sheen (44% height)
-    final sheenH = h * 0.44;
+    // 2. Delicate curved top meniscus specular arc
+    final sheenH = h * 0.42;
     final sheenW = math.max(1.0, w - 4.0);
     final sheenRect = Rect.fromLTWH(left + 2.0, top + 1.0, sheenW, sheenH);
     final sheenPaint = Paint()
@@ -662,7 +656,7 @@ class _CrystalDropletPainter extends CustomPainter {
         Offset(left, top),
         Offset(left, top + sheenH),
         [
-          Colors.white.withValues(alpha: isDark ? 0.20 : 0.58),
+          Colors.white.withValues(alpha: isDark ? 0.18 : 0.48),
           Colors.transparent,
         ],
       );
@@ -682,12 +676,12 @@ class _CrystalDropletPainter extends CustomPainter {
             ? [
                 Colors.white.withValues(alpha: 0.58),
                 const Color(0xFF93C5FD).withValues(alpha: 0.20),
-                Colors.white.withValues(alpha: 0.42),
+                Colors.white.withValues(alpha: 0.40),
               ]
             : [
                 Colors.white.withValues(alpha: 0.98),
-                const Color(0xFF60A5FA).withValues(alpha: 0.26),
-                Colors.white.withValues(alpha: 0.90),
+                const Color(0xFF60A5FA).withValues(alpha: 0.28),
+                Colors.white.withValues(alpha: 0.88),
               ],
         const [0.0, 0.5, 1.0],
       );

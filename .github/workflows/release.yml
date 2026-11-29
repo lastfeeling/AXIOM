@@ -258,9 +258,10 @@ jobs:
           - **完整性校验**：\`SHA256SUMS.txt\`
 
           ### 核心特性
-          - **Windows 桌面端**：原生 Windows 11 亚克力毛玻璃（DWM Acrylic）+ 多层极光折射、系统托盘控制、WinINet 系统代理与异常残留清理、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\`、开机自启与无黑框隐藏内核。
-          - **Android 移动端**：Impeller GPU 光学折射透明水滴底栏、离线查看与切换完整配置档策略组/分流规则、未连接真延迟测速（HTTP 204）、Telegram 专有分流与前台常驻通知栏实时网速显示。
-          - **通用多内核架构**：支持 VLESS (Reality/Vision)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、SOCKS5、HTTP 与链式代理，桌面端支持放入 \`cores/mihomo.exe\` 或 \`cores/xray.exe\` 扩展内核。
+          - **纯净无阴影通透液态玻璃（Liquid Glass）**：对齐极光水晶视觉体系，双端零底层暗影渗透、零色带防抖动柔和光晕、通透折射卡片与水滴光学底栏，支持一键切换省电纯色模式。
+          - **Windows 桌面端**：提供免安装桌面便携版（打开即用）与安装向导版，支持原生 Mica 标题栏、系统托盘控制、WinINet 系统代理防残留清理、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\` 与开机自启。
+          - **订阅防泄露与分组独立定时更新**：支持「仅在连接时更新订阅（防 IP 地址泄露）」开关，支持全局及按分组独立配置自动更新开关与自定义时间间隔。
+          - **Android 移动端 & 多内核架构**：Impeller GPU 按需水滴光学折射底栏、离线查看/预选完整配置档策略组与分流规则、真连接测速（HTTP 204），支持 VLESS (Reality/Vision)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、SOCKS5、HTTP 与链式代理。
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
