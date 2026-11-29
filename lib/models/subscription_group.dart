@@ -133,7 +133,10 @@ class SubscriptionGroup {
     this.rawFormat = RawProfileFormat.none,
     this.rawContent,
     this.selectedGroupOverrides = const {},
+    this.autoUpdateEnabled,
     this.autoUpdateHours = 24,
+    this.customAutoUpdateHours,
+    this.updateOnlyWhenConnected,
     this.lastUpdatedAt,
     this.trafficInfo,
     this.orderIndex = 0,
@@ -151,13 +154,38 @@ class SubscriptionGroup {
   /// `{ "🤖 AI服务": "美国-01", "🚀 节点选择": "日本-02" }`.
   final Map<String, String> selectedGroupOverrides;
 
+  /// Per-group override for automatic subscription updates (`null` = follow global setting).
+  final bool? autoUpdateEnabled;
+
+  /// Legacy interval field kept in sync with [customAutoUpdateHours] for JSON compatibility.
   final int autoUpdateHours;
+
+  /// Per-group custom update interval in hours (`null` = follow global default interval).
+  final int? customAutoUpdateHours;
+
+  /// Per-group override for "only update while connected (prevent IP leak)" (`null` = follow global).
+  final bool? updateOnlyWhenConnected;
+
   final DateTime? lastUpdatedAt;
   final SubscriptionTrafficInfo? trafficInfo;
   final int orderIndex;
 
   bool get isRemote => url != null && url!.trim().isNotEmpty;
   bool get isFullProfile => profileMode == ProfileMode.fullProfile;
+
+  bool get hasCustomUpdatePolicy =>
+      autoUpdateEnabled != null ||
+      customAutoUpdateHours != null ||
+      updateOnlyWhenConnected != null;
+
+  bool effectiveAutoUpdateEnabled({required bool globalDefault}) =>
+      autoUpdateEnabled ?? globalDefault;
+
+  int effectiveAutoUpdateHours({required int globalDefaultHours}) =>
+      (customAutoUpdateHours ?? globalDefaultHours).clamp(1, 720);
+
+  bool effectiveUpdateOnlyWhenConnected({required bool globalDefault}) =>
+      updateOnlyWhenConnected ?? globalDefault;
 
   SubscriptionGroup copyWith({
     String? id,
@@ -170,12 +198,21 @@ class SubscriptionGroup {
     String? rawContent,
     bool clearRawContent = false,
     Map<String, String>? selectedGroupOverrides,
+    bool? autoUpdateEnabled,
+    bool clearAutoUpdateEnabled = false,
     int? autoUpdateHours,
+    int? customAutoUpdateHours,
+    bool clearCustomAutoUpdateHours = false,
+    bool? updateOnlyWhenConnected,
+    bool clearUpdateOnlyWhenConnected = false,
     DateTime? lastUpdatedAt,
     SubscriptionTrafficInfo? trafficInfo,
     bool clearTrafficInfo = false,
     int? orderIndex,
   }) {
+    final nextCustomHours = clearCustomAutoUpdateHours
+        ? null
+        : (customAutoUpdateHours ?? this.customAutoUpdateHours);
     return SubscriptionGroup(
       id: id ?? this.id,
       name: name ?? this.name,
@@ -186,7 +223,14 @@ class SubscriptionGroup {
       rawContent: clearRawContent ? null : (rawContent ?? this.rawContent),
       selectedGroupOverrides:
           selectedGroupOverrides ?? this.selectedGroupOverrides,
-      autoUpdateHours: autoUpdateHours ?? this.autoUpdateHours,
+      autoUpdateEnabled: clearAutoUpdateEnabled
+          ? null
+          : (autoUpdateEnabled ?? this.autoUpdateEnabled),
+      autoUpdateHours: nextCustomHours ?? (autoUpdateHours ?? this.autoUpdateHours),
+      customAutoUpdateHours: nextCustomHours,
+      updateOnlyWhenConnected: clearUpdateOnlyWhenConnected
+          ? null
+          : (updateOnlyWhenConnected ?? this.updateOnlyWhenConnected),
       lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
       trafficInfo: clearTrafficInfo ? null : (trafficInfo ?? this.trafficInfo),
       orderIndex: orderIndex ?? this.orderIndex,
@@ -202,7 +246,10 @@ class SubscriptionGroup {
         'rawFormat': rawFormat.name,
         'rawContent': rawContent,
         'selectedGroupOverrides': selectedGroupOverrides,
+        'autoUpdateEnabled': autoUpdateEnabled,
         'autoUpdateHours': autoUpdateHours,
+        'customAutoUpdateHours': customAutoUpdateHours,
+        'updateOnlyWhenConnected': updateOnlyWhenConnected,
         'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
         'trafficInfo': trafficInfo?.toJson(),
         'orderIndex': orderIndex,
@@ -216,6 +263,7 @@ class SubscriptionGroup {
         overrides[entry.key.toString()] = entry.value.toString();
       }
     }
+    final customHours = (json['customAutoUpdateHours'] as num?)?.toInt();
     return SubscriptionGroup(
       id: json['id']?.toString() ?? 'default',
       name: json['name']?.toString() ?? '默认分组',
@@ -225,7 +273,15 @@ class SubscriptionGroup {
       rawFormat: RawProfileFormat.fromString(json['rawFormat']?.toString()),
       rawContent: json['rawContent']?.toString(),
       selectedGroupOverrides: overrides,
-      autoUpdateHours: (json['autoUpdateHours'] as num?)?.toInt() ?? 24,
+      autoUpdateEnabled: json['autoUpdateEnabled'] is bool
+          ? json['autoUpdateEnabled'] as bool
+          : null,
+      autoUpdateHours:
+          customHours ?? ((json['autoUpdateHours'] as num?)?.toInt() ?? 24),
+      customAutoUpdateHours: customHours?.clamp(1, 720),
+      updateOnlyWhenConnected: json['updateOnlyWhenConnected'] is bool
+          ? json['updateOnlyWhenConnected'] as bool
+          : null,
       lastUpdatedAt: json['lastUpdatedAt'] != null
           ? DateTime.tryParse(json['lastUpdatedAt'].toString())
           : null,

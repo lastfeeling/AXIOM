@@ -228,7 +228,7 @@ rules:
     expect(find.text('TUN 网卡'), findsAtLeastNWidgets(1));
   });
 
-  test('AppRepository persists liquidGlassEnabled and selectedGroupOverrides', () async {
+  test('AppRepository persists liquidGlassEnabled, selectedGroupOverrides, and per-group update policies', () async {
     final tmp = Directory.systemTemp.createTempSync('mifan_repo_test_');
     try {
       final repo = AppRepository(storageDir: tmp);
@@ -237,16 +237,37 @@ rules:
           SubscriptionGroup(
             id: 'g1',
             name: 'Full',
+            url: 'https://example.com/sub',
             profileMode: ProfileMode.fullProfile,
             selectedGroupOverrides: {'AI': 'US-01'},
+            autoUpdateEnabled: true,
+            customAutoUpdateHours: 6,
+            updateOnlyWhenConnected: true,
           ),
         ],
-        settings: const AppSettings(liquidGlassEnabled: false),
+        settings: const AppSettings(
+          liquidGlassEnabled: false,
+          updateSubOnlyWhenConnected: true,
+          autoUpdateSubscriptions: true,
+          autoUpdateIntervalHours: 12,
+        ),
       );
       await repo.save(snap);
       final restored = await repo.load();
       expect(restored.settings.liquidGlassEnabled, isFalse);
+      expect(restored.settings.updateSubOnlyWhenConnected, isTrue);
+      expect(restored.settings.autoUpdateSubscriptions, isTrue);
+      expect(restored.settings.autoUpdateIntervalHours, 12);
       expect(restored.groups.first.selectedGroupOverrides['AI'], 'US-01');
+      expect(restored.groups.first.autoUpdateEnabled, isTrue);
+      expect(restored.groups.first.customAutoUpdateHours, 6);
+      expect(restored.groups.first.updateOnlyWhenConnected, isTrue);
+      expect(
+        restored.groups.first.effectiveAutoUpdateHours(
+          globalDefaultHours: restored.settings.autoUpdateIntervalHours,
+        ),
+        6,
+      );
     } finally {
       tmp.deleteSync(recursive: true);
     }

@@ -100,6 +100,9 @@ class AppSettings {
     this.themePreference = ThemePreference.system,
     this.liquidGlassEnabled = true,
     this.closeToTray = true,
+    this.updateSubOnlyWhenConnected = false,
+    this.autoUpdateSubscriptions = false,
+    this.autoUpdateIntervalHours = 24,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.logLevel = 'info',
@@ -119,6 +122,9 @@ class AppSettings {
   final ThemePreference themePreference;
   final bool liquidGlassEnabled;
   final bool closeToTray;
+  final bool updateSubOnlyWhenConnected;
+  final bool autoUpdateSubscriptions;
+  final int autoUpdateIntervalHours;
   final String selectedGroupId;
   final String? selectedNodeId;
   final String logLevel;
@@ -138,6 +144,9 @@ class AppSettings {
     ThemePreference? themePreference,
     bool? liquidGlassEnabled,
     bool? closeToTray,
+    bool? updateSubOnlyWhenConnected,
+    bool? autoUpdateSubscriptions,
+    int? autoUpdateIntervalHours,
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
@@ -158,6 +167,12 @@ class AppSettings {
       themePreference: themePreference ?? this.themePreference,
       liquidGlassEnabled: liquidGlassEnabled ?? this.liquidGlassEnabled,
       closeToTray: closeToTray ?? this.closeToTray,
+      updateSubOnlyWhenConnected:
+          updateSubOnlyWhenConnected ?? this.updateSubOnlyWhenConnected,
+      autoUpdateSubscriptions:
+          autoUpdateSubscriptions ?? this.autoUpdateSubscriptions,
+      autoUpdateIntervalHours:
+          autoUpdateIntervalHours ?? this.autoUpdateIntervalHours,
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
@@ -180,6 +195,9 @@ class AppSettings {
         'themePreference': themePreference.name,
         'liquidGlassEnabled': liquidGlassEnabled,
         'closeToTray': closeToTray,
+        'updateSubOnlyWhenConnected': updateSubOnlyWhenConnected,
+        'autoUpdateSubscriptions': autoUpdateSubscriptions,
+        'autoUpdateIntervalHours': autoUpdateIntervalHours,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
         'logLevel': logLevel,
@@ -204,6 +222,11 @@ class AppSettings {
           ThemePreference.fromString(json['themePreference']?.toString()),
       liquidGlassEnabled: json['liquidGlassEnabled'] != false,
       closeToTray: json['closeToTray'] != false,
+      updateSubOnlyWhenConnected: json['updateSubOnlyWhenConnected'] == true,
+      autoUpdateSubscriptions: json['autoUpdateSubscriptions'] == true,
+      autoUpdateIntervalHours:
+          ((json['autoUpdateIntervalHours'] as num?)?.toInt() ?? 24)
+              .clamp(1, 720),
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
       logLevel: json['logLevel']?.toString() ?? 'info',

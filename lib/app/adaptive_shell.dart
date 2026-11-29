@@ -49,10 +49,10 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   ];
 
   static const _pages = <Widget>[
-    DashboardScreen(),
-    SubscriptionsScreen(embedded: true),
-    RoutingDnsScreen(),
-    SettingsScreen(),
+    RepaintBoundary(child: DashboardScreen()),
+    RepaintBoundary(child: SubscriptionsScreen(embedded: true)),
+    RepaintBoundary(child: RoutingDnsScreen()),
+    RepaintBoundary(child: SettingsScreen()),
   ];
 
   @override
@@ -417,11 +417,13 @@ class _DesktopSidebar extends ConsumerWidget {
       ),
     );
 
-    if (!liquidGlass) return sidebarContent;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
-        child: sidebarContent,
+    if (!liquidGlass) return RepaintBoundary(child: sidebarContent);
+    return RepaintBoundary(
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: sidebarContent,
+        ),
       ),
     );
   }

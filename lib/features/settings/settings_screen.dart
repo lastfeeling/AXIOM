@@ -60,7 +60,7 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Universal Multi-Core Proxy Engine · v1.0.0',
+                            'Universal Multi-Core Proxy Engine · v1.0.6',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
@@ -128,6 +128,100 @@ class SettingsScreen extends ConsumerWidget {
                           settings.copyWith(themePreference: s.first),
                         ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 1.5 Subscription Update Privacy & Auto-Update Defaults
+              LiquidGlassCard(
+                liquidGlass: liquidGlass,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.shield_outlined,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '订阅更新与防 IP 泄露',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '仅在连接时更新订阅（防 IP 地址泄露）',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        '开启后未连接代理时禁止更新，已连接时强制经本地代理隧道拉取，防止暴露真实 IP',
+                      ),
+                      value: settings.updateSubOnlyWhenConnected,
+                      onChanged: (v) => notifier.updateSettings(
+                        settings.copyWith(updateSubOnlyWhenConnected: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        '启用订阅自动更新（全局默认）',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        '定时检查并更新到期订阅；各分组可在「订阅 -> 编辑分组」中单独开关和设置时间',
+                      ),
+                      value: settings.autoUpdateSubscriptions,
+                      onChanged: (v) => notifier.updateSettings(
+                        settings.copyWith(autoUpdateSubscriptions: v),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('默认自动更新间隔'),
+                      subtitle: Text(
+                        '每 ${settings.autoUpdateIntervalHours} 小时（点击可输入自定义小时数）',
+                      ),
+                      trailing: const Icon(Icons.edit_outlined, size: 18),
+                      onTap: () => _editInt(
+                        context,
+                        title: '默认自动更新间隔 (1~720 小时)',
+                        initial: settings.autoUpdateIntervalHours,
+                        onSave: (v) => notifier.updateSettings(
+                          settings.copyWith(
+                            autoUpdateIntervalHours: v.clamp(1, 720),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final h in const [1, 6, 12, 24, 72, 168])
+                          ChoiceChip(
+                            label: Text(
+                              h >= 24 && h % 24 == 0
+                                  ? '${h ~/ 24} 天'
+                                  : '$h 小时',
+                            ),
+                            selected: settings.autoUpdateIntervalHours == h,
+                            onSelected: (_) => notifier.updateSettings(
+                              settings.copyWith(autoUpdateIntervalHours: h),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),

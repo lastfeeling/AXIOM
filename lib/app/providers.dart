@@ -178,6 +178,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
   StreamSubscription<({List<ActiveConnection> connections, int totalUp, int totalDown})>?
       _connSub;
   StreamSubscription<DesktopNativeEvent>? _desktopEventSub;
+  Timer? _autoUpdateTimer;
+  Timer? _startupAutoUpdateTimer;
+  Timer? _connectedAutoUpdateTimer;
 
   @override
   AppUiState build() {
@@ -234,9 +237,80 @@ class AppStateNotifier extends Notifier<AppUiState> {
       windowsAutoStart: winAutoStart,
     );
     _syncWindowsTray();
+    _startAutoUpdateScheduler();
 
     if (shouldAutoConnect) {
       unawaited(connect());
+    }
+  }
+
+  void _startAutoUpdateScheduler() {
+    _autoUpdateTimer?.cancel();
+    _startupAutoUpdateTimer?.cancel();
+    _autoUpdateTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => unawaited(_checkAutoUpdateSubscriptions()),
+    );
+    _startupAutoUpdateTimer = Timer(
+      const Duration(seconds: 8),
+      () => unawaited(_checkAutoUpdateSubscriptions()),
+    );
+  }
+
+  void _scheduleAutoUpdateOnConnected() {
+    _connectedAutoUpdateTimer?.cancel();
+    _connectedAutoUpdateTimer = Timer(
+      const Duration(seconds: 4),
+      () => unawaited(_checkAutoUpdateSubscriptions()),
+    );
+  }
+
+  Future<void> _checkAutoUpdateSubscriptions() async {
+    if (!state.initialized || state.isUpdatingSubscription) return;
+    final settings = state.data.settings;
+    final now = DateTime.now();
+    final remoteGroups =
+        state.data.groups.where((g) => g.isRemote).toList(growable: false);
+
+    for (final group in remoteGroups) {
+      final autoOn = group.effectiveAutoUpdateEnabled(
+        globalDefault: settings.autoUpdateSubscriptions,
+      );
+      if (!autoOn) continue;
+
+      final hours = group.effectiveAutoUpdateHours(
+        globalDefaultHours: settings.autoUpdateIntervalHours,
+      );
+      final due = group.lastUpdatedAt == null ||
+          now.difference(group.lastUpdatedAt!) >= Duration(hours: hours);
+      if (!due) continue;
+
+      final onlyConnected = group.effectiveUpdateOnlyWhenConnected(
+        globalDefault: settings.updateSubOnlyWhenConnected,
+      );
+      if (onlyConnected &&
+          state.connectionState != VpnConnectionState.connected) {
+        continue;
+      }
+
+      try {
+        final count = await refreshSubscription(group.id, isAuto: true);
+        _appendLog(
+          CoreLogEntry(
+            timestamp: DateTime.now(),
+            level: 'info',
+            message: '自动更新订阅「${group.name}」成功（每 ${hours}h），共 $count 个节点',
+          ),
+        );
+      } catch (e) {
+        _appendLog(
+          CoreLogEntry(
+            timestamp: DateTime.now(),
+            level: 'warn',
+            message: '自动更新订阅「${group.name}」失败: $e',
+          ),
+        );
+      }
     }
   }
 
@@ -429,6 +503,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
       _syncWindowsTray();
       unawaited(_attachTelemetryStreams());
+      _scheduleAutoUpdateOnConnected();
     } on WindowsUacRequiredException {
       _appendLog(
         CoreLogEntry(
@@ -828,7 +903,22 @@ class AppStateNotifier extends Notifier<AppUiState> {
     required String url,
     required String userAgent,
     required ProfileMode profileMode,
+    bool? autoUpdateEnabled,
+    int? customAutoUpdateHours,
+    bool? updateOnlyWhenConnected,
   }) async {
+    final settings = state.data.settings;
+    final requireConnected =
+        updateOnlyWhenConnected ?? settings.updateSubOnlyWhenConnected;
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+
+    // Prevent IP leak if anti-leak mode is active, disconnected, and user already has nodes to connect with.
+    if (requireConnected && !isConnected && state.data.nodes.isNotEmpty) {
+      throw StateError(
+        '已开启「仅在连接时更新（防 IP 地址泄露）」，请先连接代理后再拉取订阅',
+      );
+    }
+
     state = state.copyWith(isUpdatingSubscription: true, clearError: true);
     try {
       final groupId = generateId('sub');
@@ -836,6 +926,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         url: url,
         groupId: groupId,
         userAgent: userAgent,
+        localProxyPort: isConnected ? settings.mixedPort : null,
       );
 
       final effectiveName =
@@ -855,6 +946,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
         profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
         rawFormat: fetched.parsed.rawFormat,
         rawContent: useFull ? fetched.parsed.rawContent : null,
+        autoUpdateEnabled: autoUpdateEnabled,
+        autoUpdateHours: customAutoUpdateHours ?? settings.autoUpdateIntervalHours,
+        customAutoUpdateHours: customAutoUpdateHours,
+        updateOnlyWhenConnected: updateOnlyWhenConnected,
         lastUpdatedAt: DateTime.now(),
         trafficInfo: fetched.trafficInfo,
         orderIndex: state.data.groups.length,
@@ -883,9 +978,24 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
-  Future<int> refreshSubscription(String groupId) async {
+  Future<int> refreshSubscription(
+    String groupId, {
+    bool isAuto = false,
+  }) async {
     final group = state.data.groups.where((g) => g.id == groupId).firstOrNull;
     if (group == null || !group.isRemote) return 0;
+
+    final settings = state.data.settings;
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+    final requireConnected = group.effectiveUpdateOnlyWhenConnected(
+      globalDefault: settings.updateSubOnlyWhenConnected,
+    );
+    if (requireConnected && !isConnected) {
+      if (isAuto) return 0;
+      throw StateError(
+        '分组「${group.name}」已开启「仅在连接时更新（防 IP 地址泄露）」，请先连接代理后再更新',
+      );
+    }
 
     state = state.copyWith(isUpdatingSubscription: true, clearError: true);
     try {
@@ -893,6 +1003,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         url: group.url!,
         groupId: groupId,
         userAgent: group.userAgent,
+        localProxyPort: isConnected ? settings.mixedPort : null,
       );
 
       final useFull = group.profileMode == ProfileMode.fullProfile &&
@@ -1349,6 +1460,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void _cleanup() {
+    _autoUpdateTimer?.cancel();
+    _startupAutoUpdateTimer?.cancel();
+    _connectedAutoUpdateTimer?.cancel();
     _detachTelemetryStreams();
     _stateSub?.cancel();
     _bootstrapLogSub?.cancel();

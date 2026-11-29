@@ -1,7 +1,7 @@
 name: mifan
 description: "AXIOM - Universal Liquid Glass proxy client (sing-box multi-core, Android & Windows)"
 publish_to: 'none'
-version: 1.0.5+2005
+version: 1.0.6+2006
 
 environment:
   sdk: ^3.10.0

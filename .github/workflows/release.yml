@@ -251,8 +251,8 @@ jobs:
           跨平台液态玻璃（Liquid Glass）全能代理客户端，内置 \`sing-box v${SB_VER}\` 内核与 20 份精选 MetaCubeX 分流规则集（\`.srs\`）。
 
           ### 安装包说明
-          - **Windows 安装向导（推荐）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击一键安装，支持覆盖升级与桌面/开始菜单快捷方式
-          - **Windows 绿色便携版**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 解压后直接运行 \`AXIOM.exe\`
+          - **Windows 免安装桌面版（推荐，打开直接用）**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 无需安装，解压后双击 \`AXIOM.exe\` 直接使用
+          - **Windows 安装向导版（可选）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击安装并自动创建桌面/开始菜单快捷方式
           - **Android 手机版（推荐）**：\`AXIOM-${TAG}-android-arm64.apk\` — 适配绝大多数现代安卓手机（ARM64），内置 \`libbox.aar\`
           - **Android 通用版**：\`AXIOM-${TAG}-android-universal.apk\` — 包含全部 CPU 架构
           - **完整性校验**：\`SHA256SUMS.txt\`

@@ -1077,6 +1077,7 @@ class _HeroConnectionCard extends ConsumerWidget {
     return LiquidGlassCard(
       liquidGlass: liquidGlass,
       highlighted: isConnected,
+      enableBackdropBlur: true,
       borderRadius: 24,
       padding: const EdgeInsets.all(16),
       child: Row(
