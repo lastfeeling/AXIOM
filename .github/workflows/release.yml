@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.5). Leave blank to auto-read from pubspec.yaml'
+        description: 'Release tag (e.g. v1.0.12). Leave blank to auto-read from pubspec.yaml'
         required: false
         default: ''
       sing_box_version:
@@ -17,7 +17,6 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
 jobs:
   prepare:
@@ -30,8 +29,10 @@ jobs:
       - name: Checkout AXIOM
         uses: actions/checkout@v4
 
-      - name: Resolve release tag & version
+      - name: Resolve release tag & initialize GitHub Release
         id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
@@ -47,6 +48,35 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "sing_box_version=${SB_VER}" >> "$GITHUB_OUTPUT"
           echo "Resolved Release: tag=${TAG}, version=${VERSION}, sing-box=v${SB_VER}"
+
+          cat > release_notes.md <<EOF
+          ## AXIOM ${TAG}
+
+          跨平台液态玻璃（Liquid Glass）全能代理客户端，内置 \`sing-box v${SB_VER}\` 内核与 20 份精选 MetaCubeX 分流规则集（\`.srs\`）。
+
+          ### 安装包说明
+          - **Windows 免安装桌面版（推荐，打开直接用）**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 无需安装，解压后双击 \`AXIOM.exe\` 直接使用
+          - **Windows 安装向导版（可选）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击安装并自动创建桌面/开始菜单快捷方式
+          - **Android 手机精简版（推荐）**：\`AXIOM-${TAG}-android-arm64.apk\` — 仅含 ARM64 纯净架构，内置 \`libbox.aar\`，正式密钥签名支持无缝覆盖升级
+          - **Android 通用全架构版**：\`AXIOM-${TAG}-android-universal.apk\` — 包含全部 CPU 架构
+          - **完整性校验**：\`SHA256SUMS.txt\`
+
+          ### 核心特性
+          - **纯净无阴影通透液态玻璃（Liquid Glass）**：双端零底层暗影渗透、零色带防抖动柔和光晕、通透折射卡片与水滴光学底栏，支持一键切换省电纯色模式。
+          - **极致后台省电与零唤醒架构**：Android 端采用原生 \`libbox.CommandClient\` + 灭屏自动断流去重通知（灭屏 0 唤醒）；前后台生命周期自动挂起遥测连接、完整配置结构内存缓存、防丢数 \`.bak\` 双重原子存储。
+          - **Windows 桌面端**：提供免安装桌面便携版与安装向导版，支持原生 Mica 标题栏、系统托盘控制、关机/崩溃系统代理自动还原保护、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\` 与开机自启。
+          - **订阅防泄露与分组独立定时更新**：支持「仅在连接时更新订阅（防 IP 地址泄露）」开关，支持全局及按分组独立配置自动更新开关、自定义时间间隔与按延迟自动排序。
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "AXIOM ${TAG}" --notes-file release_notes.md
+          else
+            gh release create "${TAG}" \
+              --draft \
+              --title "AXIOM ${TAG}" \
+              --notes-file release_notes.md \
+              --target "${{ github.sha }}"
+          fi
 
   build-android:
     needs: prepare
@@ -147,26 +177,29 @@ jobs:
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=keystore/axiom-release.jks\n' \
             "$KS_PASS" "$KEY_PASS" "$KEY_ALIAS" > android/key.properties
 
-      - name: Build Android Release APKs (arm64-v8a & universal, unified versionCode & signature)
+      - name: Build & Upload Android Release APKs directly to GitHub Release (0 Actions Artifact usage)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p release-android
           flutter build apk --release --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-arm64.apk"
+
+          # Free Gradle daemon & build intermediates before second APK build so 7 GB runner RAM stays comfortable
+          (cd android && ./gradlew --stop) || true
+          rm -rf build/app/intermediates build/app/outputs
+
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "release-android/AXIOM-${TAG}-android-universal.apk"
+
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           "$APKSIGNER" verify --print-certs "release-android/AXIOM-${TAG}-android-arm64.apk" | tee cert_info.txt
           grep -qi "8bfcefb9eb0e439b33af19b05a39f2722ec263ca4ceda6ec26ee283dd4b952cd" cert_info.txt
           rm -f cert_info.txt
           ls -lh release-android/
 
-      - name: Upload Android Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-android
-          path: release-android/*.apk
-          retention-days: 1
+          gh release upload "${TAG}" release-android/*.apk --clobber
 
   build-windows:
     needs: prepare
@@ -202,8 +235,10 @@ jobs:
           New-Item -ItemType Directory -Path "$rel/cores" -Force | Out-Null
           Set-Content -Path "$rel/cores/README.txt" -Value "Drop optional mihomo.exe or xray.exe into this folder to unlock additional cores in AXIOM Settings." -Encoding UTF8
 
-      - name: Package Portable ZIP & Inno Setup Installer EXE
+      - name: Package & Upload Windows Release directly to GitHub Release (0 Actions Artifact usage)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ needs.prepare.outputs.tag }}"
           $ver = "${{ needs.prepare.outputs.version }}"
@@ -213,7 +248,7 @@ jobs:
           $zipPath = "release-windows/AXIOM-$tag-windows-x64-portable.zip"
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zipPath -Force
 
-          # 2. One-click Installer EXE via Inno Setup (preinstalled on windows-latest)
+          # 2. One-click Installer EXE via Inno Setup
           $iscc = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
@@ -230,81 +265,24 @@ jobs:
           }
 
           Get-ChildItem "release-windows" | Select-Object Name, Length
-
-      - name: Upload Windows Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-windows
-          path: release-windows/*
-          retention-days: 1
+          $files = (Get-ChildItem "release-windows" -File).FullName
+          & gh release upload $tag @files --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   publish-release:
     needs: [prepare, build-android, build-windows]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout AXIOM
-        uses: actions/checkout@v4
-
-      - name: Download Android Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: release-android
-          path: dist-release
-
-      - name: Download Windows Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: release-windows
-          path: dist-release
-
-      - name: Generate SHA256SUMS.txt
-        working-directory: dist-release
-        run: |
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Publish GitHub Release with Installers
+      - name: Generate SHA256SUMS.txt & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
-          SB_VER: ${{ needs.prepare.outputs.sing_box_version }}
         run: |
-          cat > release_notes.md <<EOF
-          ## AXIOM ${TAG}
-
-          跨平台液态玻璃（Liquid Glass）全能代理客户端，内置 \`sing-box v${SB_VER}\` 内核与 20 份精选 MetaCubeX 分流规则集（\`.srs\`）。
-
-          ### 安装包说明
-          - **Windows 免安装桌面版（推荐，打开直接用）**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 无需安装，解压后双击 \`AXIOM.exe\` 直接使用
-          - **Windows 安装向导版（可选）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击安装并自动创建桌面/开始菜单快捷方式
-          - **Android 手机版（推荐）**：\`AXIOM-${TAG}-android-arm64.apk\` — 适配绝大多数现代安卓手机（ARM64），内置 \`libbox.aar\`
-          - **Android 通用版**：\`AXIOM-${TAG}-android-universal.apk\` — 包含全部 CPU 架构
-          - **完整性校验**：\`SHA256SUMS.txt\`
-
-          ### 核心特性
-          - **纯净无阴影通透液态玻璃（Liquid Glass）**：对齐极光水晶视觉体系，双端零底层暗影渗透、零色带防抖动柔和光晕、通透折射卡片与水滴光学底栏，支持一键切换省电纯色模式。
-          - **Windows 桌面端**：提供免安装桌面便携版（打开即用）与安装向导版，支持原生 Mica 标题栏、系统托盘控制、WinINet 系统代理防残留清理、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\` 与开机自启。
-          - **订阅防泄露与分组独立定时更新**：支持「仅在连接时更新订阅（防 IP 地址泄露）」开关，支持全局及按分组独立配置自动更新开关与自定义时间间隔。
-          - **Android 移动端 & 多内核架构**：Impeller GPU 按需水滴光学折射底栏、离线查看/预选完整配置档策略组与分流规则、真连接测速（HTTP 204），支持 VLESS (Reality/Vision)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、SOCKS5、HTTP 与链式代理。
-          EOF
-
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" dist-release/* --clobber
-            gh release edit "${TAG}" --title "AXIOM ${TAG}" --notes-file release_notes.md
-          else
-            gh release create "${TAG}" dist-release/* \
-              --title "AXIOM ${TAG}" \
-              --notes-file release_notes.md \
-              --target "${{ github.sha }}"
-          fi
-
-      - name: Cleanup temporary workflow artifacts (keep Actions storage at 0 MB)
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          IDS=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id' 2>/dev/null || true)
-          for id in $IDS; do
-            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${id}" || true
-          done
-          echo "Cleaned up temporary transfer artifacts for run ${{ github.run_id }}."
+          mkdir -p dist-verify
+          gh release download "${TAG}" -D dist-verify --clobber
+          cd dist-verify
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "${TAG}" SHA256SUMS.txt --clobber
+          gh release edit "${TAG}" --draft=false --latest
