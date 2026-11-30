@@ -917,6 +917,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
     this.memberNode,
     this.isPolicyGroup = false,
     this.isAutoFastest = false,
+    this.sourceLabel,
     this.delayMs,
     this.nestedInCard = true,
     this.onTap,
@@ -929,6 +930,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
   final ProxyNode? memberNode;
   final bool isPolicyGroup;
   final bool isAutoFastest;
+  final String? sourceLabel;
   final int? delayMs;
 
   /// True inside a Full Profile ExpansionTile card (`block` surface);
@@ -942,30 +944,34 @@ class UnifiedNodeGridTile extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final upper = label.toUpperCase();
 
-    final String subLabel;
+    final String baseSubLabel;
     final Color subColor;
     if (isAutoFastest) {
-      subLabel = '自动 · 最低延迟';
+      baseSubLabel = '自动 · 最低延迟';
       subColor = scheme.primary;
     } else if (memberNode != null && memberNode!.isChained) {
-      subLabel = '链式 · ${memberNode!.protocol.displayName}';
+      baseSubLabel = '链式 · ${memberNode!.protocol.displayName}';
       subColor = scheme.primary;
     } else if (memberNode != null) {
-      subLabel = memberNode!.protocol.displayName;
+      baseSubLabel = memberNode!.protocol.displayName;
       subColor = memberNode!.protocol.badgeColor;
     } else if (upper == 'DIRECT') {
-      subLabel = '直连';
+      baseSubLabel = '直连';
       subColor = const Color(0xFF10B981);
     } else if (upper.startsWith('REJECT')) {
-      subLabel = '拦截';
+      baseSubLabel = '拦截';
       subColor = scheme.error;
     } else if (isPolicyGroup) {
-      subLabel = '策略组';
+      baseSubLabel = '策略组';
       subColor = scheme.tertiary;
     } else {
-      subLabel = '节点';
+      baseSubLabel = '节点';
       subColor = scheme.outline;
     }
+
+    final subLabel = (sourceLabel != null && sourceLabel!.isNotEmpty)
+        ? '$sourceLabel · $baseSubLabel'
+        : baseSubLabel;
 
     final restingFill = nestedInCard
         ? MifanSurfaceLevel.block.colorOf(scheme)

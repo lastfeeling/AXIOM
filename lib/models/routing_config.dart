@@ -852,6 +852,8 @@ class PerAppConfig {
 class RoutingAndDnsConfig {
   const RoutingAndDnsConfig({
     this.preset = RoutingPreset.bypassLanAndCn,
+    this.finalActionOverride,
+    this.finalTargetNodeId,
     this.dnsMode = DnsMode.realIpSplit,
     this.adBlockEnabled = true,
     this.blockQuic = false,
@@ -869,6 +871,12 @@ class RoutingAndDnsConfig {
   });
 
   final RoutingPreset preset;
+
+  /// User override for `漏网之鱼` (`route.final` unmatched fallback).
+  /// When `null`, follows [preset] default (`规则` -> proxy, `海外` -> direct).
+  final RuleActionType? finalActionOverride;
+  final String? finalTargetNodeId;
+
   final DnsMode dnsMode;
   final bool adBlockEnabled;
   final bool blockQuic;
@@ -883,6 +891,16 @@ class RoutingAndDnsConfig {
   final PerAppConfig perAppConfig;
   final bool ipv6Enabled;
   final bool sniffEnabled;
+
+  /// Effective fallback action for unmatched traffic (`漏网之鱼`).
+  RuleActionType get effectiveFinalAction {
+    if (preset == RoutingPreset.globalProxy) return RuleActionType.proxy;
+    if (preset == RoutingPreset.directAll) return RuleActionType.direct;
+    return finalActionOverride ??
+        (preset == RoutingPreset.bypassLanAndCn
+            ? RuleActionType.proxy
+            : RuleActionType.direct);
+  }
 
   /// Always returns the complete ordered list of 32 built-in policies (filling any missing defaults).
   List<BuiltInRulePolicy> get effectiveBuiltInPolicies {
@@ -900,6 +918,10 @@ class RoutingAndDnsConfig {
 
   RoutingAndDnsConfig copyWith({
     RoutingPreset? preset,
+    RuleActionType? finalActionOverride,
+    bool clearFinalActionOverride = false,
+    String? finalTargetNodeId,
+    bool clearFinalTargetNode = false,
     DnsMode? dnsMode,
     bool? adBlockEnabled,
     bool? blockQuic,
@@ -917,6 +939,12 @@ class RoutingAndDnsConfig {
   }) {
     return RoutingAndDnsConfig(
       preset: preset ?? this.preset,
+      finalActionOverride: clearFinalActionOverride
+          ? null
+          : (finalActionOverride ?? this.finalActionOverride),
+      finalTargetNodeId: clearFinalTargetNode
+          ? null
+          : (finalTargetNodeId ?? this.finalTargetNodeId),
       dnsMode: dnsMode ?? this.dnsMode,
       adBlockEnabled: adBlockEnabled ?? this.adBlockEnabled,
       blockQuic: blockQuic ?? this.blockQuic,
@@ -937,6 +965,9 @@ class RoutingAndDnsConfig {
 
   Map<String, dynamic> toJson() => {
         'preset': preset.name,
+        if (finalActionOverride != null)
+          'finalActionOverride': finalActionOverride!.name,
+        if (finalTargetNodeId != null) 'finalTargetNodeId': finalTargetNodeId,
         'dnsMode': dnsMode.name,
         'adBlockEnabled': adBlockEnabled,
         'blockQuic': blockQuic,
@@ -969,6 +1000,10 @@ class RoutingAndDnsConfig {
 
     return RoutingAndDnsConfig(
       preset: RoutingPreset.fromString(json['preset']?.toString()),
+      finalActionOverride: json['finalActionOverride'] != null
+          ? RuleActionType.fromString(json['finalActionOverride']?.toString())
+          : null,
+      finalTargetNodeId: json['finalTargetNodeId']?.toString(),
       dnsMode: DnsMode.fromString(json['dnsMode']?.toString()),
       adBlockEnabled: json['adBlockEnabled'] != false,
       blockQuic: json['blockQuic'] == true,

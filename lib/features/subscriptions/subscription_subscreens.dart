@@ -120,17 +120,37 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
               SettingsSection(
                 title: '子订阅 (${group.sources.length})',
                 children: [
-                  for (final src in group.sources)
+                  for (int i = 0; i < group.sources.length; i++)
                     _ManagedSourceRow(
-                      source: src,
-                      nodeCount: ui.activeNodeCountForSource(group.id, src.id),
+                      source: group.sources[i],
+                      nodeCount: ui.activeNodeCountForSource(
+                        group.id,
+                        group.sources[i].id,
+                      ),
+                      canMoveUp: i > 0,
+                      canMoveDown: i < group.sources.length - 1,
+                      onMoveUp: () => notifier.reorderAggregatedSource(
+                        group.id,
+                        i,
+                        i - 1,
+                      ),
+                      onMoveDown: () => notifier.reorderAggregatedSource(
+                        group.id,
+                        i,
+                        i + 1,
+                      ),
                       onToggle: (v) => notifier.updateAggregatedSource(
                         group.id,
-                        src.copyWith(enabled: v),
+                        group.sources[i].copyWith(enabled: v),
                       ),
-                      onEdit: () =>
-                          _showEditSourceDialog(context, ref, group.id, src),
+                      onEdit: () => _showEditSourceDialog(
+                        context,
+                        ref,
+                        group.id,
+                        group.sources[i],
+                      ),
                       onSplitOut: () async {
+                        final src = group.sources[i];
                         await notifier.splitSourceOutOfAggregated(
                           aggGroupId: group.id,
                           sourceId: src.id,
@@ -141,8 +161,10 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                           );
                         }
                       },
-                      onDelete: () =>
-                          notifier.deleteAggregatedSource(group.id, src.id),
+                      onDelete: () => notifier.deleteAggregatedSource(
+                        group.id,
+                        group.sources[i].id,
+                      ),
                     ),
                   SettingsNavRow(
                     icon: Icons.add_link_rounded,
@@ -163,6 +185,84 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                         mergeableSingles,
                       ),
                     ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              SettingsSection(
+                children: [
+                  if (group.sources.isNotEmpty)
+                    SettingsNavRow(
+                      icon: Icons.call_split_rounded,
+                      title: '解散分组',
+                      showChevron: false,
+                      onTap: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('解散分组'),
+                            content: Text(
+                              '将「${group.name}」拆回 ${group.sources.length} 个独立订阅，并恢复原始节点名称？',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('取消'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('解散'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true && context.mounted) {
+                          await notifier.ungroupAggregatedGroup(group.id);
+                          if (context.mounted) {
+                            Navigator.pop(context);
+                          }
+                        }
+                      },
+                    ),
+                  SettingsNavRow(
+                    icon: Icons.delete_outline,
+                    title: '删除分组',
+                    destructive: true,
+                    showChevron: false,
+                    onTap: () async {
+                      final scheme = Theme.of(context).colorScheme;
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('删除分组'),
+                          content: Text(
+                            group.sources.isNotEmpty
+                                ? '确认删除「${group.name}」及其包含的 ${group.sources.length} 个子订阅与节点？'
+                                : '确认删除「${group.name}」？',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: scheme.error,
+                                foregroundColor: scheme.onError,
+                              ),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('删除'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true && context.mounted) {
+                        await notifier.deleteGroup(group.id);
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                        }
+                      }
+                    },
+                  ),
                 ],
               ),
             ],
@@ -506,6 +606,10 @@ class _ManagedSourceRow extends StatelessWidget {
   const _ManagedSourceRow({
     required this.source,
     required this.nodeCount,
+    required this.canMoveUp,
+    required this.canMoveDown,
+    required this.onMoveUp,
+    required this.onMoveDown,
     required this.onToggle,
     required this.onEdit,
     required this.onSplitOut,
@@ -514,6 +618,10 @@ class _ManagedSourceRow extends StatelessWidget {
 
   final SubscriptionSource source;
   final int nodeCount;
+  final bool canMoveUp;
+  final bool canMoveDown;
+  final VoidCallback onMoveUp;
+  final VoidCallback onMoveDown;
   final ValueChanged<bool> onToggle;
   final VoidCallback onEdit;
   final VoidCallback onSplitOut;
@@ -567,6 +675,22 @@ class _ManagedSourceRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (canMoveUp)
+                IconButton(
+                  tooltip: '上移',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                  onPressed: onMoveUp,
+                ),
+              if (canMoveDown)
+                IconButton(
+                  tooltip: '下移',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  icon: const Icon(Icons.arrow_downward_rounded),
+                  onPressed: onMoveDown,
+                ),
               IconButton(
                 tooltip: '拆为独立订阅',
                 visualDensity: VisualDensity.compact,

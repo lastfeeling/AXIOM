@@ -174,6 +174,7 @@ class AppSettings {
     this.colorStyle = ThemeColorStyle.vivid,
     this.liquidGlassMode = LiquidGlassMode.ultra,
     this.floatingNavBar = true,
+    this.showNodeSource = true,
     this.customTextScaleEnabled = false,
     this.textScaleFactor = 1.0,
     bool? liquidGlassEnabled,
@@ -205,6 +206,7 @@ class AppSettings {
   final ThemeColorStyle colorStyle;
   final LiquidGlassMode liquidGlassMode;
   final bool floatingNavBar;
+  final bool showNodeSource;
   final bool customTextScaleEnabled;
   final double textScaleFactor;
   final bool? _legacyLiquidGlassOverride;
@@ -253,6 +255,7 @@ class AppSettings {
     ThemeColorStyle? colorStyle,
     LiquidGlassMode? liquidGlassMode,
     bool? floatingNavBar,
+    bool? showNodeSource,
     bool? customTextScaleEnabled,
     double? textScaleFactor,
     bool? liquidGlassEnabled,
@@ -298,6 +301,7 @@ class AppSettings {
       colorStyle: colorStyle ?? this.colorStyle,
       liquidGlassMode: nextGlassMode,
       floatingNavBar: floatingNavBar ?? this.floatingNavBar,
+      showNodeSource: showNodeSource ?? this.showNodeSource,
       customTextScaleEnabled:
           customTextScaleEnabled ?? this.customTextScaleEnabled,
       textScaleFactor: (textScaleFactor ?? this.textScaleFactor)
@@ -338,6 +342,7 @@ class AppSettings {
         'liquidGlassMode': effectiveLiquidGlassMode.name,
         'liquidGlassEnabled': liquidGlassEnabled,
         'floatingNavBar': floatingNavBar,
+        'showNodeSource': showNodeSource,
         'customTextScaleEnabled': customTextScaleEnabled,
         'textScaleFactor': textScaleFactor,
         'closeToTray': closeToTray,
@@ -393,6 +398,7 @@ class AppSettings {
       colorStyle: ThemeColorStyle.fromString(json['colorStyle']?.toString()),
       liquidGlassMode: glassMode,
       floatingNavBar: json['floatingNavBar'] != false,
+      showNodeSource: json['showNodeSource'] != false,
       customTextScaleEnabled: json['customTextScaleEnabled'] == true,
       textScaleFactor: ((json['textScaleFactor'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.8, 1.4)

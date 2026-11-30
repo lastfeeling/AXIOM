@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../settings/settings_subscreens.dart';
 
 class ConnectionsLogsScreen extends ConsumerStatefulWidget {
   const ConnectionsLogsScreen({
@@ -240,6 +242,8 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                     return LiquidGlassCard(
                       liquidGlass: liquidGlass,
                       borderRadius: 16,
+                      onTap: () =>
+                          _showConnectionRuleSheet(context, conn, notifier),
                       child: ListTile(
                         title: Text(
                           conn.displayTarget,
@@ -283,6 +287,202 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                 ),
         ),
       ],
+    );
+  }
+
+  static String _extractRootDomain(String host) {
+    final h = host.trim().toLowerCase();
+    final parts = h.split('.').where((s) => s.isNotEmpty).toList();
+    if (parts.length <= 2) return h;
+    const multiPartTlds = {
+      'com.cn',
+      'net.cn',
+      'org.cn',
+      'gov.cn',
+      'edu.cn',
+      'co.jp',
+      'co.uk',
+      'com.hk',
+      'com.tw',
+      'co.kr',
+    };
+    final lastTwo = '${parts[parts.length - 2]}.${parts.last}';
+    if (multiPartTlds.contains(lastTwo) && parts.length >= 3) {
+      return '${parts[parts.length - 3]}.$lastTwo';
+    }
+    return lastTwo;
+  }
+
+  static String _extractProcessBasename(String rawProcess) {
+    final normalized = rawProcess.trim().replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    return idx >= 0 ? normalized.substring(idx + 1) : normalized;
+  }
+
+  Future<void> _showConnectionRuleSheet(
+    BuildContext context,
+    ActiveConnection conn,
+    AppStateNotifier notifier,
+  ) async {
+    final candidates = <({String label, RuleMatchType type, String value})>[];
+    final host = conn.host.trim().toLowerCase();
+    if (host.isNotEmpty) {
+      final root = _extractRootDomain(host);
+      candidates.add((
+        label: '域名后缀',
+        type: RuleMatchType.domainSuffix,
+        value: root,
+      ));
+      if (root != host) {
+        candidates.add((
+          label: '完整域名',
+          type: RuleMatchType.domainFull,
+          value: host,
+        ));
+      }
+    } else if (conn.destinationIp.trim().isNotEmpty) {
+      final ip = conn.destinationIp.trim();
+      final cidr = ip.contains(':') ? '$ip/128' : '$ip/32';
+      candidates.add((
+        label: '目标 IP',
+        type: RuleMatchType.ipCidr,
+        value: cidr,
+      ));
+    }
+
+    final procRaw = conn.processOrApp.trim();
+    if (procRaw.isNotEmpty) {
+      final base = _extractProcessBasename(procRaw);
+      if (base.isNotEmpty) {
+        final isAndroidPkg = Platform.isAndroid ||
+            (base.contains('.') && !base.toLowerCase().endsWith('.exe'));
+        candidates.add((
+          label: isAndroidPkg ? '应用包名' : '进程名',
+          type: isAndroidPkg
+              ? RuleMatchType.packageName
+              : RuleMatchType.processName,
+          value: base,
+        ));
+      }
+    }
+
+    if (candidates.isEmpty) return;
+
+    int selectedIdx = 0;
+    await showAdaptiveModal<void>(
+      context: context,
+      desktopMaxWidth: 420,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final scheme = Theme.of(ctx).colorScheme;
+          final current = candidates[selectedIdx];
+
+          Future<void> applyAction(RuleActionType action) async {
+            await notifier.upsertQuickCustomRule(
+              matchType: current.type,
+              value: current.value,
+              action: action,
+            );
+            await notifier.closeConnection(conn.id);
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('已添加规则：${current.value} → ${action.displayName}'),
+                ),
+              );
+            }
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6, bottom: 4),
+                    child: Text(
+                      current.value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (conn.chains.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6, bottom: 10),
+                      child: Text(
+                        conn.chains.reversed.join(' → '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  if (candidates.length > 1) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        segments: [
+                          for (int i = 0; i < candidates.length; i++)
+                            ButtonSegment(
+                              value: i,
+                              label: Text(candidates[i].label),
+                            ),
+                        ],
+                        selected: {selectedIdx},
+                        onSelectionChanged: (s) =>
+                            setLocal(() => selectedIdx = s.first),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  SettingsSection(
+                    children: [
+                      SettingsNavRow(
+                        icon: Icons.public_rounded,
+                        title: '设为代理',
+                        showChevron: false,
+                        onTap: () => applyAction(RuleActionType.proxy),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.bolt_rounded,
+                        title: '设为直连',
+                        showChevron: false,
+                        onTap: () => applyAction(RuleActionType.direct),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.block_rounded,
+                        title: '设为拦截',
+                        destructive: true,
+                        showChevron: false,
+                        onTap: () => applyAction(RuleActionType.reject),
+                      ),
+                      SettingsNavRow(
+                        icon: Icons.cancel_outlined,
+                        title: '断开连接',
+                        showChevron: false,
+                        onTap: () {
+                          notifier.closeConnection(conn.id);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 

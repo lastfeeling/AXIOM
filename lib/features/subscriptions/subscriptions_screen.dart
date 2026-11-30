@@ -599,6 +599,13 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       title: '节点命名',
                       onTap: () => Navigator.pop(ctx, 'naming'),
                     ),
+                  if (group.isAggregated && group.sources.isNotEmpty)
+                    SettingsNavRow(
+                      icon: Icons.call_split_rounded,
+                      title: '解散分组',
+                      showChevron: false,
+                      onTap: () => Navigator.pop(ctx, 'ungroup'),
+                    ),
                   if (group.id != 'default')
                     SettingsNavRow(
                       icon: Icons.delete_outline,
@@ -629,9 +636,81 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
         await _showMergeSingleIntoSheet(context, group);
       case 'edit':
         await _showEditGroupDialog(context, group);
+      case 'ungroup':
+        final ok = await _confirmUngroupDialog(context, group);
+        if (ok && context.mounted) {
+          final count = await notifier.ungroupAggregatedGroup(group.id);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('已解散分组，还原 $count 个独立订阅')),
+            );
+          }
+        }
       case 'delete':
-        await notifier.deleteGroup(group.id);
+        final ok = await _confirmDeleteGroupDialog(context, group);
+        if (ok) {
+          await notifier.deleteGroup(group.id);
+        }
     }
+  }
+
+  Future<bool> _confirmUngroupDialog(
+    BuildContext context,
+    SubscriptionGroup group,
+  ) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('解散分组'),
+        content: Text(
+          '将「${group.name}」拆回 ${group.sources.length} 个独立订阅，并恢复原始节点名称？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('解散'),
+          ),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
+  Future<bool> _confirmDeleteGroupDialog(
+    BuildContext context,
+    SubscriptionGroup group,
+  ) async {
+    final scheme = Theme.of(context).colorScheme;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(group.isAggregated ? '删除分组' : '删除订阅'),
+        content: Text(
+          group.isAggregated && group.sources.isNotEmpty
+              ? '确认删除「${group.name}」及其包含的 ${group.sources.length} 个子订阅与节点？（若只想保留各子订阅，请选「解散分组」）'
+              : '确认删除「${group.name}」及其下属节点？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    return res == true;
   }
 
   Future<void> _showAddLocalGroupDialog(BuildContext context) async {

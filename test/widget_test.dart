@@ -10,6 +10,7 @@ import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
+import 'package:mifan/features/dashboard/dashboard_screen.dart';
 import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
 import 'package:mifan/features/subscriptions/subscriptions_screen.dart';
 import 'package:mifan/main.dart';
@@ -1179,16 +1180,166 @@ rules:
     expect(find.text('节点命名'), findsNothing);
     expect(find.text('管理订阅'), findsNothing);
 
-    // 2. Tapping `···` opens clean modal menu with `管理订阅` and `节点命名`
+    // 2. Tapping `···` opens clean modal menu with `管理订阅`, `节点命名`, and `解散分组`
     await tester.tap(find.byTooltip('更多操作').first);
     await tester.pumpAndSettle();
     expect(find.text('管理订阅'), findsOneWidget);
     expect(find.text('节点命名'), findsOneWidget);
+    expect(find.text('解散分组'), findsOneWidget);
 
     // 3. Entering `节点命名` shows live preview of renamed nodes
     await tester.tap(find.text('节点命名'));
     await tester.pumpAndSettle();
     expect(find.text('过滤提示节点'), findsOneWidget);
     expect(find.text('同名自动编号'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Supports ungrouping back to standalone subscriptions, source reorder, showNodeSource toggle, and 漏网之鱼 override',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const srcA = SubscriptionSource(
+      id: 'src_a',
+      name: '机场 A',
+      url: 'https://a.example.com/sub',
+    );
+    const srcB = SubscriptionSource(
+      id: 'src_b',
+      name: '机场 B',
+      url: 'https://b.example.com/sub',
+    );
+    final aggGroup = SubscriptionGroup(
+      id: 'agg_main',
+      name: '主力聚合组',
+      isAggregated: true,
+      sources: const [srcA, srcB],
+      namingConfig: GroupNamingConfig(
+        filterInfoNodes: true,
+        stripEmoji: true,
+        autoNumberDuplicates: true,
+        rules: GroupNamingConfig.standardRegionPresets(),
+      ),
+    );
+    const nA = ProxyNode(
+      id: 'n_a',
+      groupId: 'agg_main',
+      sourceId: 'src_a',
+      rawName: '香港 A 原名',
+      name: '香港 01',
+      protocol: ProxyProtocol.vless,
+      server: 'hka.example.com',
+      port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+    );
+    const nB = ProxyNode(
+      id: 'n_b',
+      groupId: 'agg_main',
+      sourceId: 'src_b',
+      rawName: 'HK B 原名',
+      name: '香港 02',
+      protocol: ProxyProtocol.trojan,
+      server: 'hkb.example.com',
+      port: 443,
+      password: 'pw',
+    );
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: [
+        const SubscriptionGroup(id: 'default', name: '默认分组'),
+        aggGroup,
+      ],
+      nodes: const [nA, nB],
+      settings: const AppSettings(
+        selectedGroupId: 'agg_main',
+        showNodeSource: true,
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const DashboardScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. `showNodeSource: true` displays `机场 A · VLESS` on Dashboard node tiles
+    expect(find.text('机场 A · VLESS'), findsOneWidget);
+    expect(find.text('机场 B · Trojan'), findsOneWidget);
+
+    // Turning `showNodeSource` off hides source prefix cleanly
+    final notifier = container.read(appStateProvider.notifier);
+    await notifier.updateSettings(
+      container.read(appStateProvider).data.settings.copyWith(showNodeSource: false),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('机场 A · VLESS'), findsNothing);
+    expect(find.text('VLESS'), findsOneWidget);
+
+    // 2. Reordering sources swaps `01 / 02` numbering offline (`n_b` becomes `香港 01`)
+    await notifier.reorderAggregatedSource('agg_main', 1, 0);
+    final reorderedNodes = container.read(appStateProvider).nodesForGroup('agg_main');
+    expect(reorderedNodes.first.id, 'n_b');
+    expect(reorderedNodes.first.name, '香港 01');
+    expect(reorderedNodes.last.id, 'n_a');
+    expect(reorderedNodes.last.name, '香港 02');
+
+    // 3. `漏网之鱼` (`finalActionOverride`) compiles `route.final` & renders on RoutingDnsScreen
+    final compiledDefault = SingBoxConfigCompiler.compileNodeMode(
+      activeNode: nA,
+      allNodes: const [nA, nB],
+      groupNodes: const [nA, nB],
+      routing: const RoutingAndDnsConfig(preset: RoutingPreset.bypassLanAndCn),
+      settings: const AppSettings(),
+      rulesetPaths: const RulesetPaths(
+        pathsByTag: <String, String>{},
+        cacheDbPath: 'cache.db',
+      ),
+      clashSecret: 'sec',
+      includeTun: false,
+      isAndroid: false,
+    );
+    expect((compiledDefault.configMap['route'] as Map)['final'], 'proxy');
+
+    final compiledDirectFinal = SingBoxConfigCompiler.compileNodeMode(
+      activeNode: nA,
+      allNodes: const [nA, nB],
+      groupNodes: const [nA, nB],
+      routing: const RoutingAndDnsConfig(
+        preset: RoutingPreset.bypassLanAndCn,
+        finalActionOverride: RuleActionType.direct,
+      ),
+      settings: const AppSettings(),
+      rulesetPaths: const RulesetPaths(
+        pathsByTag: <String, String>{},
+        cacheDbPath: 'cache.db',
+      ),
+      clashSecret: 'sec',
+      includeTun: false,
+      isAndroid: false,
+    );
+    expect((compiledDirectFinal.configMap['route'] as Map)['final'], 'direct');
+
+    // 4. `解散分组` splits all sources back into standalone groups with original names restored
+    final restoredCount = await notifier.ungroupAggregatedGroup('agg_main');
+    expect(restoredCount, 2);
+    final afterGroups = container.read(appStateProvider).visibleGroups;
+    expect(afterGroups.any((g) => g.isAggregated), isFalse);
+    expect(afterGroups.map((g) => g.name), containsAll(['机场 A', '机场 B']));
+    final allNodesAfter = container.read(appStateProvider).data.nodes;
+    expect(allNodesAfter.map((n) => n.name), containsAll(['香港 A 原名', 'HK B 原名']));
   });
 }

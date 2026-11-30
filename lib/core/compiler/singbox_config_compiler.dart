@@ -912,6 +912,8 @@ class SingBoxConfigCompiler {
       }
     }
 
+    final effectiveFinal = routing.effectiveFinalAction;
+    final finalUsesProxy = effectiveFinal != RuleActionType.direct;
     String finalDns;
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
@@ -923,14 +925,14 @@ class SingBoxConfigCompiler {
             'server': 'dns_direct',
           });
         }
-        if (routing.dnsMode == DnsMode.fakeIp) {
+        if (routing.dnsMode == DnsMode.fakeIp && finalUsesProxy) {
           rules.add({
             'query_type': ['A', 'AAAA'],
             'action': 'route',
             'server': 'dns_fakeip',
           });
         }
-        finalDns = 'dns_remote';
+        finalDns = finalUsesProxy ? 'dns_remote' : 'dns_direct';
 
       case RoutingPreset.gfwOnly:
         if (rulesetPaths.has('geosite-geolocation-!cn')) {
@@ -943,7 +945,14 @@ class SingBoxConfigCompiler {
                 : 'dns_remote',
           });
         }
-        finalDns = 'dns_direct';
+        if (routing.dnsMode == DnsMode.fakeIp && finalUsesProxy) {
+          rules.add({
+            'query_type': ['A', 'AAAA'],
+            'action': 'route',
+            'server': 'dns_fakeip',
+          });
+        }
+        finalDns = finalUsesProxy ? 'dns_remote' : 'dns_direct';
 
       case RoutingPreset.globalProxy:
         if (routing.dnsMode == DnsMode.fakeIp) {
@@ -1131,8 +1140,7 @@ class SingBoxConfigCompiler {
       rules.add(attachAction({'rule_set': availableTags}));
     }
 
-    // 3. Preset base rules & final outbound
-    String finalOutbound;
+    // 3. Preset base rules & final outbound (`漏网之鱼`)
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
         final cnTags = <String>[
@@ -1143,7 +1151,6 @@ class SingBoxConfigCompiler {
           usedRuleSetTags.addAll(cnTags);
           rules.add({'rule_set': cnTags, 'outbound': 'direct'});
         }
-        finalOutbound = 'proxy';
 
       case RoutingPreset.gfwOnly:
         if (rulesetPaths.has('geosite-geolocation-!cn')) {
@@ -1153,14 +1160,21 @@ class SingBoxConfigCompiler {
             'outbound': 'proxy',
           });
         }
-        finalOutbound = 'direct';
 
       case RoutingPreset.globalProxy:
-        finalOutbound = 'proxy';
-
       case RoutingPreset.directAll:
-        finalOutbound = 'direct';
+        break;
     }
+
+    final String finalOutbound = switch (routing.effectiveFinalAction) {
+      RuleActionType.direct => 'direct',
+      RuleActionType.specificNode =>
+        (routing.finalTargetNodeId != null
+                ? byId[routing.finalTargetNodeId]?.tag
+                : null) ??
+            'proxy',
+      RuleActionType.proxy || RuleActionType.reject => 'proxy',
+    };
 
     return {
       'auto_detect_interface': true,

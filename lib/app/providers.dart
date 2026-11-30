@@ -2395,6 +2395,131 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
   }
 
+  /// Dissolves (`解散分组`) an entire aggregated group: every [SubscriptionSource] becomes
+  /// an independent [SubscriptionGroup] with original node names restored, and the empty
+  /// aggregated container is removed without losing any node or traffic info.
+  Future<int> ungroupAggregatedGroup(String aggGroupId) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null || !agg.isAggregated) return 0;
+
+    if (agg.sources.isEmpty) {
+      await deleteGroup(aggGroupId);
+      return 0;
+    }
+
+    final baseOrder = state.data.groups.length;
+    final newGroupBySourceId = <String, SubscriptionGroup>{};
+    final createdGroups = <SubscriptionGroup>[];
+    for (int i = 0; i < agg.sources.length; i++) {
+      final src = agg.sources[i];
+      final newId = generateId('sub');
+      final standalone = SubscriptionGroup(
+        id: newId,
+        name: src.name,
+        url: src.url,
+        userAgent: src.userAgent,
+        lastUpdatedAt: src.lastUpdatedAt,
+        trafficInfo: src.trafficInfo,
+        orderIndex: baseOrder + i,
+      );
+      newGroupBySourceId[src.id] = standalone;
+      createdGroups.add(standalone);
+    }
+
+    final firstRestoredId = createdGroups.first.id;
+    final restoredNodes = state.data.nodes.map((n) {
+      if (n.groupId != aggGroupId) return n;
+      final targetGrp =
+          n.sourceId != null ? newGroupBySourceId[n.sourceId] : null;
+      return n.copyWith(
+        groupId: targetGrp?.id ?? firstRestoredId,
+        clearSourceId: true,
+        name: n.originalName,
+        hiddenByFilter: false,
+      );
+    }).toList();
+
+    final nextGroups = <SubscriptionGroup>[];
+    for (final g in state.data.groups) {
+      if (g.id == aggGroupId) {
+        nextGroups.addAll(createdGroups);
+      } else {
+        nextGroups.add(g);
+      }
+    }
+
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedGroupId == aggGroupId) {
+      final firstNodes =
+          restoredNodes.where((n) => n.groupId == firstRestoredId).toList();
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: firstRestoredId,
+        selectedNodeId: firstNodes.isNotEmpty ? firstNodes.first.id : null,
+        clearSelectedNode: firstNodes.isEmpty,
+      );
+    }
+
+    await _persist(
+      state.data.copyWith(
+        groups: nextGroups,
+        nodes: restoredNodes,
+        settings: nextSettings,
+      ),
+    );
+    return createdGroups.length;
+  }
+
+  /// Reorders a [SubscriptionSource] inside [aggGroupId] and immediately recomputes
+  /// default node ordering & `01 / 02` duplicate numbering offline.
+  Future<void> reorderAggregatedSource(
+    String aggGroupId,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null ||
+        !agg.isAggregated ||
+        oldIndex < 0 ||
+        oldIndex >= agg.sources.length ||
+        newIndex < 0 ||
+        newIndex >= agg.sources.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final nextSources = [...agg.sources];
+    final item = nextSources.removeAt(oldIndex);
+    nextSources.insert(newIndex, item);
+    await updateGroupMetadata(agg.copyWith(sources: nextSources));
+  }
+
+  /// Inserts or updates a top-priority custom routing rule (used by 1-tap rule creation
+  /// from active connections in `ConnectionsLogsScreen`).
+  Future<void> upsertQuickCustomRule({
+    required RuleMatchType matchType,
+    required String value,
+    required RuleActionType action,
+  }) async {
+    final v = value.trim();
+    if (v.isEmpty) return;
+    final routing = state.data.routing;
+    final filtered = routing.customRules
+        .where(
+          (r) =>
+              !(r.matchType == matchType &&
+                  r.value.trim().toLowerCase() == v.toLowerCase()),
+        )
+        .toList();
+    final created = CustomRouteRule(
+      id: generateId('rule'),
+      matchType: matchType,
+      value: v,
+      action: action,
+    );
+    await updateRouting(
+      routing.copyWith(customRules: [created, ...filtered]),
+    );
+  }
+
   /// Adds a new remote subscription source into [aggGroupId] and fetches it immediately.
   Future<int> addSourceToAggregatedGroup({
     required String aggGroupId,

@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../models/app_settings.dart';
 import '../../ui/adaptive_modal.dart';
+import '../settings/settings_subscreens.dart';
 
 /// FlClash-inspired Theme & Appearance Customization screen:
 /// - Mobile (`width < 720`): live interactive phone preview, 3-tier Liquid Glass,
@@ -97,6 +98,20 @@ class ThemeScreen extends ConsumerWidget {
                 ),
               ),
             ],
+            const SizedBox(height: 20),
+            SettingsSection(
+              title: '节点显示',
+              children: [
+                SettingsSwitchRow(
+                  icon: Icons.label_outline_rounded,
+                  title: '显示节点来源',
+                  value: settings.showNodeSource,
+                  onChanged: (v) => notifier.updateSettings(
+                    settings.copyWith(showNodeSource: v),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             _TextScaleSection(
               settings: settings,

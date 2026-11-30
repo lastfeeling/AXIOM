@@ -331,10 +331,21 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           selected: {routing.preset},
           onSelectionChanged: (s) {
             HapticFeedback.selectionClick();
-            notifier.updateRouting(routing.copyWith(preset: s.first));
+            notifier.updateRouting(
+              routing.copyWith(
+                preset: s.first,
+                clearFinalActionOverride: true,
+                clearFinalTargetNode: true,
+              ),
+            );
           },
         ),
       ),
+      if (routing.preset == RoutingPreset.bypassLanAndCn ||
+          routing.preset == RoutingPreset.gfwOnly) ...[
+        const SizedBox(height: 12),
+        _buildFinalFallbackCard(context, routing, nodesById),
+      ],
       const SizedBox(height: 18),
 
       // Built-in rules header + compact reset
@@ -457,6 +468,223 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         ],
       ],
     ];
+  }
+
+  Widget _buildFinalFallbackCard(
+    BuildContext context,
+    RoutingAndDnsConfig routing,
+    Map<String, dynamic> nodesById,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final action = routing.effectiveFinalAction;
+    final Color badgeColor = switch (action) {
+      RuleActionType.reject => scheme.error,
+      RuleActionType.direct => const Color(0xFF10B981),
+      RuleActionType.proxy => scheme.primary,
+      RuleActionType.specificNode => scheme.tertiary,
+    };
+    final targetName = routing.finalTargetNodeId != null
+        ? (nodesById[routing.finalTargetNodeId]?.name as String?)
+        : null;
+    final badgeLabel =
+        action == RuleActionType.specificNode && targetName != null
+            ? targetName
+            : action.displayName;
+
+    return SettingsSection(
+      children: [
+        InkWell(
+          onTap: () => _showFinalActionSheet(context, ref),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Icon(
+                      Icons.alt_route_rounded,
+                      size: 21,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      '漏网之鱼',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(maxWidth: 112),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      badgeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: badgeColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showFinalActionSheet(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final ui = ref.read(appStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+    final routing = ui.data.routing;
+    RuleActionType selectedAction = routing.effectiveFinalAction;
+    String? targetNodeId = routing.finalTargetNodeId;
+    String? filterGroupId = ui.activeGroup.id;
+    final groups = ui.visibleGroups;
+    const allowedActions = [
+      RuleActionType.proxy,
+      RuleActionType.direct,
+      RuleActionType.specificNode,
+    ];
+
+    await showAdaptiveModal<void>(
+      context: context,
+      desktopMaxWidth: 440,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final groupNodes = filterGroupId == null
+              ? ui.data.nodes
+              : ui.data.nodes.where((n) => n.groupId == filterGroupId).toList();
+          final validValue =
+              groupNodes.any((n) => n.id == targetNodeId) ? targetNodeId : null;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '漏网之鱼',
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final a in allowedActions)
+                        ChoiceChip(
+                          showCheckmark: false,
+                          label: Text(a.displayName),
+                          selected: selectedAction == a,
+                          onSelected: (_) => setLocal(() => selectedAction = a),
+                        ),
+                    ],
+                  ),
+                  if (selectedAction == RuleActionType.specificNode) ...[
+                    const SizedBox(height: 14),
+                    if (groups.length > 1) ...[
+                      DropdownButtonFormField<String?>(
+                        initialValue: groups.any((g) => g.id == filterGroupId)
+                            ? filterGroupId
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: '分组'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('全部分组'),
+                          ),
+                          for (final g in groups)
+                            DropdownMenuItem<String?>(
+                              value: g.id,
+                              child: Text(
+                                g.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setLocal(() => filterGroupId = v),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    DropdownButtonFormField<String>(
+                      key: ValueKey((filterGroupId, validValue)),
+                      initialValue: validValue,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '目标节点'),
+                      items: [
+                        for (final n in groupNodes)
+                          DropdownMenuItem(
+                            value: n.id,
+                            child: Text(
+                              '${n.isChained ? '[链式] ' : ''}${n.name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setLocal(() => targetNodeId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () {
+                        notifier.updateRouting(
+                          routing.copyWith(
+                            finalActionOverride: selectedAction,
+                            finalTargetNodeId:
+                                selectedAction == RuleActionType.specificNode
+                                    ? targetNodeId
+                                    : null,
+                            clearFinalTargetNode:
+                                selectedAction != RuleActionType.specificNode,
+                          ),
+                        );
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('应用'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _confirmResetBuiltIns(

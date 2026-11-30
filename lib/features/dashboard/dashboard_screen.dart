@@ -628,6 +628,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
     final isAutoSelected = ui.isAutoFastestSelected;
     final selectedId = isAutoSelected ? null : ui.activeNode?.id;
+    final activeGroup = ui.activeGroup;
+    final showSrc = ui.data.settings.showNodeSource && activeGroup.isAggregated;
+    final sourceNamesById = showSrc
+        ? {for (final s in activeGroup.sources) s.id: s.name}
+        : const <String, String>{};
     final contentW =
         MediaQuery.sizeOf(context).width - (isWide ? 248.0 : 0.0) - hPad * 2;
     final cols = contentW >= 1120
@@ -662,10 +667,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           }
           final node = nodes[includeAutoFastest ? idx - 1 : idx];
           final delay = node.latencyMs ?? node.tcpPingMs;
+          final srcLabel =
+              showSrc && node.sourceId != null ? sourceNamesById[node.sourceId] : null;
           final tile = UnifiedNodeGridTile(
             width: double.infinity,
             label: node.name,
             memberNode: node,
+            sourceLabel: srcLabel,
             selected: node.id == selectedId,
             isTesting: ui.testingNodeIds.contains(node.id),
             delayMs: delay,
