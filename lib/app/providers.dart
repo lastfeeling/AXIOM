@@ -398,6 +398,23 @@ class AppUiState {
   }
 }
 
+/// Preloaded snapshot & repository constructed in `main()` before `runApp()` so
+/// Flutter's very first frame renders with the user's persisted theme color,
+/// dark/pure-black mode, text scale, and subscriptions instead of flashing defaults.
+class PreloadedAppBootstrap {
+  const PreloadedAppBootstrap({
+    required this.repository,
+    required this.snapshot,
+  });
+
+  final AppRepository repository;
+  final AppDataSnapshot snapshot;
+}
+
+final preloadedBootstrapProvider = Provider<PreloadedAppBootstrap?>(
+  (ref) => null,
+);
+
 final appStateProvider =
     NotifierProvider<AppStateNotifier, AppUiState>(AppStateNotifier.new);
 
@@ -491,8 +508,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
         unawaited(_repository?.flush());
       },
     );
+    final preloaded = ref.read(preloadedBootstrapProvider);
+    if (preloaded != null) {
+      _repository = preloaded.repository;
+    }
     Future.microtask(initialize);
-    return AppUiState(data: AppDataSnapshot.initial());
+    return AppUiState(
+      data: preloaded?.snapshot ?? AppDataSnapshot.initial(),
+    );
   }
 
   void _handleForegroundResumed() {
@@ -538,9 +561,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> initialize() async {
     if (state.initialized) return;
-    final supportDir = await getApplicationSupportDirectory();
-    _repository = AppRepository(storageDir: supportDir);
-    final loaded = await _repository!.load();
+    final preloaded = ref.read(preloadedBootstrapProvider);
+    late final AppDataSnapshot loaded;
+    if (preloaded != null) {
+      _repository = preloaded.repository;
+      loaded = preloaded.snapshot;
+    } else {
+      final supportDir = await getApplicationSupportDirectory();
+      _repository = AppRepository(storageDir: supportDir);
+      loaded = await _repository!.load();
+      // Hydrate persisted theme/data immediately before awaiting ruleset & native checks.
+      state = state.copyWith(data: loaded);
+    }
     _rulesetPaths = await RulesetManager.ensureExtracted();
     final rsStatus = await RulesetManager.loadStatus();
 
@@ -594,8 +626,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _attachWindowsDesktopEvents();
     }
 
+    // Preserve any user mutation made during startup if state.data already moved past `loaded`.
+    final finalData =
+        identical(state.data, loaded) ? effectiveLoaded : state.data;
+
     state = state.copyWith(
-      data: effectiveLoaded,
+      data: finalData,
       initialized: true,
       connectionState: initialVpnState,
       rulesetStatus: rsStatus,
@@ -807,9 +843,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
   }
 
-  Future<void> _persist(AppDataSnapshot nextData) async {
+  Future<void> _persist(
+    AppDataSnapshot nextData, {
+    bool immediate = false,
+  }) async {
     state = state.copyWith(data: nextData);
-    unawaited(_repository?.saveDebounced(nextData));
+    if (immediate) {
+      unawaited(_repository?.save(nextData));
+    } else {
+      unawaited(_repository?.saveDebounced(nextData));
+    }
   }
 
   // ==================== Connection Control ====================
@@ -3097,9 +3140,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
             settings.themePreference != prevSettings.themePreference;
     final bindingChanged = settings.mixedPort != prevSettings.mixedPort ||
         settings.allowLan != prevSettings.allowLan;
+    final themeChanged =
+        settings.primaryColorValue != prevSettings.primaryColorValue ||
+            settings.colorStyle != prevSettings.colorStyle ||
+            settings.themePreference != prevSettings.themePreference ||
+            settings.pureBlack != prevSettings.pureBlack ||
+            settings.effectiveLiquidGlassMode !=
+                prevSettings.effectiveLiquidGlassMode ||
+            settings.floatingNavBar != prevSettings.floatingNavBar;
     final wasConnected = state.connectionState == VpnConnectionState.connected;
 
-    await _persist(state.data.copyWith(settings: settings));
+    await _persist(
+      state.data.copyWith(settings: settings),
+      immediate: themeChanged,
+    );
     if (Platform.isWindows) {
       if (closeTrayChanged) {
         await WindowsDesktopBridge.setCloseToTray(settings.closeToTray);

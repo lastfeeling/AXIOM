@@ -1386,4 +1386,77 @@ rules:
     expect(find.text('漏网之鱼'), findsOneWidget);
     expect(find.text('无匹配规则'), findsNothing);
   });
+
+  testWidgets('Preloaded custom theme color renders immediately on Frame 1 without blue flash', (tester) async {
+    const customPink = 0xFFFA7299;
+    late final Directory tempDir;
+    late final AppRepository repo;
+    late final AppDataSnapshot loaded;
+
+    await tester.runAsync(() async {
+      tempDir = await Directory.systemTemp.createTemp('axiom_theme_boot_');
+      repo = AppRepository(storageDir: tempDir);
+      await repo.save(
+        AppDataSnapshot.initial().copyWith(
+          settings: const AppSettings(
+            primaryColorValue: customPink,
+            customPrimaryColors: [...kDefaultPrimaryColors, customPink],
+            themePreference: ThemePreference.dark,
+            pureBlack: true,
+            colorStyle: ThemeColorStyle.vivid,
+          ),
+        ),
+      );
+      loaded = await repo.load();
+    });
+    addTearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    // Subclass keeps real build() reading preloadedBootstrapProvider while deferring initialize()
+    // so we can assert the exact Frame 1 theme BEFORE async engine init completes.
+    final container = ProviderContainer(
+      overrides: [
+        preloadedBootstrapProvider.overrideWithValue(
+          PreloadedAppBootstrap(repository: repo, snapshot: loaded),
+        ),
+        appStateProvider.overrideWith(_DeferredInitAppStateNotifier.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const AxiomApp(),
+      ),
+    );
+    // Single frame pump (no settling): verifies exact Frame 1!
+    await tester.pump();
+
+    expect(container.read(appStateProvider).initialized, isFalse);
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeAnimationDuration, Duration.zero);
+    expect(app.themeMode, ThemeMode.dark);
+    expect(app.darkTheme?.colorScheme.primary, const Color(customPink));
+    expect(app.darkTheme?.colorScheme.surface, Colors.black);
+    expect(app.theme?.colorScheme.primary, const Color(customPink));
+
+    // Verify rendered scaffold context on Frame 1 already uses customPink (never default blue).
+    final ctx = tester.element(find.byType(Scaffold).first);
+    expect(Theme.of(ctx).colorScheme.primary, const Color(customPink));
+    expect(
+      Theme.of(ctx).colorScheme.primary,
+      isNot(const Color(kDefaultPrimaryColorValue)),
+    );
+  });
+}
+
+class _DeferredInitAppStateNotifier extends AppStateNotifier {
+  @override
+  Future<void> initialize() async {
+    // Intentionally deferred so tests can inspect pre-init Frame 1 state.
+  }
 }
