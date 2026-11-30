@@ -246,7 +246,8 @@ rules:
 
     expect(find.byType(DropletLiquidGlassNavBar), findsNothing);
     expect(find.text('系统代理'), findsAtLeastNWidgets(1));
-    expect(find.text('TUN 网卡'), findsAtLeastNWidgets(1));
+    expect(find.text('TUN'), findsAtLeastNWidgets(1));
+    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
   });
 
   test('AppRepository persists liquidGlassEnabled, selectedGroupOverrides, and per-group update policies', () async {
@@ -526,7 +527,7 @@ rules:
     expect(find.text('流量接管'), findsOneWidget);
     expect(find.text('混合端口'), findsOneWidget);
     expect(find.text('协议栈'), findsOneWidget);
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
     // Open 主题 screen
@@ -578,7 +579,7 @@ rules:
     await tester.pumpAndSettle();
 
     // Navigate back to shell -> docked bar renders cleanly without errors
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -717,7 +718,7 @@ rules:
     await tester.pumpAndSettle();
 
     // Navigate back to 节点 tab -> 专线落美国 is visible right inside the Full Profile policy group!
-    await tester.pageBack();
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('节点'));
     await tester.pumpAndSettle();
@@ -897,9 +898,29 @@ rules:
 
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    expect(find.text('主题'), findsOneWidget);
+    expect(find.text('主题'), findsAtLeastNWidgets(1));
     expect(find.text('网络'), findsOneWidget);
     // Desktop sidebar already exposes 连接与日志 -> Settings has only the sidebar instance
     expect(find.text('连接与日志'), findsOneWidget);
+
+    // 4. Desktop Settings uses native Master-Detail: 主题 pane is live inline,
+    //    hides mobile `导航栏样式` (悬浮/贴底), and exposes Windows `窗口材质`!
+    expect(find.text('主题模式'), findsOneWidget);
+    expect(find.text('导航栏样式'), findsNothing);
+    expect(find.text('贴底'), findsNothing);
+    final backdropLabel = find.text('窗口材质');
+    await tester.scrollUntilVisible(
+      backdropLabel,
+      260,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(backdropLabel, findsOneWidget);
+
+    // 5. Clicking 网络 switches right pane inline while keeping sidebar visible!
+    await tester.tap(find.text('网络'));
+    await tester.pumpAndSettle();
+    expect(find.text('混合端口'), findsOneWidget);
+    expect(find.text('10808'), findsOneWidget);
+    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
   });
 }

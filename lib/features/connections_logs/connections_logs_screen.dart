@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/telemetry.dart';
+import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class ConnectionsLogsScreen extends ConsumerStatefulWidget {
@@ -370,8 +372,13 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                         padding: const EdgeInsets.symmetric(vertical: 3),
                         child: Text.rich(
                           TextSpan(
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
+                            style: TextStyle(
+                              fontFamily: Platform.isWindows
+                                  ? 'Cascadia Mono'
+                                  : 'monospace',
+                              fontFamilyFallback: Platform.isWindows
+                                  ? const ['Consolas', 'Microsoft YaHei UI']
+                                  : null,
                               fontSize: 12,
                             ),
                             children: [
@@ -408,44 +415,68 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
       displayJson = const JsonEncoder.withIndent('  ').convert(decoded);
     } catch (_) {}
 
-    showModalBottomSheet<void>(
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    showAdaptiveModal<void>(
       context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        builder: (_, scrollCtrl) => Column(
+      desktopMaxWidth: 720,
+      desktopMaxHeightFactor: 0.86,
+      builder: (ctx) {
+        final content = Column(
           children: [
             ListTile(
               title: const Text(
                 '当前编译的 sing-box 配置 JSON',
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
-              trailing: IconButton(
-                icon: const Icon(Icons.copy_rounded),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: displayJson));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制 JSON 配置')),
-                  );
-                },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '复制 JSON',
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: displayJson));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已复制 JSON 配置')),
+                      );
+                    },
+                  ),
+                  if (isWide)
+                    IconButton(
+                      tooltip: '关闭',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                ],
               ),
             ),
             const Divider(height: 1),
             Expanded(
               child: SingleChildScrollView(
-                controller: scrollCtrl,
                 padding: const EdgeInsets.all(14),
                 child: SelectableText(
                   displayJson,
-                  style:
-                      const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                  style: TextStyle(
+                    fontFamily:
+                        Platform.isWindows ? 'Cascadia Mono' : 'monospace',
+                    fontFamilyFallback: Platform.isWindows
+                        ? const ['Consolas', 'Microsoft YaHei UI']
+                        : null,
+                    fontSize: 11.5,
+                  ),
                 ),
               ),
             ),
           ],
-        ),
-      ),
+        );
+
+        if (isWide) return SizedBox(height: 580, child: content);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.8,
+          builder: (_, _) => content,
+        );
+      },
     );
   }
 }

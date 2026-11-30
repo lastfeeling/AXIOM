@@ -8,6 +8,7 @@ import '../../core/compiler/singbox_config_compiler.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
+import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 /// Chain Proxy builder: creates a brand-new standalone chained node (`relay -> landing`)
@@ -51,10 +52,9 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
     required String? selectedId,
     required ValueChanged<String> onSelected,
   }) async {
-    final picked = await showModalBottomSheet<String>(
+    final picked = await showAdaptiveModal<String>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      desktopMaxWidth: 520,
       builder: (_) => _SearchableNodePickerSheet(
         title: title,
         nodes: nodes,

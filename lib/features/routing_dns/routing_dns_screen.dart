@@ -10,6 +10,7 @@ import '../../core/parser/profile_structure_parser.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
+import '../../ui/adaptive_modal.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
 import '../settings/settings_subscreens.dart';
@@ -388,10 +389,9 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     String? filterGroupId = ui.activeGroup.id;
     final groups = ui.visibleGroups;
 
-    await showModalBottomSheet<void>(
+    await showAdaptiveModal<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      desktopMaxWidth: 460,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final groupNodes = filterGroupId == null

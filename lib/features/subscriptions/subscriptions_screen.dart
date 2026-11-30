@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/subscription_group.dart';
+import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 /// Multi-subscription scalable Subscriptions screen:
@@ -248,9 +249,9 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     SubscriptionGroup group,
   ) async {
     final notifier = ref.read(appStateProvider.notifier);
-    final action = await showModalBottomSheet<String>(
+    final action = await showAdaptiveModal<String>(
       context: context,
-      useSafeArea: true,
+      desktopMaxWidth: 380,
       builder: (ctx) {
         final scheme = Theme.of(ctx).colorScheme;
         return SafeArea(

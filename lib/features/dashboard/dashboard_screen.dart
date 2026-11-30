@@ -10,6 +10,7 @@ import '../../core/parser/uri_parser.dart';
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
+import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../node_editor/node_editor_screen.dart';
@@ -90,16 +91,59 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ],
                   ),
         actions: [
-          IconButton(
-            tooltip: _searching ? '关闭搜索' : '搜索节点',
-            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-            onPressed: () {
-              setState(() {
-                _searching = !_searching;
-                if (!_searching) _searchQuery = '';
-              });
-            },
-          ),
+          if (isWide && MediaQuery.sizeOf(context).width >= 900)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: SizedBox(
+                width: 210,
+                child: TextField(
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: '搜索节点...',
+                    hintStyle: const TextStyle(fontSize: 12.5),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 17),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 34,
+                      minHeight: 34,
+                    ),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 15),
+                            padding: EdgeInsets.zero,
+                            onPressed: () => setState(() {
+                              _searchQuery = '';
+                              _searching = false;
+                            }),
+                          )
+                        : null,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (v) => setState(() {
+                    _searchQuery = v;
+                    _searching = v.trim().isNotEmpty;
+                  }),
+                ),
+              ),
+            )
+          else
+            IconButton(
+              tooltip: _searching ? '关闭搜索' : '搜索节点',
+              icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+              onPressed: () {
+                setState(() {
+                  _searching = !_searching;
+                  if (!_searching) _searchQuery = '';
+                });
+              },
+            ),
           PopupMenuButton<String>(
             tooltip: '延迟测速',
             icon: ui.isTestingLatency
@@ -294,10 +338,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   ) {
     final visible = ui.visibleGroups;
     if (visible.length <= 1) return;
-    showModalBottomSheet<void>(
+    showAdaptiveModal<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      desktopMaxWidth: 440,
       builder: (_) => GroupPickerSheet(
         groups: visible,
         activeGroupId: ui.activeGroup.id,
@@ -795,9 +838,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           );
         }
       case 'share':
-        await showModalBottomSheet<void>(
+        await showAdaptiveModal<void>(
           context: context,
-          isScrollControlled: true,
+          desktopMaxWidth: 400,
           builder: (_) => QrShareSheet(node: node),
         );
       case 'edit':

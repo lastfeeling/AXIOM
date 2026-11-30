@@ -30,6 +30,31 @@ class AdaptiveShell extends ConsumerStatefulWidget {
 class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   _ShellTab _activeTab = _ShellTab.dashboard;
 
+  // Per-tab nested Navigators on Desktop so pushing detail routes (Chain Proxy,
+  // DNS, Node Editor) NEVER covers or hides `_DesktopSidebar`!
+  final List<GlobalKey<NavigatorState>> _desktopNavKeys = List.generate(
+    5,
+    (_) => GlobalKey<NavigatorState>(),
+  );
+  final ValueNotifier<bool> _desktopMonitorActive = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _desktopMonitorActive.dispose();
+    super.dispose();
+  }
+
+  Widget _buildDesktopTabNavigator(int index, Widget rootChild) {
+    return RepaintBoundary(
+      child: Navigator(
+        key: _desktopNavKeys[index],
+        onGenerateRoute: (_) => MaterialPageRoute<void>(
+          builder: (_) => rootChild,
+        ),
+      ),
+    );
+  }
+
   static const _mobileTabs = <_ShellTab>[
     _ShellTab.dashboard,
     _ShellTab.subscriptions,
@@ -167,6 +192,9 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
             final desktopIndex = _desktopTabs.indexOf(_activeTab);
             final safeDesktopIndex = desktopIndex >= 0 ? desktopIndex : 0;
             final monitorActive = _activeTab == _ShellTab.monitor;
+            if (_desktopMonitorActive.value != monitorActive) {
+              _desktopMonitorActive.value = monitorActive;
+            }
 
             return Scaffold(
               backgroundColor: Colors.transparent,
@@ -175,8 +203,15 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                   _DesktopSidebar(
                     destinations: _desktopDestinations,
                     selectedIndex: safeDesktopIndex,
-                    onSelected: (i) =>
-                        setState(() => _activeTab = _desktopTabs[i]),
+                    onSelected: (i) {
+                      if (i == safeDesktopIndex) {
+                        _desktopNavKeys[i]
+                            .currentState
+                            ?.popUntil((route) => route.isFirst);
+                      } else {
+                        setState(() => _activeTab = _desktopTabs[i]);
+                      }
+                    },
                     ui: uiState,
                     liquidGlass: liquidGlass,
                   ),
@@ -184,24 +219,33 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                     child: IndexedStack(
                       index: safeDesktopIndex,
                       children: [
-                        const RepaintBoundary(child: DashboardScreen()),
-                        const RepaintBoundary(
-                          child: SubscriptionsScreen(embedded: true),
+                        _buildDesktopTabNavigator(0, const DashboardScreen()),
+                        _buildDesktopTabNavigator(
+                          1,
+                          const SubscriptionsScreen(embedded: true),
                         ),
-                        const RepaintBoundary(child: RoutingDnsScreen()),
-                        RepaintBoundary(
-                          child: ConnectionsLogsScreen(
-                            embedded: true,
-                            isActive: monitorActive,
+                        _buildDesktopTabNavigator(2, const RoutingDnsScreen()),
+                        _buildDesktopTabNavigator(
+                          3,
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _desktopMonitorActive,
+                            builder: (_, active, _) => ConnectionsLogsScreen(
+                              embedded: true,
+                              isActive: active,
+                            ),
                           ),
                         ),
-                        const RepaintBoundary(child: SettingsScreen()),
+                        _buildDesktopTabNavigator(4, const SettingsScreen()),
                       ],
                     ),
                   ),
                 ],
               ),
             );
+          }
+
+          if (_desktopMonitorActive.value) {
+            _desktopMonitorActive.value = false;
           }
 
           final mobileIdx = _mobileTabs.indexOf(_activeTab);

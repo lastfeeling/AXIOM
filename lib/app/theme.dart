@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -293,6 +295,15 @@ class MifanTheme {
     );
   }
 
+  /// Unified CJK-safe Windows font family so Simplified Chinese & Kanji never mix
+  /// Yu Gothic (thick) + SimSun/DengXian (thin) inside the same word.
+  static String? get platformFontFamily =>
+      Platform.isWindows ? 'Microsoft YaHei UI' : null;
+
+  static List<String>? get platformFontFallback => Platform.isWindows
+      ? const <String>['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji']
+      : null;
+
   static ThemeData _buildThemeData({
     required ColorScheme scheme,
     required LiquidGlassMode glassMode,
@@ -303,12 +314,39 @@ class MifanTheme {
     final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
     final floatBg = MifanSurfaceLevel.floatingOf(scheme).colorOf(scheme);
     final subtleDivider = scheme.onSurface.withValues(alpha: 0.10);
+    final fontFamily = platformFontFamily;
+    final fontFallback = platformFontFallback;
+
+    final baseTextTheme = (isDark
+            ? Typography.material2021().white
+            : Typography.material2021().black)
+        .apply(
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+      bodyColor: scheme.onSurface,
+      displayColor: scheme.onSurface,
+    );
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+      textTheme: baseTextTheme,
+      primaryTextTheme: baseTextTheme,
       scaffoldBackgroundColor: pageBg,
       dividerColor: subtleDivider,
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(99),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged)) {
+            return scheme.onSurface.withValues(alpha: 0.34);
+          }
+          return scheme.onSurface.withValues(alpha: 0.18);
+        }),
+      ),
       dividerTheme: DividerThemeData(
         color: subtleDivider,
         thickness: 0.6,
@@ -330,6 +368,8 @@ class MifanTheme {
               isDark ? Brightness.light : Brightness.dark,
         ),
         titleTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFallback,
           color: scheme.onSurface,
           fontSize: 20,
           fontWeight: FontWeight.w800,
@@ -353,6 +393,8 @@ class MifanTheme {
         selectedColor: scheme.primary,
         side: BorderSide.none,
         labelStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFallback,
           fontSize: 13,
           fontWeight: FontWeight.w600,
           color: WidgetStateColor.resolveWith((states) {
@@ -363,6 +405,8 @@ class MifanTheme {
           }),
         ),
         secondaryLabelStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFallback,
           fontSize: 13,
           fontWeight: FontWeight.w700,
           color: scheme.onPrimary,
@@ -460,7 +504,12 @@ class MifanTheme {
         backgroundColor: isDark
             ? scheme.surfaceContainerHighest
             : const Color(0xFF1F232B),
-        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
+        contentTextStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFallback,
+          color: Colors.white,
+          fontSize: 13,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );

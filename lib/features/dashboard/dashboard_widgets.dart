@@ -46,6 +46,22 @@ class HeroConnectionCard extends ConsumerWidget {
         ? (ui.activeNode?.latencyMs ?? ui.activeNode?.tcpPingMs)
         : null;
 
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+
+    if (isWide) {
+      return _buildDesktopStatusBar(
+        context: context,
+        scheme: scheme,
+        notifier: notifier,
+        isConnected: isConnected,
+        isBusy: isBusy,
+        group: group,
+        nodeCount: nodeCount,
+        activeTitle: activeTitle,
+        activeDelay: activeDelay,
+      );
+    }
+
     return LiquidGlassCard(
       liquidGlass: liquidGlass,
       highlighted: isConnected,
@@ -282,6 +298,213 @@ class HeroConnectionCard extends ConsumerWidget {
       ),
     );
   }
+
+  String _desktopPresetLabel(RoutingPreset p) => switch (p) {
+        RoutingPreset.bypassLanAndCn => '规则',
+        RoutingPreset.gfwOnly => '海外',
+        RoutingPreset.globalProxy => '全局',
+        RoutingPreset.directAll => '直连',
+      };
+
+  Widget _buildDesktopStatusBar({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required AppStateNotifier notifier,
+    required bool isConnected,
+    required bool isBusy,
+    required SubscriptionGroup group,
+    required int nodeCount,
+    required String activeTitle,
+    required int? activeDelay,
+  }) {
+    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final showInlinePresets =
+        !group.isFullProfile && MediaQuery.sizeOf(context).width >= 960;
+
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      highlighted: isConnected,
+      borderRadius: 16,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isConnected
+                  ? const Color(0xFF10B981)
+                  : (isBusy ? const Color(0xFFF59E0B) : scheme.outline),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        activeTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (activeDelay != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        formatLatency(activeDelay),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: MifanTheme.latencyColor(activeDelay, context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                if (isConnected)
+                  RepaintBoundary(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final traffic = ref.watch(liveTrafficProvider);
+                        return Text(
+                          '${ui.connectionState.displayName} · ↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        );
+                      },
+                    ),
+                  )
+                else
+                  Text(
+                    '${ui.connectionState.displayName} · ${group.name} ($nodeCount 个节点)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (showInlinePresets) ...[
+            const SizedBox(width: 12),
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: blockBg,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final preset in RoutingPreset.values)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => notifier.updateRouting(
+                        ui.data.routing.copyWith(preset: preset),
+                      ),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ui.data.routing.preset == preset
+                              ? scheme.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _desktopPresetLabel(preset),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: ui.data.routing.preset == preset
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: ui.data.routing.preset == preset
+                                ? scheme.onPrimary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ] else if (group.isFullProfile) ...[
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: blockBg,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Text(
+                '配置档分流',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 12),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor:
+                  isConnected ? const Color(0xFFEF4444) : scheme.primary,
+              foregroundColor: isConnected ? Colors.white : scheme.onPrimary,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: isBusy ? null : notifier.toggleConnect,
+            icon: isBusy
+                ? SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: isConnected ? Colors.white : scheme.onPrimary,
+                    ),
+                  )
+                : Icon(
+                    isConnected
+                        ? Icons.power_settings_new_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 18,
+                  ),
+            label: Text(
+              isConnected ? '断开代理' : '启动代理',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Compact multi-subscription picker bar:
@@ -412,12 +635,16 @@ class GroupPickerBar extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        mode.shortLabel,
+                        switch (mode) {
+                          NodeSortMode.defaultOrder => '默认',
+                          NodeSortMode.latency => '延迟',
+                          NodeSortMode.name => '名称',
+                        },
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: activeGroup.sortMode == mode
                               ? FontWeight.w700
-                              : FontWeight.w500,
+                              : FontWeight.w400,
                           color: activeGroup.sortMode == mode
                               ? scheme.primary
                               : scheme.onSurfaceVariant,

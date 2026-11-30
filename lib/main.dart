@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/adaptive_shell.dart';
@@ -23,6 +24,16 @@ class AxiomApp extends ConsumerWidget {
     return MaterialApp(
       title: 'AXIOM',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [
+        Locale('zh', 'CN'),
+        Locale('en', 'US'),
+      ],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: MifanTheme.light(settings: settings),
       darkTheme: MifanTheme.dark(settings: settings),
       themeMode: settings.themePreference.themeMode,

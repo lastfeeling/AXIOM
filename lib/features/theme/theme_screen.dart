@@ -9,48 +9,80 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../models/app_settings.dart';
+import '../../ui/adaptive_modal.dart';
 
-/// FlClash-inspired Theme & Liquid Glass Customization screen with live interactive
-/// phone preview, 4 color styles, Pure Black OLED toggle, 3-tier Liquid Glass selector,
-/// floating/docked nav bar toggle, 3-tab iOS palette color picker, and text scaling.
+/// FlClash-inspired Theme & Appearance Customization screen:
+/// - Mobile (`width < 720`): live interactive phone preview, 3-tier Liquid Glass,
+///   floating/docked bottom navigation bar selector.
+/// - Desktop (`width >= 720`): live Windows desktop window preview, clean desktop
+///   window backdrop toggle (标准纯色 / 透明磨砂), zero mobile bottom-bar clutter.
 class ThemeScreen extends ConsumerWidget {
-  const ThemeScreen({super.key});
+  const ThemeScreen({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings =
         ref.watch(uiCoreStateProvider.select((s) => s.data.settings));
     final notifier = ref.read(appStateProvider.notifier);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 720;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('主题')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
-            children: [
+    final list = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            embedded ? 28 : 16,
+            embedded ? 20 : 8,
+            embedded ? 28 : 16,
+            40,
+          ),
+          children: [
+            if (embedded) ...[
+              const Text(
+                '主题',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (isDesktop)
+              _DesktopWindowPreviewCard(settings: settings)
+            else
               _ThemeLivePreviewCard(settings: settings),
-              const SizedBox(height: 20),
-              _ThemeModeSection(
+            const SizedBox(height: 20),
+            _ThemeModeSection(
+              settings: settings,
+              isDesktop: isDesktop,
+              onChanged: (pref) => notifier.updateSettings(
+                settings.copyWith(themePreference: pref),
+              ),
+            ),
+            const SizedBox(height: 20),
+            _PureBlackSection(
+              settings: settings,
+              isDesktop: isDesktop,
+              onChanged: (pure) => notifier.updateSettings(
+                settings.copyWith(pureBlack: pure),
+              ),
+            ),
+            const SizedBox(height: 20),
+            _PrimaryColorSection(
+              settings: settings,
+              onUpdate: notifier.updateSettings,
+            ),
+            const SizedBox(height: 20),
+            if (isDesktop)
+              _DesktopBackdropSection(
                 settings: settings,
-                onChanged: (pref) => notifier.updateSettings(
-                  settings.copyWith(themePreference: pref),
+                onChanged: (enabled) => notifier.updateSettings(
+                  settings.copyWith(
+                    liquidGlassMode:
+                        enabled ? LiquidGlassMode.ultra : LiquidGlassMode.none,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              _PureBlackSection(
-                settings: settings,
-                onChanged: (pure) => notifier.updateSettings(
-                  settings.copyWith(pureBlack: pure),
-                ),
-              ),
-              const SizedBox(height: 20),
-              _PrimaryColorSection(
-                settings: settings,
-                onUpdate: notifier.updateSettings,
-              ),
-              const SizedBox(height: 20),
+              )
+            else ...[
               _LiquidGlassSection(
                 settings: settings,
                 onChanged: (mode) => notifier.updateSettings(
@@ -64,15 +96,21 @@ class ThemeScreen extends ConsumerWidget {
                   settings.copyWith(floatingNavBar: floating),
                 ),
               ),
-              const SizedBox(height: 20),
-              _TextScaleSection(
-                settings: settings,
-                onUpdate: notifier.updateSettings,
-              ),
             ],
-          ),
+            const SizedBox(height: 20),
+            _TextScaleSection(
+              settings: settings,
+              onUpdate: notifier.updateSettings,
+            ),
+          ],
         ),
       ),
+    );
+
+    if (embedded) return list;
+    return Scaffold(
+      appBar: AppBar(title: const Text('主题')),
+      body: list,
     );
   }
 }
@@ -367,16 +405,336 @@ class _ThemeLivePreviewCardState extends State<_ThemeLivePreviewCard>
 }
 
 // =============================================================================
+// 1b. Desktop Live Window Preview (Windows / macOS / Linux wide viewports)
+// =============================================================================
+
+class _DesktopWindowPreviewCard extends StatelessWidget {
+  const _DesktopWindowPreviewCard({required this.settings});
+
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final hostScheme = Theme.of(context).colorScheme;
+    final brightness = switch (settings.themePreference) {
+      ThemePreference.light => Brightness.light,
+      ThemePreference.dark => Brightness.dark,
+      ThemePreference.system => MediaQuery.platformBrightnessOf(context),
+    };
+    final previewScheme = MifanTheme.buildColorScheme(
+      seedColor: settings.primaryColor,
+      brightness: brightness,
+      style: settings.colorStyle,
+      pureBlack: settings.pureBlack,
+    );
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: MifanSurfaceLevel.card.colorOf(hostScheme),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: TweenAnimationBuilder<ColorScheme>(
+        tween: _ColorSchemeTween(end: previewScheme),
+        duration: const Duration(milliseconds: 240),
+        builder: (_, animatedScheme, _) => Container(
+          width: 312,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(
+                  alpha: hostScheme.brightness == Brightness.dark ? 0.36 : 0.12,
+                ),
+                blurRadius: 20,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: AspectRatio(
+            aspectRatio: 16 / 10,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: _MiniDesktopWindow(
+                colorScheme: animatedScheme,
+                translucent: settings.liquidGlassEnabled,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniDesktopWindow extends StatelessWidget {
+  const _MiniDesktopWindow({
+    required this.colorScheme,
+    this.translucent = false,
+    this.compact = false,
+  });
+
+  final ColorScheme colorScheme;
+  final bool translucent;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = colorScheme.brightness == Brightness.dark;
+    final pageBg = MifanSurfaceLevel.page.colorOf(colorScheme);
+    final cardBg = MifanSurfaceLevel.card.colorOf(colorScheme);
+    final blockBg = MifanSurfaceLevel.block.colorOf(colorScheme);
+    final sidebarBg = isDark ? colorScheme.surfaceContainerLow : cardBg;
+    final muted = colorScheme.onSurfaceVariant.withValues(alpha: 0.35);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: pageBg,
+        gradient: translucent
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(pageBg, colorScheme.primary, isDark ? 0.08 : 0.06)!,
+                  pageBg,
+                ],
+              )
+            : null,
+        border: Border.all(
+          color: colorScheme.onSurface.withValues(alpha: 0.10),
+          width: compact ? 0.6 : 1.0,
+        ),
+      ),
+      child: Row(
+        children: [
+          // Mini Desktop Sidebar
+          Container(
+            width: compact ? 15 : 68,
+            color: sidebarBg,
+            padding: EdgeInsets.all(compact ? 2.5 : 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  height: compact ? 3.5 : 11,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary,
+                    borderRadius: BorderRadius.circular(compact ? 1.5 : 4),
+                  ),
+                ),
+                SizedBox(height: compact ? 2.5 : 8),
+                for (int i = 0; i < (compact ? 2 : 4); i++) ...[
+                  Container(
+                    height: compact ? 2.5 : 9,
+                    decoration: BoxDecoration(
+                      color: i == 0
+                          ? colorScheme.primary.withValues(alpha: 0.22)
+                          : muted.withValues(alpha: 0.30),
+                      borderRadius: BorderRadius.circular(compact ? 1.2 : 4),
+                    ),
+                  ),
+                  SizedBox(height: compact ? 2 : 4),
+                ],
+                const Spacer(),
+                Container(
+                  height: compact ? 4 : 18,
+                  decoration: BoxDecoration(
+                    color: blockBg,
+                    borderRadius: BorderRadius.circular(compact ? 1.5 : 5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Mini Desktop Content Area
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 3.5 : 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!compact) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (int i = 0; i < 3; i++) ...[
+                          Container(
+                            width: 7,
+                            height: 2.2,
+                            margin: const EdgeInsets.only(left: 5),
+                            decoration: BoxDecoration(
+                              color: muted,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  // Mini Hero Status Strip
+                  Container(
+                    height: compact ? 7 : 26,
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 2 : 7),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(compact ? 2.5 : 7),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: compact ? 3 : 6,
+                          height: compact ? 3 : 6,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF10B981),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        SizedBox(width: compact ? 2 : 6),
+                        Expanded(
+                          child: Container(
+                            height: compact ? 2 : 5,
+                            decoration: BoxDecoration(
+                              color: muted,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: compact ? 2 : 6),
+                        Container(
+                          width: compact ? 6 : 24,
+                          height: compact ? 4 : 12,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary,
+                            borderRadius: BorderRadius.circular(compact ? 2 : 4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: compact ? 3 : 8),
+                  // Mini 3-column Node Grid
+                  Expanded(
+                    child: GridView.count(
+                      physics: const NeverScrollableScrollPhysics(),
+                      crossAxisCount: compact ? 2 : 3,
+                      mainAxisSpacing: compact ? 2.5 : 6,
+                      crossAxisSpacing: compact ? 2.5 : 6,
+                      childAspectRatio: compact ? 1.5 : 2.0,
+                      children: [
+                        for (int i = 0; i < (compact ? 4 : 6); i++)
+                          Container(
+                            decoration: BoxDecoration(
+                              color: i == 0
+                                  ? colorScheme.primary.withValues(alpha: 0.16)
+                                  : cardBg,
+                              borderRadius:
+                                  BorderRadius.circular(compact ? 2 : 6),
+                              border: i == 0
+                                  ? Border.all(
+                                      color: colorScheme.primary,
+                                      width: compact ? 0.8 : 1.1,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopBackdropSection extends StatelessWidget {
+  const _DesktopBackdropSection({
+    required this.settings,
+    required this.onChanged,
+  });
+
+  final AppSettings settings;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionHeader(
+          icon: Icons.blur_on_rounded,
+          label: '窗口材质',
+        ),
+        _GroupedChoiceCard<bool>(
+          value: settings.liquidGlassEnabled,
+          onChanged: onChanged,
+          options: [
+            _ChoiceOption(
+              value: false,
+              label: '标准纯色',
+              leading: _MiniDesktopThumb(
+                child: _MiniDesktopWindow(
+                  colorScheme: scheme,
+                  translucent: false,
+                  compact: true,
+                ),
+              ),
+            ),
+            _ChoiceOption(
+              value: true,
+              label: '透明磨砂',
+              leading: _MiniDesktopThumb(
+                child: _MiniDesktopWindow(
+                  colorScheme: scheme,
+                  translucent: true,
+                  compact: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniDesktopThumb extends StatelessWidget {
+  const _MiniDesktopThumb({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 48,
+      height: 32,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: child,
+      ),
+    );
+  }
+}
+
+// =============================================================================
 // 2. Theme Mode / Pure Black / Liquid Glass / Navigation Bar Sections
 // =============================================================================
 
 class _ThemeModeSection extends StatelessWidget {
   const _ThemeModeSection({
     required this.settings,
+    required this.isDesktop,
     required this.onChanged,
   });
 
   final AppSettings settings;
+  final bool isDesktop;
   final ValueChanged<ThemePreference> onChanged;
 
   @override
@@ -392,16 +750,31 @@ class _ThemeModeSection extends StatelessWidget {
       style: settings.colorStyle,
       pureBlack: settings.pureBlack,
     );
-    final light = _AxiomMiniScreen(
-      colorScheme: lightScheme,
-      floatingBar: settings.floatingNavBar,
-      glassMode: settings.effectiveLiquidGlassMode,
-    );
-    final dark = _AxiomMiniScreen(
-      colorScheme: darkScheme,
-      floatingBar: settings.floatingNavBar,
-      glassMode: settings.effectiveLiquidGlassMode,
-    );
+    final Widget light = isDesktop
+        ? _MiniDesktopWindow(
+            colorScheme: lightScheme,
+            translucent: settings.liquidGlassEnabled,
+            compact: true,
+          )
+        : _AxiomMiniScreen(
+            colorScheme: lightScheme,
+            floatingBar: settings.floatingNavBar,
+            glassMode: settings.effectiveLiquidGlassMode,
+          );
+    final Widget dark = isDesktop
+        ? _MiniDesktopWindow(
+            colorScheme: darkScheme,
+            translucent: settings.liquidGlassEnabled,
+            compact: true,
+          )
+        : _AxiomMiniScreen(
+            colorScheme: darkScheme,
+            floatingBar: settings.floatingNavBar,
+            glassMode: settings.effectiveLiquidGlassMode,
+          );
+
+    Widget wrapThumb(Widget child) =>
+        isDesktop ? _MiniDesktopThumb(child: child) : _MiniScreenThumb(screen: child);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -417,19 +790,17 @@ class _ThemeModeSection extends StatelessWidget {
             _ChoiceOption(
               value: ThemePreference.system,
               label: '跟随系统',
-              leading: _MiniScreenThumb(
-                screen: _MiniSplitScreen(light: light, dark: dark),
-              ),
+              leading: wrapThumb(_MiniSplitScreen(light: light, dark: dark)),
             ),
             _ChoiceOption(
               value: ThemePreference.light,
               label: '浅色',
-              leading: _MiniScreenThumb(screen: light),
+              leading: wrapThumb(light),
             ),
             _ChoiceOption(
               value: ThemePreference.dark,
               label: '深色',
-              leading: _MiniScreenThumb(screen: dark),
+              leading: wrapThumb(dark),
             ),
           ],
         ),
@@ -441,26 +812,40 @@ class _ThemeModeSection extends StatelessWidget {
 class _PureBlackSection extends StatelessWidget {
   const _PureBlackSection({
     required this.settings,
+    required this.isDesktop,
     required this.onChanged,
   });
 
   final AppSettings settings;
+  final bool isDesktop;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    Widget thumb(bool pureBlack) => _MiniScreenThumb(
-          screen: _AxiomMiniScreen(
-            colorScheme: MifanTheme.buildColorScheme(
-              seedColor: settings.primaryColor,
-              brightness: Brightness.dark,
-              style: settings.colorStyle,
-              pureBlack: pureBlack,
-            ),
-            floatingBar: settings.floatingNavBar,
-            glassMode: settings.effectiveLiquidGlassMode,
+    Widget thumb(bool pureBlack) {
+      final scheme = MifanTheme.buildColorScheme(
+        seedColor: settings.primaryColor,
+        brightness: Brightness.dark,
+        style: settings.colorStyle,
+        pureBlack: pureBlack,
+      );
+      if (isDesktop) {
+        return _MiniDesktopThumb(
+          child: _MiniDesktopWindow(
+            colorScheme: scheme,
+            translucent: settings.liquidGlassEnabled,
+            compact: true,
           ),
         );
+      }
+      return _MiniScreenThumb(
+        screen: _AxiomMiniScreen(
+          colorScheme: scheme,
+          floatingBar: settings.floatingNavBar,
+          glassMode: settings.effectiveLiquidGlassMode,
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -640,10 +1025,9 @@ class _PrimaryColorSection extends StatelessWidget {
     required String title,
     required Future<void> Function(int argb) onConfirmed,
   }) async {
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showAdaptiveModal<int>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      desktopMaxWidth: 420,
       builder: (_) => _CustomColorPickerSheet(
         title: title,
         initialColor: initialColor,
@@ -656,8 +1040,9 @@ class _PrimaryColorSection extends StatelessWidget {
   }
 
   Future<void> _showSwatchMenu(BuildContext context, int colorValue) async {
-    final action = await showModalBottomSheet<String>(
+    final action = await showAdaptiveModal<String>(
       context: context,
+      desktopMaxWidth: 320,
       builder: (ctx) {
         final scheme = Theme.of(ctx).colorScheme;
         return SafeArea(
@@ -909,47 +1294,50 @@ class _ColorSwatchCircle extends StatelessWidget {
             : Colors.black;
     return SizedBox.square(
       dimension: 44,
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              AnimatedOpacity(
-                opacity: selected ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 180),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: color, width: 2.5),
+      child: GestureDetector(
+        onSecondaryTapUp: (_) => onLongPress(),
+        child: Material(
+          color: Colors.transparent,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                AnimatedOpacity(
+                  opacity: selected ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: color, width: 2.5),
+                    ),
                   ),
                 ),
-              ),
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              ),
-              AnimatedScale(
-                scale: selected ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutBack,
-                child: Icon(
-                  Icons.check_rounded,
-                  size: 18,
-                  color: checkColor,
+                AnimatedScale(
+                  scale: selected ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutBack,
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 18,
+                    color: checkColor,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
