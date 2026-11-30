@@ -403,16 +403,22 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     } catch (_) {}
   }
 
-  static Future<bool> startAndroidEphemeralCore(String configJson) async {
-    if (!Platform.isAndroid) return false;
+  static Future<({bool ok, String? error})> startAndroidEphemeralCore(
+    String configJson,
+  ) async {
+    if (!Platform.isAndroid) {
+      return (ok: false, error: '当前非 Android 平台');
+    }
     try {
       final res = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
         'startEphemeralCore',
         {'configJson': configJson},
       );
-      return res?['ok'] == true;
-    } catch (_) {
-      return false;
+      final ok = res?['ok'] == true;
+      final msg = res?['message']?.toString();
+      return (ok: ok, error: (msg != null && msg.isNotEmpty) ? msg : null);
+    } catch (e) {
+      return (ok: false, error: e.toString());
     }
   }
 

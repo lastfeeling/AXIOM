@@ -221,6 +221,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                     _protocol == ProxyProtocol.shadowsocks ||
                     _protocol == ProxyProtocol.hysteria2 ||
                     _protocol == ProxyProtocol.tuic ||
+                    _protocol == ProxyProtocol.anytls ||
                     _protocol == ProxyProtocol.socks ||
                     _protocol == ProxyProtocol.http) ...[
                   TextFormField(

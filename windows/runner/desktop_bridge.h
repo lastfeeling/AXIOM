@@ -93,6 +93,8 @@ class DesktopBridge {
   bool close_to_tray_ = true;
   bool is_connected_ = false;
   std::string current_mode_ = "systemProxy";
+  int32_t mixed_port_ = 10808;
+  bool allow_lan_ = false;
   bool tray_added_ = false;
   bool hotkey_registered_ = false;
   NOTIFYICONDATAW nid_{};

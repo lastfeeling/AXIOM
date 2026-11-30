@@ -101,18 +101,43 @@ void main() {
       expect(socks?.protocol, ProxyProtocol.socks);
       expect(socks?.username, 'resuser');
       expect(socks?.password, 'respass');
+
+      final anytls = ShareUriParser.parseLine(
+        'anytls://mysecretpw@any.example.com:8443/?sni=cdn.example.com&insecure=1&fp=chrome&alpn=h2,http/1.1&idle_session_check_interval=30s&idle_session_timeout=45s&min_idle_session=2#JP-AnyTLS',
+      );
+      expect(anytls, isNotNull);
+      expect(anytls!.protocol, ProxyProtocol.anytls);
+      expect(anytls.name, 'JP-AnyTLS');
+      expect(anytls.password, 'mysecretpw');
+      expect(anytls.port, 8443);
+      expect(anytls.tls, TlsSecurityType.tls);
+      expect(anytls.sni, 'cdn.example.com');
+      expect(anytls.allowInsecure, isTrue);
+      expect(anytls.fingerprint, 'chrome');
+      expect(anytls.alpn, ['h2', 'http/1.1']);
+      expect(anytls.idleSessionCheckInterval, 30);
+      expect(anytls.idleSessionTimeout, 45);
+      expect(anytls.minIdleSession, 2);
+
+      final anytlsExport = ShareUriParser.toShareUri(anytls);
+      final anytlsReparsed = ShareUriParser.parseLine(anytlsExport);
+      expect(anytlsReparsed?.protocol, ProxyProtocol.anytls);
+      expect(anytlsReparsed?.password, 'mysecretpw');
+      expect(anytlsReparsed?.sni, 'cdn.example.com');
+      expect(anytlsReparsed?.idleSessionTimeout, 45);
     });
   });
 
   group('SubscriptionParser multi-format auto detection', () {
     test('parses Base64 subscription & Subscription-Userinfo header', () {
       const lines =
-          'trojan://pw1@a.example.com:443#NodeA\nhy2://pw2@b.example.com:443#NodeB';
+          'trojan://pw1@a.example.com:443#NodeA\nhy2://pw2@b.example.com:443#NodeB\nanytls://pw3@c.example.com:443?sni=c.example.com#NodeC';
       final b64 = base64.encode(utf8.encode(lines));
       final parsed = SubscriptionParser.parseContent(b64, groupId: 'g1');
-      expect(parsed.nodes.length, 2);
+      expect(parsed.nodes.length, 3);
       expect(parsed.nodes.first.name, 'NodeA');
-      expect(parsed.nodes.last.protocol, ProxyProtocol.hysteria2);
+      expect(parsed.nodes[1].protocol, ProxyProtocol.hysteria2);
+      expect(parsed.nodes.last.protocol, ProxyProtocol.anytls);
 
       final traffic = SubscriptionTrafficInfo.parseHeader(
         'upload=1073741824; download=2147483648; total=10737418240; expire=1900000000',
@@ -122,7 +147,7 @@ void main() {
       expect(traffic.usageRatio, closeTo(0.3, 0.001));
     });
 
-    test('parses Clash YAML with proxy-groups and rules', () {
+    test('parses Clash YAML with AnyTLS, proxy-groups and rules', () {
       const clashYaml = '''
 proxies:
   - name: "SG-VLESS"
@@ -144,6 +169,21 @@ proxies:
     sni: jp.example.com
     up: 50 Mbps
     down: 200 Mbps
+  - name: "HK-AnyTLS"
+    type: anytls
+    server: hk.example.com
+    port: 443
+    password: anytlspassword
+    servername: ""
+    sni: hk.cdn.example.com
+    client-fingerprint: none
+    skip-cert-verify: true
+    alpn:
+      - h2
+      - http/1.1
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 2
 proxy-groups:
   - name: "PROXY"
     type: select
@@ -151,11 +191,13 @@ proxy-groups:
       - AUTO
       - SG-VLESS
       - JP-HY2
+      - HK-AnyTLS
   - name: "AUTO"
     type: url-test
     proxies:
       - SG-VLESS
       - JP-HY2
+      - HK-AnyTLS
 rules:
   - DOMAIN-SUFFIX,google.com,PROXY
   - GEOIP,CN,DIRECT
@@ -164,9 +206,55 @@ rules:
       final parsed = SubscriptionParser.parseContent(clashYaml, groupId: 'clash');
       expect(parsed.rawFormat, RawProfileFormat.clashYaml);
       expect(parsed.isFullProfileCapable, isTrue);
-      expect(parsed.nodes.length, 2);
+      expect(parsed.nodes.length, 3);
       expect(parsed.nodes.first.tls, TlsSecurityType.reality);
-      expect(parsed.nodes.last.downMbps, 200);
+      expect(parsed.nodes[1].downMbps, 200);
+      final anytlsNode = parsed.nodes.last;
+      expect(anytlsNode.protocol, ProxyProtocol.anytls);
+      expect(anytlsNode.tls, TlsSecurityType.tls);
+      expect(anytlsNode.sni, 'hk.cdn.example.com');
+      expect(anytlsNode.fingerprint, isEmpty);
+      expect(anytlsNode.allowInsecure, isTrue);
+      expect(anytlsNode.idleSessionCheckInterval, 30);
+      expect(anytlsNode.idleSessionTimeout, 30);
+      expect(anytlsNode.minIdleSession, 2);
+    });
+
+    test('parses native sing-box JSON containing anytls outbound', () {
+      final rawJson = jsonEncode({
+        'outbounds': [
+          {
+            'type': 'selector',
+            'tag': 'proxy',
+            'outbounds': ['US-AnyTLS'],
+          },
+          {
+            'type': 'anytls',
+            'tag': 'US-AnyTLS',
+            'server': 'us.example.com',
+            'server_port': 443,
+            'password': 'sb-password',
+            'idle_session_check_interval': '30s',
+            'idle_session_timeout': '60s',
+            'min_idle_session': 1,
+            'tls': {
+              'enabled': true,
+              'server_name': 'us.example.com',
+              'utls': {'enabled': true, 'fingerprint': 'firefox'},
+            },
+          },
+        ],
+      });
+      final parsed = SubscriptionParser.parseContent(rawJson, groupId: 'sb');
+      expect(parsed.rawFormat, RawProfileFormat.singBoxJson);
+      expect(parsed.nodes.length, 1);
+      final n = parsed.nodes.first;
+      expect(n.protocol, ProxyProtocol.anytls);
+      expect(n.password, 'sb-password');
+      expect(n.fingerprint, 'firefox');
+      expect(n.idleSessionCheckInterval, 30);
+      expect(n.idleSessionTimeout, 60);
+      expect(n.minIdleSession, 1);
     });
   });
 }

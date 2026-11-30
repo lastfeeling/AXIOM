@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../constants/app_version.dart';
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
@@ -133,6 +134,7 @@ class SingBoxConfigCompiler {
     required String clashSecret,
     required bool includeTun,
     required bool isAndroid,
+    bool useAutoFastest = false,
   }) {
     final byId = {for (final n in allNodes) n.id: n};
     final builtIns = routing.effectiveBuiltInPolicies;
@@ -174,6 +176,8 @@ class SingBoxConfigCompiler {
 
     final compiledNodeOutbounds = <Map<String, dynamic>>[];
     final selectableTags = <String>[];
+    final groupNodeIdSet = {for (final n in groupNodes) n.id};
+    final autoTestTags = <String>[];
 
     final orderedNodes = <ProxyNode>[
       activeNode,
@@ -187,16 +191,38 @@ class SingBoxConfigCompiler {
       final outbound = compileNodeOutbound(node, byId);
       compiledNodeOutbounds.add(outbound);
       selectableTags.add(node.tag);
+      if (groupNodeIdSet.contains(node.id)) {
+        autoTestTags.add(node.tag);
+      }
     }
+
+    final hasAutoFastest = autoTestTags.length >= 2;
+    final selectorMembers = <String>[
+      if (hasAutoFastest) kAutoFastestOutboundTag,
+      ...selectableTags,
+    ];
+    final defaultTag = (useAutoFastest && hasAutoFastest)
+        ? kAutoFastestOutboundTag
+        : activeNode.tag;
 
     final outbounds = <Map<String, dynamic>>[
       {
         'type': 'selector',
         'tag': 'proxy',
-        'outbounds': selectableTags,
-        'default': activeNode.tag,
+        'outbounds': selectorMembers,
+        'default': defaultTag,
         'interrupt_exist_connections': false,
       },
+      if (hasAutoFastest)
+        {
+          'type': 'urltest',
+          'tag': kAutoFastestOutboundTag,
+          'outbounds': autoTestTags,
+          'url': settings.urlTestUrl,
+          'interval': '3m',
+          'tolerance': 50,
+          'interrupt_exist_connections': false,
+        },
       ...compiledNodeOutbounds,
       {'type': 'direct', 'tag': 'direct'},
     ];
@@ -298,7 +324,11 @@ class SingBoxConfigCompiler {
 
     final outbounds = <Map<String, dynamic>>[
       for (final id in neededIds)
-        if (byId[id] != null) compileNodeOutbound(byId[id]!, byId),
+        if (byId[id] != null &&
+            byId[id]!.server.trim().isNotEmpty &&
+            byId[id]!.port > 0 &&
+            byId[id]!.port <= 65535)
+          compileNodeOutbound(byId[id]!, byId, isEphemeralTest: true),
       {'type': 'direct', 'tag': 'direct'},
     ];
 
@@ -351,6 +381,8 @@ class SingBoxConfigCompiler {
     required bool includeTun,
     required bool isAndroid,
     Map<String, String> selectedGroupOverrides = const {},
+    List<ProxyNode> extraChainedNodes = const [],
+    Map<String, ProxyNode> allNodesById = const {},
   }) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
@@ -358,23 +390,98 @@ class SingBoxConfigCompiler {
     }
     final config = Map<String, dynamic>.from(decoded);
 
-    // Apply user's offline pre-selected group members to selector outbounds
-    if (selectedGroupOverrides.isNotEmpty && config['outbounds'] is List) {
+    if (config['outbounds'] is List) {
+      final rawOutbounds = List<dynamic>.from(config['outbounds'] as List);
+      final existingTags = <String>{
+        for (final item in rawOutbounds)
+          if (item is Map && item['tag'] != null) item['tag'].toString(),
+      };
+
+      // Inject user-created chained nodes + external relay dependencies
+      final extraChainedTags = <String>[];
+      final emittedExternalById = <String, String>{};
+      if (extraChainedNodes.isNotEmpty) {
+        final lookupById = <String, ProxyNode>{
+          ...allNodesById,
+          for (final n in extraChainedNodes) n.id: n,
+        };
+
+        String? ensureOutbound(ProxyNode node, Set<String> visiting) {
+          if (visiting.contains(node.id)) return null;
+          if (emittedExternalById.containsKey(node.id)) {
+            return emittedExternalById[node.id];
+          }
+          if (!node.isChained && existingTags.contains(node.name)) {
+            return node.name;
+          }
+          if (node.server.trim().isEmpty ||
+              node.port <= 0 ||
+              node.port > 65535) {
+            return null;
+          }
+
+          visiting.add(node.id);
+          String? resolvedRelayTag;
+          if (node.isChained) {
+            final relay = lookupById[node.detourNodeId];
+            if (relay != null) {
+              resolvedRelayTag = ensureOutbound(relay, visiting);
+            }
+          }
+          visiting.remove(node.id);
+
+          final desiredTag =
+              node.name.trim().isNotEmpty ? node.name.trim() : node.tag;
+          final outTag =
+              existingTags.contains(desiredTag) ? node.tag : desiredTag;
+          if (existingTags.contains(outTag)) return outTag;
+
+          final out = compileNodeOutbound(node, lookupById);
+          out['tag'] = outTag;
+          if (resolvedRelayTag != null && resolvedRelayTag.isNotEmpty) {
+            out['detour'] = resolvedRelayTag;
+          } else {
+            out.remove('detour');
+          }
+          rawOutbounds.add(out);
+          existingTags.add(outTag);
+          emittedExternalById[node.id] = outTag;
+          return outTag;
+        }
+
+        for (final chained in extraChainedNodes) {
+          if (!chained.isChained) continue;
+          final tag = ensureOutbound(chained, <String>{});
+          if (tag != null && !extraChainedTags.contains(tag)) {
+            extraChainedTags.add(tag);
+          }
+        }
+      }
+
+      // Inject chained tags into selector groups & apply user's offline selectedGroupOverrides
       final patchedOutbounds = <dynamic>[];
-      for (final item in config['outbounds'] as List) {
+      for (final item in rawOutbounds) {
         if (item is Map) {
           final map = Map<String, dynamic>.from(item);
           final tag = map['tag']?.toString();
           final type = map['type']?.toString().toLowerCase();
-          if (type == 'selector' &&
-              tag != null &&
-              selectedGroupOverrides.containsKey(tag)) {
-            final desired = selectedGroupOverrides[tag]!;
+          if (type == 'selector' && tag != null) {
             final members = map['outbounds'] is List
                 ? (map['outbounds'] as List).map((e) => e.toString()).toList()
-                : const <String>[];
-            if (members.contains(desired)) {
-              map['default'] = desired;
+                : <String>[];
+            for (final chainedTag in extraChainedTags) {
+              if (chainedTag != tag && !members.contains(chainedTag)) {
+                members.add(chainedTag);
+              }
+            }
+            if (extraChainedTags.isNotEmpty) {
+              map['outbounds'] = members;
+            }
+            if (selectedGroupOverrides.containsKey(tag)) {
+              final desired = selectedGroupOverrides[tag]!;
+              if (members.contains(desired)) {
+                map['default'] = desired;
+              }
             }
           }
           patchedOutbounds.add(map);
@@ -409,10 +516,32 @@ class SingBoxConfigCompiler {
     );
   }
 
+  /// Verified uTLS fingerprints accepted by sing-box v1.14.6.
+  /// Passing invalid strings such as `none` or a SHA-256 cert hash causes sing-box to reject the entire config.
+  static const Set<String> _validUtlsFingerprints = <String>{
+    'chrome',
+    'firefox',
+    'safari',
+    'ios',
+    'android',
+    'edge',
+    '360',
+    'qq',
+    'random',
+    'randomized',
+  };
+
+  static String? _sanitizeUtlsFingerprint(String raw) {
+    final fp = raw.trim().toLowerCase();
+    if (fp.isEmpty || !_validUtlsFingerprints.contains(fp)) return null;
+    return fp;
+  }
+
   static Map<String, dynamic> compileNodeOutbound(
     ProxyNode node,
-    Map<String, ProxyNode> byId,
-  ) {
+    Map<String, ProxyNode> byId, {
+    bool isEphemeralTest = false,
+  }) {
     final out = <String, dynamic>{
       'type': node.protocol.singBoxType,
       'tag': node.tag,
@@ -483,6 +612,26 @@ class SingBoxConfigCompiler {
             node.congestionControl.isEmpty ? 'bbr' : node.congestionControl;
         out['udp_relay_mode'] =
             node.udpRelayMode.isEmpty ? 'native' : node.udpRelayMode;
+        _attachTls(out, node, defaultTls: true);
+
+      case ProxyProtocol.anytls:
+        out['password'] = node.password;
+        if (!isEphemeralTest) {
+          if (node.idleSessionCheckInterval != null &&
+              node.idleSessionCheckInterval! > 0) {
+            out['idle_session_check_interval'] =
+                '${node.idleSessionCheckInterval}s';
+          }
+          if (node.idleSessionTimeout != null && node.idleSessionTimeout! > 0) {
+            out['idle_session_timeout'] = '${node.idleSessionTimeout}s';
+          }
+          if (node.minIdleSession != null && node.minIdleSession! >= 0) {
+            out['min_idle_session'] = node.minIdleSession;
+          }
+        } else {
+          // Keep ephemeral URLTest sessions lightweight so connections close cleanly
+          out['min_idle_session'] = 0;
+        }
         _attachTls(out, node, defaultTls: true);
 
       case ProxyProtocol.socks:
@@ -566,10 +715,11 @@ class SingBoxConfigCompiler {
       if (node.alpn.isNotEmpty) 'alpn': node.alpn,
     };
 
-    if (node.fingerprint.isNotEmpty) {
+    final validFp = _sanitizeUtlsFingerprint(node.fingerprint);
+    if (validFp != null) {
       tlsMap['utls'] = {
         'enabled': true,
-        'fingerprint': node.fingerprint,
+        'fingerprint': validFp,
       };
     }
 

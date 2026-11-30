@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
+#include <flutter_windows.h>
 #include <shellapi.h>
 #include <wininet.h>
 
@@ -254,7 +255,7 @@ void DesktopBridge::RegisterMethodChannel() {
 
         if (method == "enableSystemProxy") {
           std::string host = "127.0.0.1";
-          int32_t port = 7890;
+          int32_t port = 10808;
           std::string bypass =
               "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;"
               "172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;"
@@ -335,6 +336,14 @@ void DesktopBridge::RegisterMethodChannel() {
             }
             if (const auto* m = GetStringArg(*args, "mode")) {
               current_mode_ = *m;
+            }
+            if (const auto* p = GetIntArg(*args, "mixedPort")) {
+              if (*p > 0 && *p <= 65535) {
+                mixed_port_ = *p;
+              }
+            }
+            if (const auto* lan = GetBoolArg(*args, "allowLan")) {
+              allow_lan_ = *lan;
             }
             if (const auto* t = GetStringArg(*args, "tooltip")) {
               UpdateTrayTooltip(WideFromUtf8(*t));
@@ -458,9 +467,15 @@ void DesktopBridge::ShowTrayContextMenu() {
   if (menu == nullptr) return;
 
   const bool is_admin = IsRunningAsAdminNative();
+  const std::wstring port_str = std::to_wstring(mixed_port_);
+  std::wstring local_info = L"\u672C\u5730:[mixed:" + port_str + L"]";
+  if (allow_lan_) {
+    local_info += L"  \u5C40\u57DF\u7F51:[mixed:" + port_str + L"]";
+  }
 
   AppendMenuW(menu, MF_STRING, kCmdTrayShow,
               L"\u663E\u793A AXIOM \u4E3B\u7A97\u53E3");
+  AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, local_info.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(
       menu, MF_STRING, kCmdTrayToggleConnect,
@@ -521,6 +536,18 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
   }
 
   switch (message) {
+    case WM_GETMINMAXINFO: {
+      auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+      if (mmi != nullptr) {
+        const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+        const double scale = dpi > 0 ? (dpi / 96.0) : 1.0;
+        mmi->ptMinTrackSize.x = static_cast<LONG>(760.0 * scale);
+        mmi->ptMinTrackSize.y = static_cast<LONG>(540.0 * scale);
+      }
+      *out_result = 0;
+      return true;
+    }
+
     case WM_QUERYENDSESSION:
       *out_result = TRUE;
       return true;

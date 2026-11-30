@@ -72,8 +72,8 @@ enum ThemePreference {
 
   String get displayName => switch (this) {
         ThemePreference.system => '跟随系统',
-        ThemePreference.light => '浅色模式',
-        ThemePreference.dark => '深色模式',
+        ThemePreference.light => '浅色',
+        ThemePreference.dark => '深色',
       };
 
   static ThemePreference fromString(String? value) {
@@ -84,11 +84,81 @@ enum ThemePreference {
   }
 }
 
+/// FlClash-inspired 4-style color seeding (vivid / tinted / soft / monochrome).
+enum ThemeColorStyle {
+  vivid,
+  tinted,
+  soft,
+  monochrome;
+
+  String get displayName => switch (this) {
+        ThemeColorStyle.vivid => '鲜明',
+        ThemeColorStyle.tinted => '浅染',
+        ThemeColorStyle.soft => '柔和',
+        ThemeColorStyle.monochrome => '单色',
+      };
+
+  String get description => switch (this) {
+        ThemeColorStyle.vivid => '保留纯正主题色，页面保持通透中性灰白',
+        ThemeColorStyle.tinted => '保留纯正主题色，页面与卡片融入柔和同色微染',
+        ThemeColorStyle.soft => '柔和色调点缀，降低视觉饱和度更耐看',
+        ThemeColorStyle.monochrome => '黑白灰极简单色风格，专注信息层级',
+      };
+
+  static ThemeColorStyle fromString(String? value) {
+    return ThemeColorStyle.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => ThemeColorStyle.vivid,
+    );
+  }
+}
+
+/// FlClash-inspired 3-tier Liquid Glass rendering quality.
+enum LiquidGlassMode {
+  none,
+  standard,
+  ultra;
+
+  String get displayName => switch (this) {
+        LiquidGlassMode.none => '关闭',
+        LiquidGlassMode.standard => '标准',
+        LiquidGlassMode.ultra => '极致',
+      };
+
+  String get description => switch (this) {
+        LiquidGlassMode.none => '纯色悬浮层级，零着色器开销更省电',
+        LiquidGlassMode.standard => 'iOS 光学折射边缘与柔和磨砂，兼顾流畅与续航',
+        LiquidGlassMode.ultra => '双层光学折射、棱镜边缘色散与自适应对比度',
+      };
+
+  static LiquidGlassMode fromString(String? value) {
+    return LiquidGlassMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => LiquidGlassMode.ultra,
+    );
+  }
+}
+
+/// Curated iOS / FlClash default accent swatches.
+const int kDefaultPrimaryColorValue = 0xFF007AFF;
+const int kDefaultMixedPort = 10808;
+const List<int> kDefaultPrimaryColors = <int>[
+  0xFF007AFF, // Classic Blue
+  0xFFCB30E0, // Orchid Purple
+  0xFFFF2D55, // Berry Pink
+  0xFFFF383C, // Coral Red
+  0xFFFF8D28, // Vibrant Orange
+  0xFFFFCC00, // Amber Gold
+  0xFF34C759, // Emerald Green
+  0xFF8E8E93, // Graphite Gray
+];
+
 class AppSettings {
   const AppSettings({
     this.activeCore = CoreEngineType.singBox,
     this.takeoverMode = InboundTakeoverMode.tun,
-    this.mixedPort = 7890,
+    this.mixedPort = kDefaultMixedPort,
+    this.portMigrated10808 = true,
     this.clashApiPort = 9090,
     this.allowLan = false,
     this.tunStack = TunStack.gvisor,
@@ -98,7 +168,15 @@ class AppSettings {
     this.urlTestTimeoutMs = 5000,
     this.urlTestConcurrency = 12,
     this.themePreference = ThemePreference.system,
-    this.liquidGlassEnabled = true,
+    this.pureBlack = false,
+    this.primaryColorValue = kDefaultPrimaryColorValue,
+    this.customPrimaryColors = kDefaultPrimaryColors,
+    this.colorStyle = ThemeColorStyle.vivid,
+    this.liquidGlassMode = LiquidGlassMode.ultra,
+    this.floatingNavBar = true,
+    this.customTextScaleEnabled = false,
+    this.textScaleFactor = 1.0,
+    bool? liquidGlassEnabled,
     this.closeToTray = true,
     this.updateSubOnlyWhenConnected = false,
     this.autoUpdateSubscriptions = false,
@@ -106,11 +184,12 @@ class AppSettings {
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.logLevel = 'info',
-  });
+  }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
   final CoreEngineType activeCore;
   final InboundTakeoverMode takeoverMode;
   final int mixedPort;
+  final bool portMigrated10808;
   final int clashApiPort;
   final bool allowLan;
   final TunStack tunStack;
@@ -120,7 +199,15 @@ class AppSettings {
   final int urlTestTimeoutMs;
   final int urlTestConcurrency;
   final ThemePreference themePreference;
-  final bool liquidGlassEnabled;
+  final bool pureBlack;
+  final int primaryColorValue;
+  final List<int> customPrimaryColors;
+  final ThemeColorStyle colorStyle;
+  final LiquidGlassMode liquidGlassMode;
+  final bool floatingNavBar;
+  final bool customTextScaleEnabled;
+  final double textScaleFactor;
+  final bool? _legacyLiquidGlassOverride;
   final bool closeToTray;
   final bool updateSubOnlyWhenConnected;
   final bool autoUpdateSubscriptions;
@@ -129,10 +216,28 @@ class AppSettings {
   final String? selectedNodeId;
   final String logLevel;
 
+  /// Effective Liquid Glass mode (honors legacy bool constructor override if passed).
+  LiquidGlassMode get effectiveLiquidGlassMode {
+    if (_legacyLiquidGlassOverride != null) {
+      return _legacyLiquidGlassOverride
+          ? (liquidGlassMode == LiquidGlassMode.none
+              ? LiquidGlassMode.ultra
+              : liquidGlassMode)
+          : LiquidGlassMode.none;
+    }
+    return liquidGlassMode;
+  }
+
+  bool get liquidGlassEnabled =>
+      effectiveLiquidGlassMode != LiquidGlassMode.none;
+
+  Color get primaryColor => Color(primaryColorValue);
+
   AppSettings copyWith({
     CoreEngineType? activeCore,
     InboundTakeoverMode? takeoverMode,
     int? mixedPort,
+    bool? portMigrated10808,
     int? clashApiPort,
     bool? allowLan,
     TunStack? tunStack,
@@ -142,6 +247,14 @@ class AppSettings {
     int? urlTestTimeoutMs,
     int? urlTestConcurrency,
     ThemePreference? themePreference,
+    bool? pureBlack,
+    int? primaryColorValue,
+    List<int>? customPrimaryColors,
+    ThemeColorStyle? colorStyle,
+    LiquidGlassMode? liquidGlassMode,
+    bool? floatingNavBar,
+    bool? customTextScaleEnabled,
+    double? textScaleFactor,
     bool? liquidGlassEnabled,
     bool? closeToTray,
     bool? updateSubOnlyWhenConnected,
@@ -152,10 +265,24 @@ class AppSettings {
     bool clearSelectedNode = false,
     String? logLevel,
   }) {
+    final LiquidGlassMode nextGlassMode;
+    if (liquidGlassMode != null) {
+      nextGlassMode = liquidGlassMode;
+    } else if (liquidGlassEnabled != null) {
+      nextGlassMode = liquidGlassEnabled
+          ? (effectiveLiquidGlassMode == LiquidGlassMode.none
+              ? LiquidGlassMode.ultra
+              : effectiveLiquidGlassMode)
+          : LiquidGlassMode.none;
+    } else {
+      nextGlassMode = effectiveLiquidGlassMode;
+    }
+
     return AppSettings(
       activeCore: activeCore ?? this.activeCore,
       takeoverMode: takeoverMode ?? this.takeoverMode,
       mixedPort: mixedPort ?? this.mixedPort,
+      portMigrated10808: portMigrated10808 ?? this.portMigrated10808,
       clashApiPort: clashApiPort ?? this.clashApiPort,
       allowLan: allowLan ?? this.allowLan,
       tunStack: tunStack ?? this.tunStack,
@@ -165,7 +292,17 @@ class AppSettings {
       urlTestTimeoutMs: urlTestTimeoutMs ?? this.urlTestTimeoutMs,
       urlTestConcurrency: urlTestConcurrency ?? this.urlTestConcurrency,
       themePreference: themePreference ?? this.themePreference,
-      liquidGlassEnabled: liquidGlassEnabled ?? this.liquidGlassEnabled,
+      pureBlack: pureBlack ?? this.pureBlack,
+      primaryColorValue: primaryColorValue ?? this.primaryColorValue,
+      customPrimaryColors: customPrimaryColors ?? this.customPrimaryColors,
+      colorStyle: colorStyle ?? this.colorStyle,
+      liquidGlassMode: nextGlassMode,
+      floatingNavBar: floatingNavBar ?? this.floatingNavBar,
+      customTextScaleEnabled:
+          customTextScaleEnabled ?? this.customTextScaleEnabled,
+      textScaleFactor: (textScaleFactor ?? this.textScaleFactor)
+          .clamp(0.8, 1.4)
+          .toDouble(),
       closeToTray: closeToTray ?? this.closeToTray,
       updateSubOnlyWhenConnected:
           updateSubOnlyWhenConnected ?? this.updateSubOnlyWhenConnected,
@@ -184,6 +321,7 @@ class AppSettings {
         'activeCore': activeCore.name,
         'takeoverMode': takeoverMode.name,
         'mixedPort': mixedPort,
+        'portMigrated10808': portMigrated10808,
         'clashApiPort': clashApiPort,
         'allowLan': allowLan,
         'tunStack': tunStack.name,
@@ -193,7 +331,15 @@ class AppSettings {
         'urlTestTimeoutMs': urlTestTimeoutMs,
         'urlTestConcurrency': urlTestConcurrency,
         'themePreference': themePreference.name,
+        'pureBlack': pureBlack,
+        'primaryColorValue': primaryColorValue,
+        'customPrimaryColors': customPrimaryColors,
+        'colorStyle': colorStyle.name,
+        'liquidGlassMode': effectiveLiquidGlassMode.name,
         'liquidGlassEnabled': liquidGlassEnabled,
+        'floatingNavBar': floatingNavBar,
+        'customTextScaleEnabled': customTextScaleEnabled,
+        'textScaleFactor': textScaleFactor,
         'closeToTray': closeToTray,
         'updateSubOnlyWhenConnected': updateSubOnlyWhenConnected,
         'autoUpdateSubscriptions': autoUpdateSubscriptions,
@@ -204,11 +350,30 @@ class AppSettings {
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final rawColors = json['customPrimaryColors'];
+    final parsedColors = rawColors is List
+        ? rawColors
+            .whereType<num>()
+            .map((e) => e.toInt())
+            .toList()
+        : kDefaultPrimaryColors;
+
+    final LiquidGlassMode glassMode;
+    if (json['liquidGlassMode'] != null) {
+      glassMode =
+          LiquidGlassMode.fromString(json['liquidGlassMode']?.toString());
+    } else if (json['liquidGlassEnabled'] == false) {
+      glassMode = LiquidGlassMode.none;
+    } else {
+      glassMode = LiquidGlassMode.ultra;
+    }
+
     return AppSettings(
       activeCore: CoreEngineType.fromString(json['activeCore']?.toString()),
       takeoverMode:
           InboundTakeoverMode.fromString(json['takeoverMode']?.toString()),
-      mixedPort: (json['mixedPort'] as num?)?.toInt() ?? 7890,
+      mixedPort: (json['mixedPort'] as num?)?.toInt() ?? kDefaultMixedPort,
+      portMigrated10808: json['portMigrated10808'] == true,
       clashApiPort: (json['clashApiPort'] as num?)?.toInt() ?? 9090,
       allowLan: json['allowLan'] == true,
       tunStack: TunStack.fromString(json['tunStack']?.toString()),
@@ -220,7 +385,18 @@ class AppSettings {
       urlTestConcurrency: (json['urlTestConcurrency'] as num?)?.toInt() ?? 12,
       themePreference:
           ThemePreference.fromString(json['themePreference']?.toString()),
-      liquidGlassEnabled: json['liquidGlassEnabled'] != false,
+      pureBlack: json['pureBlack'] == true,
+      primaryColorValue: (json['primaryColorValue'] as num?)?.toInt() ??
+          kDefaultPrimaryColorValue,
+      customPrimaryColors:
+          parsedColors.isNotEmpty ? parsedColors : kDefaultPrimaryColors,
+      colorStyle: ThemeColorStyle.fromString(json['colorStyle']?.toString()),
+      liquidGlassMode: glassMode,
+      floatingNavBar: json['floatingNavBar'] != false,
+      customTextScaleEnabled: json['customTextScaleEnabled'] == true,
+      textScaleFactor: ((json['textScaleFactor'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.8, 1.4)
+          .toDouble(),
       closeToTray: json['closeToTray'] != false,
       updateSubOnlyWhenConnected: json['updateSubOnlyWhenConnected'] == true,
       autoUpdateSubscriptions: json['autoUpdateSubscriptions'] == true,

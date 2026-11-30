@@ -19,6 +19,8 @@ class FullClashProfileCompiler {
     required bool includeTun,
     required bool isAndroid,
     Map<String, String> selectedGroupOverrides = const {},
+    List<ProxyNode> extraChainedNodes = const [],
+    Map<String, ProxyNode> allNodesById = const {},
   }) {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) {
@@ -33,13 +35,79 @@ class FullClashProfileCompiler {
 
     final byId = {for (final n in nodes) n.id: n};
     final validOutboundTags = <String>{'DIRECT', 'REJECT'};
+    final emittedNodeTags = <String>{};
     final nodeOutbounds = <Map<String, dynamic>>[];
 
     for (final node in nodes) {
+      if (node.name.isEmpty || emittedNodeTags.contains(node.name)) continue;
       final out = SingBoxConfigCompiler.compileNodeOutbound(node, byId);
       out['tag'] = node.name;
       nodeOutbounds.add(out);
+      emittedNodeTags.add(node.name);
       validOutboundTags.add(node.name);
+    }
+
+    // Inject user-created chained nodes belonging to this Full Profile group
+    // (along with any external relay dependencies from other groups).
+    final extraChainedTags = <String>[];
+    final emittedExternalById = <String, String>{};
+    if (extraChainedNodes.isNotEmpty) {
+      final lookupById = <String, ProxyNode>{
+        ...byId,
+        ...allNodesById,
+        for (final n in extraChainedNodes) n.id: n,
+      };
+
+      String? ensureOutbound(ProxyNode node, Set<String> visiting) {
+        if (visiting.contains(node.id)) return null;
+        if (emittedExternalById.containsKey(node.id)) {
+          return emittedExternalById[node.id];
+        }
+        if (!node.isChained && emittedNodeTags.contains(node.name)) {
+          return node.name;
+        }
+        if (node.server.trim().isEmpty ||
+            node.port <= 0 ||
+            node.port > 65535) {
+          return null;
+        }
+
+        visiting.add(node.id);
+        String? resolvedRelayTag;
+        if (node.isChained) {
+          final relay = lookupById[node.detourNodeId];
+          if (relay != null) {
+            resolvedRelayTag = ensureOutbound(relay, visiting);
+          }
+        }
+        visiting.remove(node.id);
+
+        final desiredTag = node.name.trim().isNotEmpty ? node.name.trim() : node.tag;
+        final outTag =
+            emittedNodeTags.contains(desiredTag) ? node.tag : desiredTag;
+        if (emittedNodeTags.contains(outTag)) return outTag;
+
+        final out = SingBoxConfigCompiler.compileNodeOutbound(node, lookupById);
+        out['tag'] = outTag;
+        if (resolvedRelayTag != null && resolvedRelayTag.isNotEmpty) {
+          out['detour'] = resolvedRelayTag;
+        } else {
+          out.remove('detour');
+        }
+        nodeOutbounds.add(out);
+        emittedNodeTags.add(outTag);
+        validOutboundTags.add(outTag);
+        emittedExternalById[node.id] = outTag;
+        return outTag;
+      }
+
+      for (final chained in extraChainedNodes) {
+        if (!chained.isChained) continue;
+        final tag = ensureOutbound(chained, <String>{});
+        if (tag != null && !extraChainedTags.contains(tag)) {
+          extraChainedTags.add(tag);
+        }
+      }
     }
 
     final rawGroups = doc['proxy-groups'];
@@ -73,6 +141,15 @@ class FullClashProfileCompiler {
           } else if (validOutboundTags.contains(memberName) &&
               memberName != name) {
             members.add(memberName);
+          }
+        }
+        if (type != 'url-test' &&
+            type != 'fallback' &&
+            type != 'load-balance') {
+          for (final chainedTag in extraChainedTags) {
+            if (chainedTag != name && !members.contains(chainedTag)) {
+              members.add(chainedTag);
+            }
           }
         }
         if (members.isEmpty) continue;

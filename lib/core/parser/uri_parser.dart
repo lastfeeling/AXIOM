@@ -5,7 +5,7 @@ import '../../models/proxy_protocol.dart';
 import '../utils/formatters.dart';
 
 /// Bidirectional parser & serializer for standard proxy share URIs:
-/// vless://, vmess://, trojan://, ss://, hy2://, hysteria2://, tuic://, socks://, http(s)://
+/// vless://, vmess://, trojan://, ss://, hy2://, hysteria2://, tuic://, anytls://, socks://, http(s)://
 class ShareUriParser {
   static ProxyNode? parseLine(
     String rawLine, {
@@ -26,6 +26,7 @@ class ShareUriParser {
         'ss' => _parseShadowsocks(line, groupId),
         'hy2' || 'hysteria2' => _parseHysteria2(line, groupId),
         'tuic' => _parseTuic(line, groupId),
+        'anytls' => _parseAnyTls(line, groupId),
         'socks' || 'socks5' => _parseSocks(line, groupId),
         'http' || 'https' => _parseHttp(line, groupId, scheme == 'https'),
         _ => null,
@@ -338,6 +339,74 @@ class ShareUriParser {
     );
   }
 
+  static ProxyNode? _parseAnyTls(String line, String groupId) {
+    final uri = Uri.parse(line);
+    if (uri.host.isEmpty) return null;
+    final q = uri.queryParameters;
+    final alpn = (q['alpn'] ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final rawFp = (q['fp'] ?? q['fingerprint'] ?? q['client-fingerprint'] ?? '')
+        .trim();
+    final sec = (q['security'] ?? '').trim().toLowerCase();
+    final pbk = q['pbk'] ?? '';
+    final tls = (sec == 'reality' || pbk.isNotEmpty)
+        ? TlsSecurityType.reality
+        : TlsSecurityType.tls;
+
+    return ProxyNode(
+      id: generateId('n'),
+      groupId: groupId,
+      name: _decodeFragment(uri.fragment, '${uri.host}:${uri.port}'),
+      protocol: ProxyProtocol.anytls,
+      server: uri.host,
+      port: uri.hasPort ? uri.port : 443,
+      password: Uri.decodeComponent(uri.userInfo),
+      tls: tls,
+      sni: (q['sni']?.trim().isNotEmpty == true)
+          ? q['sni']!.trim()
+          : ((q['peer']?.trim().isNotEmpty == true)
+              ? q['peer']!.trim()
+              : uri.host),
+      alpn: alpn,
+      fingerprint: rawFp.toLowerCase() == 'none' ? '' : rawFp,
+      allowInsecure: _isTruthy(
+        q['insecure'] ?? q['allowInsecure'] ?? q['allow_insecure'],
+      ),
+      realityPublicKey: pbk,
+      realityShortId: q['sid'] ?? '',
+      idleSessionCheckInterval: _parseDurationSeconds(
+        q['idle_session_check_interval'] ?? q['idle-session-check-interval'],
+      ),
+      idleSessionTimeout: _parseDurationSeconds(
+        q['idle_session_timeout'] ?? q['idle-session-timeout'],
+      ),
+      minIdleSession: int.tryParse(
+        q['min_idle_session'] ?? q['min-idle-session'] ?? '',
+      ),
+    );
+  }
+
+  static int? _parseDurationSeconds(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final s = raw.trim().toLowerCase();
+    final direct = int.tryParse(s);
+    if (direct != null) return direct;
+    final match = RegExp(r'^(\d+)\s*(ms|s|m|h)$').firstMatch(s);
+    if (match == null) return null;
+    final val = int.tryParse(match.group(1)!);
+    if (val == null) return null;
+    return switch (match.group(2)) {
+      'h' => val * 3600,
+      'm' => val * 60,
+      's' => val,
+      'ms' => (val / 1000).ceil(),
+      _ => val,
+    };
+  }
+
   static ProxyNode? _parseSocks(String line, String groupId) {
     final uri = Uri.parse(line);
     if (uri.host.isEmpty) return null;
@@ -501,6 +570,31 @@ class ShareUriParser {
           if (node.allowInsecure) 'allow_insecure': '1',
         };
         return 'tuic://${Uri.encodeComponent(node.uuid)}:${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}?${_encodeQuery(params)}#$frag';
+
+      case ProxyProtocol.anytls:
+        final params = <String, String>{
+          if (node.sni.isNotEmpty) 'sni': node.sni,
+          if (node.fingerprint.isNotEmpty) 'fp': node.fingerprint,
+          if (node.alpn.isNotEmpty) 'alpn': node.alpn.join(','),
+          if (node.allowInsecure) 'insecure': '1',
+          if (node.tls == TlsSecurityType.reality &&
+              node.realityPublicKey.isNotEmpty)
+            'security': 'reality',
+          if (node.tls == TlsSecurityType.reality &&
+              node.realityPublicKey.isNotEmpty)
+            'pbk': node.realityPublicKey,
+          if (node.tls == TlsSecurityType.reality &&
+              node.realityShortId.isNotEmpty)
+            'sid': node.realityShortId,
+          if (node.idleSessionCheckInterval != null)
+            'idle_session_check_interval': '${node.idleSessionCheckInterval}s',
+          if (node.idleSessionTimeout != null)
+            'idle_session_timeout': '${node.idleSessionTimeout}s',
+          if (node.minIdleSession != null)
+            'min_idle_session': '${node.minIdleSession}',
+        };
+        final qStr = params.isEmpty ? '' : '?${_encodeQuery(params)}';
+        return 'anytls://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}$qStr#$frag';
 
       case ProxyProtocol.socks:
         final auth = node.username.isNotEmpty

@@ -1,15 +1,23 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme.dart';
+import '../../core/parser/profile_structure_parser.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
-import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../../models/subscription_group.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
+import '../settings/settings_subscreens.dart';
 
+/// Mode-aware minimalist Routing screen aligned with FlClash's clean grouped aesthetic:
+/// - Active Full Profile -> displays that profile's native rules with search & target filter.
+/// - Active Node List group -> single-row mode switcher + custom rules + concise built-in rules.
+/// - Low-frequency DNS & Sniff settings moved cleanly into [DnsAdvancedScreen].
 class RoutingDnsScreen extends ConsumerStatefulWidget {
   const RoutingDnsScreen({super.key});
 
@@ -17,414 +25,355 @@ class RoutingDnsScreen extends ConsumerStatefulWidget {
   ConsumerState<RoutingDnsScreen> createState() => _RoutingDnsScreenState();
 }
 
-class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
+  String _ruleTargetFilter = 'ALL';
+  String _ruleSearchQuery = '';
+  String? _lastFullProfileGroupId;
 
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
+  String _presetShortTabLabel(RoutingPreset preset) => switch (preset) {
+        RoutingPreset.bypassLanAndCn => '规则',
+        RoutingPreset.gfwOnly => '海外',
+        RoutingPreset.globalProxy => '全局',
+        RoutingPreset.directAll => '直连',
+      };
 
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
-    final liquidGlass = ui.data.settings.liquidGlassEnabled;
+    final notifier = ref.read(appStateProvider.notifier);
+    final routing = ui.data.routing;
+    final group = ui.activeGroup;
+    final chainCount = ui.data.nodes.where((n) => n.isChained).length;
+
+    if (group.id != _lastFullProfileGroupId) {
+      _lastFullProfileGroupId = group.id;
+      _ruleTargetFilter = 'ALL';
+      _ruleSearchQuery = '';
+    }
+
+    void pushPage(Widget page) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => page),
+      );
+    }
+
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final hPad = isWide ? 24.0 : 16.0;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('分流与规则'),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: '内置聚合分流'),
-            Tab(text: '自定义与 DNS'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildBuiltInRulesTab(context, ui, liquidGlass),
-          _buildCustomAndDnsTab(context, ui, liquidGlass),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBuiltInRulesTab(
-    BuildContext context,
-    AppUiState ui,
-    bool liquidGlass,
-  ) {
-    final notifier = ref.read(appStateProvider.notifier);
-    final routing = ui.data.routing;
-    final builtIns = routing.effectiveBuiltInPolicies;
-    final nodesById = {for (final n in ui.data.nodes) n.id: n};
-    final scheme = Theme.of(context).colorScheme;
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
-          children: [
-            // Routing Preset Selector
-            LiquidGlassCard(
-              liquidGlass: liquidGlass,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      appBar: AppBar(title: const Text('分流')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: isWide ? 960 : 760),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(hPad, 8, hPad, isWide ? 28 : 112),
+            children: [
+              // 1. Common Tools Group (Per-App / Process, Chain Proxy, DNS & Sniff)
+              SettingsSection(
                 children: [
-                  Text(
-                    '基础分流模式',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final preset in RoutingPreset.values)
-                        ChoiceChip(
-                          label: Text(preset.shortName),
-                          selected: routing.preset == preset,
-                          onSelected: (_) => notifier.updateRouting(
-                            routing.copyWith(preset: preset),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    routing.preset.displayName,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Quick Per-App (Android) / Process Split (Windows) & Chain Proxy Row
-            Row(
-              children: [
-                Expanded(
-                  child: LiquidGlassCard(
-                    liquidGlass: liquidGlass,
-                    borderRadius: 18,
-                    padding: const EdgeInsets.all(14),
+                  SettingsNavRow(
+                    icon: Platform.isAndroid
+                        ? Icons.apps_rounded
+                        : Icons.terminal_rounded,
+                    title: Platform.isAndroid ? '分应用代理' : '按进程分流',
+                    trailingValue: Platform.isAndroid
+                        ? (routing.perAppConfig.mode == PerAppProxyMode.off
+                            ? '全部应用'
+                            : '已选 ${routing.perAppConfig.packages.length} 个')
+                        : '${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条',
                     onTap: () {
                       if (Platform.isAndroid) {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const PerAppProxyScreen(),
-                          ),
-                        );
+                        pushPage(const PerAppProxyScreen());
                       } else {
                         _showDesktopProcessRuleSheet(context, ref);
                       }
                     },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Platform.isAndroid
-                              ? Icons.apps_rounded
-                              : Icons.terminal_rounded,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          Platform.isAndroid ? '分应用代理' : '按进程分流 (.exe)',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          Platform.isAndroid
-                              ? (routing.perAppConfig.mode ==
-                                      PerAppProxyMode.off
-                                  ? '当前接管全部应用'
-                                  : '已选 ${routing.perAppConfig.packages.length} 个应用')
-                              : '已配置 ${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条进程规则',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: LiquidGlassCard(
-                    liquidGlass: liquidGlass,
-                    borderRadius: 18,
-                    padding: const EdgeInsets.all(14),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const ChainProxyScreen(),
+                  SettingsNavRow(
+                    icon: Icons.link_rounded,
+                    title: '链式代理',
+                    trailingValue: chainCount > 0 ? '$chainCount 条' : null,
+                    onTap: () => pushPage(
+                      ChainProxyScreen(
+                        initialGroupId: group.id,
+                        allowGroupSelection: true,
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.link_rounded, color: scheme.tertiary),
-                        const SizedBox(height: 8),
-                        const Text(
-                          '链式代理',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '已配置 ${ui.data.nodes.where((n) => n.isChained).length} 条中转链',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Built-in Comprehensive Aggregated Rule Matrix (20 MetaCubeX .srs rule-sets)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '内置全量聚合规则库 (MetaCubeX 20 规则集)',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '离线内置主流服务 `.srs` 规则，点击右侧策略标签可绑定专属节点或链式落地',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
+                  SettingsNavRow(
+                    icon: Icons.dns_outlined,
+                    title: 'DNS 与嗅探',
+                    trailingValue: routing.dnsMode == DnsMode.fakeIp
+                        ? 'FakeIP'
+                        : 'Real-IP',
+                    onTap: () => pushPage(const DnsAdvancedScreen()),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 10),
+              const SizedBox(height: 18),
 
-            for (final policy in builtIns) ...[
-              _BuiltInCategoryCard(
-                policy: policy,
-                liquidGlass: liquidGlass,
-                targetNodeName: policy.targetNodeId != null
-                    ? nodesById[policy.targetNodeId]?.name
-                    : null,
-                onToggle: (v) =>
-                    notifier.updateBuiltInRulePolicy(policy.category, enabled: v),
-                onConfigureAction: () =>
-                    _showPolicyActionSheet(context, ref, policy),
-              ),
-              const SizedBox(height: 8),
+              // 2. Mode-Aware Rules Section
+              if (group.isFullProfile)
+                ..._buildFullProfileRulesSection(context, group)
+              else
+                ..._buildNodeModeRulesSection(context, ui, notifier),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildCustomAndDnsTab(
+  List<Widget> _buildFullProfileRulesSection(
     BuildContext context,
-    AppUiState ui,
-    bool liquidGlass,
+    SubscriptionGroup group,
   ) {
-    final notifier = ref.read(appStateProvider.notifier);
-    final routing = ui.data.routing;
-    final nodesById = {for (final n in ui.data.nodes) n.id: n};
+    final scheme = Theme.of(context).colorScheme;
+    final structure = ProfileStructureParser.parse(group);
+    final q = _ruleSearchQuery.trim().toLowerCase();
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 820),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
+    final topTargets = structure.ruleCountByTarget.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final filteredRules = structure.rules.where((r) {
+      if (_ruleTargetFilter != 'ALL' && r.target != _ruleTargetFilter) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return r.payload.toLowerCase().contains(q) ||
+          r.type.toLowerCase().contains(q) ||
+          r.target.toLowerCase().contains(q);
+    }).toList();
+
+    final shownRules = filteredRules.length > 200
+        ? filteredRules.sublist(0, 200)
+        : filteredRules;
+
+    return [
+      Padding(
+        padding: const EdgeInsets.only(left: 14, right: 6, bottom: 8),
+        child: Row(
           children: [
-            LiquidGlassCard(
-              liquidGlass: liquidGlass,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'DNS 防泄露策略',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<DnsMode>(
-                      segments: const [
-                        ButtonSegment(
-                          value: DnsMode.realIpSplit,
-                          label: Text('Real-IP 防污染'),
-                          icon: Icon(Icons.verified_user_outlined),
-                        ),
-                        ButtonSegment(
-                          value: DnsMode.fakeIp,
-                          label: Text('FakeIP 极速'),
-                          icon: Icon(Icons.flash_on_rounded),
-                        ),
-                      ],
-                      selected: {routing.dnsMode},
-                      onSelectionChanged: (s) => notifier.updateRouting(
-                        routing.copyWith(dnsMode: s.first),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('远程加密 DNS (海外走代理隧道)'),
-                    subtitle: Text(routing.remoteDnsServer),
-                    trailing: const Icon(Icons.edit_outlined, size: 19),
-                    onTap: () => _editTextSetting(
-                      context,
-                      title: '远程 DoH / DNS',
-                      initial: routing.remoteDnsServer,
-                      hint: '如 1.1.1.1 或 https://dns.google/dns-query',
-                      onSave: (v) => notifier.updateRouting(
-                        routing.copyWith(remoteDnsServer: v),
-                      ),
-                    ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('国内直连 DNS'),
-                    subtitle: Text(routing.directDnsServer),
-                    trailing: const Icon(Icons.edit_outlined, size: 19),
-                    onTap: () => _editTextSetting(
-                      context,
-                      title: '国内直连 DNS',
-                      initial: routing.directDnsServer,
-                      hint: '如 223.5.5.5 或 119.29.29.29',
-                      onSave: (v) => notifier.updateRouting(
-                        routing.copyWith(directDnsServer: v),
-                      ),
-                    ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('协议嗅探 (Sniff)'),
-                    subtitle: const Text('还原真实域名提高分流精准度'),
-                    value: routing.sniffEnabled,
-                    onChanged: (v) => notifier.updateRouting(
-                      routing.copyWith(sniffEnabled: v),
-                    ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('IPv6 双栈路由'),
-                    value: routing.ipv6Enabled,
-                    onChanged: (v) => notifier.updateRouting(
-                      routing.copyWith(ipv6Enabled: v),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            LiquidGlassCard(
-              liquidGlass: liquidGlass,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '自定义分流规则 (${routing.customRules.length})',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _showAddRuleDialog(context, ref),
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('新增规则'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (routing.customRules.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Center(
-                        child: Text(
-                          '自定义规则优先级高于内置规则，可按域名、IP CIDR、应用包名或进程名精确分流',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
-                  else
-                    for (int i = 0; i < routing.customRules.length; i++)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Switch(
-                          value: routing.customRules[i].enabled,
-                          onChanged: (enabled) {
-                            final next = [...routing.customRules];
-                            next[i] = next[i].copyWith(enabled: enabled);
-                            notifier.updateRouting(
-                              routing.copyWith(customRules: next),
-                            );
-                          },
-                        ),
-                        title: Text(
-                          routing.customRules[i].value,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          '${routing.customRules[i].matchType.displayName} → '
-                          '${routing.customRules[i].action == RuleActionType.specificNode && routing.customRules[i].targetNodeId != null ? (nodesById[routing.customRules[i].targetNodeId]?.name ?? '指定节点') : routing.customRules[i].action.displayName}',
-                        ),
-                        trailing: IconButton(
-                          icon: Icon(
-                            Icons.delete_outline,
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                          onPressed: () {
-                            final next = [...routing.customRules]..removeAt(i);
-                            notifier.updateRouting(
-                              routing.copyWith(customRules: next),
-                            );
-                          },
-                        ),
-                      ),
-                ],
+            Icon(Icons.layers_rounded, size: 15, color: scheme.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '当前使用「${group.name}」自带规则 (${structure.rules.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
           ],
         ),
       ),
-    );
+      TextField(
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          hintText: '搜索域名、GeoSite、IP 或目标策略',
+          isDense: true,
+          fillColor: MifanSurfaceLevel.card.colorOf(scheme),
+        ),
+        onChanged: (v) => setState(() => _ruleSearchQuery = v),
+      ),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 36,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            ChoiceChip(
+              label: Text('全部 (${structure.rules.length})'),
+              showCheckmark: false,
+              selected: _ruleTargetFilter == 'ALL',
+              onSelected: (_) => setState(() => _ruleTargetFilter = 'ALL'),
+            ),
+            const SizedBox(width: 6),
+            for (final entry in topTargets.take(10)) ...[
+              ChoiceChip(
+                label: Text('${entry.key} (${entry.value})'),
+                showCheckmark: false,
+                selected: _ruleTargetFilter == entry.key,
+                onSelected: (_) =>
+                    setState(() => _ruleTargetFilter = entry.key),
+              ),
+              const SizedBox(width: 6),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      if (shownRules.isEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 28),
+          decoration: BoxDecoration(
+            color: MifanSurfaceLevel.card.colorOf(scheme),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Center(
+            child: Text(
+              '没有匹配的规则',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        )
+      else
+        Material(
+          color: MifanSurfaceLevel.card.colorOf(scheme),
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (int i = 0; i < shownRules.length; i++) ...[
+                _ProfileRuleRow(rule: shownRules[i]),
+                if (i < shownRules.length - 1)
+                  Divider(
+                    height: 0.6,
+                    thickness: 0.6,
+                    indent: 14,
+                    endIndent: 14,
+                    color: scheme.onSurface.withValues(alpha: 0.08),
+                  ),
+              ],
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _buildNodeModeRulesSection(
+    BuildContext context,
+    AppUiState ui,
+    AppStateNotifier notifier,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final routing = ui.data.routing;
+    final builtIns = routing.effectiveBuiltInPolicies;
+    final nodesById = {for (final n in ui.data.nodes) n.id: n};
+
+    return [
+      // Single-row 4-segment Routing Preset selector (never wraps!)
+      Padding(
+        padding: const EdgeInsets.only(left: 14, bottom: 7),
+        child: Text(
+          '分流模式',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<RoutingPreset>(
+          showSelectedIcon: false,
+          segments: [
+            for (final preset in RoutingPreset.values)
+              ButtonSegment(
+                value: preset,
+                label: Text(_presetShortTabLabel(preset)),
+              ),
+          ],
+          selected: {routing.preset},
+          onSelectionChanged: (s) {
+            HapticFeedback.selectionClick();
+            notifier.updateRouting(routing.copyWith(preset: s.first));
+          },
+        ),
+      ),
+      const SizedBox(height: 18),
+
+      // Custom Rules
+      Padding(
+        padding: const EdgeInsets.only(left: 14, right: 4, bottom: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '自定义规则 (${routing.customRules.length})',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: () => _showAddRuleDialog(context, ref),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: const Text('添加', style: TextStyle(fontSize: 12.5)),
+            ),
+          ],
+        ),
+      ),
+      if (routing.customRules.isEmpty)
+        Material(
+          color: MifanSurfaceLevel.card.colorOf(scheme),
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: Text(
+                '暂无自定义规则',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        )
+      else
+        SettingsSection(
+          children: [
+            for (int i = 0; i < routing.customRules.length; i++)
+              _CustomRuleRow(
+                rule: routing.customRules[i],
+                targetNodeName: routing.customRules[i].targetNodeId != null
+                    ? nodesById[routing.customRules[i].targetNodeId]?.name
+                    : null,
+                onToggle: (enabled) {
+                  final next = [...routing.customRules];
+                  next[i] = next[i].copyWith(enabled: enabled);
+                  notifier.updateRouting(routing.copyWith(customRules: next));
+                },
+                onDelete: () {
+                  final next = [...routing.customRules]..removeAt(i);
+                  notifier.updateRouting(routing.copyWith(customRules: next));
+                },
+              ),
+          ],
+        ),
+      const SizedBox(height: 18),
+
+      // Built-In Rules (clean single-line grouped card, zero subtitle clutter!)
+      SettingsSection(
+        title: '内置规则',
+        children: [
+          for (final policy in builtIns)
+            _BuiltInPolicyRow(
+              policy: policy,
+              targetNodeName: policy.targetNodeId != null
+                  ? nodesById[policy.targetNodeId]?.name
+                  : null,
+              onToggle: (v) =>
+                  notifier.updateBuiltInRulePolicy(policy.category, enabled: v),
+              onConfigureAction: () =>
+                  _showPolicyActionSheet(context, ref, policy),
+            ),
+        ],
+      ),
+    ];
   }
 
   Future<void> _showPolicyActionSheet(
@@ -436,126 +385,122 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
     final notifier = ref.read(appStateProvider.notifier);
     RuleActionType selectedAction = policy.action;
     String? targetNodeId = policy.targetNodeId;
+    String? filterGroupId = ui.activeGroup.id;
+    final groups = ui.visibleGroups;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${policy.category.emoji} ${policy.category.title}',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  policy.category.subtitle,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final a in RuleActionType.values)
-                      ChoiceChip(
-                        label: Text(a.displayName),
-                        selected: selectedAction == a,
-                        onSelected: (_) => setLocal(() => selectedAction = a),
-                      ),
-                  ],
-                ),
-                if (selectedAction == RuleActionType.specificNode) ...[
-                  const SizedBox(height: 14),
-                  DropdownButtonFormField<String>(
-                    initialValue: ui.data.nodes.any((n) => n.id == targetNodeId)
-                        ? targetNodeId
-                        : null,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '选择专属出站节点或链式落地节点',
+        builder: (ctx, setLocal) {
+          final groupNodes = filterGroupId == null
+              ? ui.data.nodes
+              : ui.data.nodes.where((n) => n.groupId == filterGroupId).toList();
+          final validValue =
+              groupNodes.any((n) => n.id == targetNodeId) ? targetNodeId : null;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${policy.category.emoji} ${policy.category.title}',
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
                     ),
-                    items: [
-                      for (final n in ui.data.nodes)
-                        DropdownMenuItem(
-                          value: n.id,
-                          child: Text(
-                            '${n.isChained ? '🔗 ' : ''}[${n.protocol.displayName}] ${n.name}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final a in RuleActionType.values)
+                        ChoiceChip(
+                          showCheckmark: false,
+                          label: Text(a.displayName),
+                          selected: selectedAction == a,
+                          onSelected: (_) =>
+                              setLocal(() => selectedAction = a),
                         ),
                     ],
-                    onChanged: (v) => setLocal(() => targetNodeId = v),
+                  ),
+                  if (selectedAction == RuleActionType.specificNode) ...[
+                    const SizedBox(height: 14),
+                    if (groups.length > 1) ...[
+                      DropdownButtonFormField<String?>(
+                        initialValue:
+                            groups.any((g) => g.id == filterGroupId)
+                                ? filterGroupId
+                                : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: '所属分组'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('全部分组'),
+                          ),
+                          for (final g in groups)
+                            DropdownMenuItem<String?>(
+                              value: g.id,
+                              child: Text(
+                                g.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setLocal(() => filterGroupId = v),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    DropdownButtonFormField<String>(
+                      key: ValueKey((filterGroupId, validValue)),
+                      initialValue: validValue,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '指定节点'),
+                      items: [
+                        for (final n in groupNodes)
+                          DropdownMenuItem(
+                            value: n.id,
+                            child: Text(
+                              '${n.isChained ? '[链式] ' : ''}${n.name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setLocal(() => targetNodeId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () {
+                        notifier.updateBuiltInRulePolicy(
+                          policy.category,
+                          action: selectedAction,
+                          targetNodeId:
+                              selectedAction == RuleActionType.specificNode
+                                  ? targetNodeId
+                                  : null,
+                          clearTargetNode:
+                              selectedAction != RuleActionType.specificNode,
+                        );
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('应用'),
+                    ),
                   ),
                 ],
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () {
-                      notifier.updateBuiltInRulePolicy(
-                        policy.category,
-                        action: selectedAction,
-                        targetNodeId:
-                            selectedAction == RuleActionType.specificNode
-                                ? targetNodeId
-                                : null,
-                        clearTargetNode:
-                            selectedAction != RuleActionType.specificNode,
-                      );
-                      Navigator.pop(ctx);
-                    },
-                    child: const Text('应用分流策略'),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
-  }
-
-  Future<void> _editTextSetting(
-    BuildContext context, {
-    required String title,
-    required String initial,
-    required String hint,
-    required Future<void> Function(String) onSave,
-  }) async {
-    final ctrl = TextEditingController(text: initial);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(hintText: hint),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await onSave(ctrl.text.trim());
-    }
   }
 
   Future<void> _showAddRuleDialog(BuildContext context, WidgetRef ref) async {
@@ -570,7 +515,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('新增自定义分流规则'),
+          title: const Text('新增自定义规则'),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -622,7 +567,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
                     DropdownButtonFormField<String>(
                       initialValue: targetNodeId,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '指定出站节点'),
+                      decoration: const InputDecoration(labelText: '指定节点'),
                       items: [
                         for (final n in ui.data.nodes)
                           DropdownMenuItem(
@@ -677,14 +622,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
     WidgetRef ref,
   ) async {
     const presets = <(String, String)>[
-      ('Telegram.exe', 'Telegram 桌面版'),
-      ('Discord.exe', 'Discord 语音/社区'),
-      ('chrome.exe', 'Google Chrome'),
-      ('msedge.exe', 'Microsoft Edge'),
+      ('Telegram.exe', 'Telegram'),
+      ('Discord.exe', 'Discord'),
+      ('chrome.exe', 'Chrome'),
+      ('msedge.exe', 'Edge'),
       ('Code.exe', 'VS Code'),
-      ('Cursor.exe', 'Cursor IDE'),
-      ('steam.exe', 'Steam 客户端'),
-      ('git.exe', 'Git CLI'),
+      ('Cursor.exe', 'Cursor'),
+      ('steam.exe', 'Steam'),
+      ('git.exe', 'Git'),
     ];
     final customCtrl = TextEditingController();
     RuleActionType action = RuleActionType.proxy;
@@ -693,44 +638,43 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('按 Windows 进程名分流'),
+          title: const Text('按进程分流'),
           content: SizedBox(
-            width: 460,
+            width: 440,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '点击下方常用进程或输入自定义 .exe 名称即可快速添加高优先级规则（配合 TUN 模式或本地入站生效）：',
-                  style: TextStyle(fontSize: 12.5),
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<RuleActionType>(
-                  segments: const [
-                    ButtonSegment(
-                      value: RuleActionType.proxy,
-                      label: Text('走主代理'),
-                    ),
-                    ButtonSegment(
-                      value: RuleActionType.direct,
-                      label: Text('强制直连'),
-                    ),
-                    ButtonSegment(
-                      value: RuleActionType.reject,
-                      label: Text('阻断联网'),
-                    ),
-                  ],
-                  selected: {action},
-                  onSelectionChanged: (s) => setLocal(() => action = s.first),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<RuleActionType>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: RuleActionType.proxy,
+                        label: Text('代理'),
+                      ),
+                      ButtonSegment(
+                        value: RuleActionType.direct,
+                        label: Text('直连'),
+                      ),
+                      ButtonSegment(
+                        value: RuleActionType.reject,
+                        label: Text('拦截'),
+                      ),
+                    ],
+                    selected: {action},
+                    onSelectionChanged: (s) => setLocal(() => action = s.first),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     for (final item in presets)
                       ActionChip(
-                        label: Text('${item.$2} (${item.$1})'),
+                        label: Text(item.$2),
                         onPressed: () async {
                           final routing =
                               ref.read(appStateProvider).data.routing;
@@ -753,11 +697,11 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
                       ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 TextField(
                   controller: customCtrl,
                   decoration: const InputDecoration(
-                    labelText: '或输入其他进程名（如 qbittorrent.exe）',
+                    labelText: '进程名（如 qbittorrent.exe）',
                   ),
                 ),
               ],
@@ -765,7 +709,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => Navigator.pop(ctx, false),
               child: const Text('关闭'),
             ),
             FilledButton(
@@ -786,7 +730,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
                     );
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('添加进程规则'),
+              child: const Text('添加'),
             ),
           ],
         ),
@@ -795,17 +739,283 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen>
   }
 }
 
-class _BuiltInCategoryCard extends StatelessWidget {
-  const _BuiltInCategoryCard({
+/// Dedicated FlClash-style sub-screen for DNS, Sniff, and IPv6 settings.
+class DnsAdvancedScreen extends ConsumerWidget {
+  const DnsAdvancedScreen({super.key});
+
+  Future<void> _editString(
+    BuildContext context, {
+    required String title,
+    required String initial,
+    required String hint,
+    required Future<void> Function(String) onSave,
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      await onSave(ctrl.text.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ui = ref.watch(uiCoreStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+    final routing = ui.data.routing;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('DNS 与嗅探')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<DnsMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: DnsMode.realIpSplit,
+                      label: Text('Real-IP 防污染'),
+                    ),
+                    ButtonSegment(
+                      value: DnsMode.fakeIp,
+                      label: Text('FakeIP 极速'),
+                    ),
+                  ],
+                  selected: {routing.dnsMode},
+                  onSelectionChanged: (s) => notifier.updateRouting(
+                    routing.copyWith(dnsMode: s.first),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              SettingsSection(
+                title: 'DNS 服务器',
+                children: [
+                  SettingsNavRow(
+                    icon: Icons.public_rounded,
+                    title: '远程 DNS',
+                    trailingValue: routing.remoteDnsServer,
+                    onTap: () => _editString(
+                      context,
+                      title: '远程 DNS / DoH',
+                      initial: routing.remoteDnsServer,
+                      hint: '1.1.1.1 或 https://dns.google/dns-query',
+                      onSave: (v) => notifier.updateRouting(
+                        routing.copyWith(remoteDnsServer: v),
+                      ),
+                    ),
+                  ),
+                  SettingsNavRow(
+                    icon: Icons.home_outlined,
+                    title: '直连 DNS',
+                    trailingValue: routing.directDnsServer,
+                    onTap: () => _editString(
+                      context,
+                      title: '国内直连 DNS',
+                      initial: routing.directDnsServer,
+                      hint: '223.5.5.5 或 119.29.29.29',
+                      onSave: (v) => notifier.updateRouting(
+                        routing.copyWith(directDnsServer: v),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              SettingsSection(
+                title: '高级',
+                children: [
+                  SettingsSwitchRow(
+                    icon: Icons.troubleshoot_rounded,
+                    title: '协议嗅探 (Sniff)',
+                    value: routing.sniffEnabled,
+                    onChanged: (v) => notifier.updateRouting(
+                      routing.copyWith(sniffEnabled: v),
+                    ),
+                  ),
+                  SettingsSwitchRow(
+                    icon: Icons.looks_6_outlined,
+                    title: 'IPv6 路由',
+                    value: routing.ipv6Enabled,
+                    onChanged: (v) => notifier.updateRouting(
+                      routing.copyWith(ipv6Enabled: v),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileRuleRow extends StatelessWidget {
+  const _ProfileRuleRow({required this.rule});
+
+  final StaticProfileRule rule;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final upper = rule.target.toUpperCase();
+    final Color targetColor = upper == 'DIRECT'
+        ? const Color(0xFF10B981)
+        : (upper.contains('REJECT') ? scheme.error : scheme.primary);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: MifanSurfaceLevel.block.colorOf(scheme),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              rule.type,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              rule.payload,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            constraints: const BoxConstraints(maxWidth: 110),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: targetColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Text(
+              rule.target,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: targetColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomRuleRow extends StatelessWidget {
+  const _CustomRuleRow({
+    required this.rule,
+    required this.targetNodeName,
+    required this.onToggle,
+    required this.onDelete,
+  });
+
+  final CustomRouteRule rule;
+  final String? targetNodeName;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final actionText = rule.action == RuleActionType.specificNode &&
+            targetNodeName != null
+        ? targetNodeName!
+        : rule.action.displayName;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+      child: Row(
+        children: [
+          Transform.scale(
+            scale: 0.84,
+            child: Switch(value: rule.enabled, onChanged: onToggle),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  rule.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '${rule.matchType.displayName} → $actionText',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            iconSize: 19,
+            icon: Icon(Icons.delete_outline, color: scheme.error),
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BuiltInPolicyRow extends StatelessWidget {
+  const _BuiltInPolicyRow({
     required this.policy,
-    required this.liquidGlass,
     required this.targetNodeName,
     required this.onToggle,
     required this.onConfigureAction,
   });
 
   final BuiltInRulePolicy policy;
-  final bool liquidGlass;
   final String? targetNodeName;
   final ValueChanged<bool> onToggle;
   final VoidCallback onConfigureAction;
@@ -824,65 +1034,62 @@ class _BuiltInCategoryCard extends StatelessWidget {
         ? targetNodeName!
         : policy.action.displayName;
 
-    return LiquidGlassCard(
-      liquidGlass: liquidGlass,
-      borderRadius: 16,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return InkWell(
       onTap: onConfigureAction,
-      child: Row(
-        children: [
-          Text(policy.category.emoji, style: const TextStyle(fontSize: 22)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  policy.category.title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 10, 6),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 24,
+                child: Center(
+                  child: Text(
+                    policy.category.emoji,
+                    style: const TextStyle(fontSize: 18),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  policy.category.subtitle,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  policy.category.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onConfigureAction,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 96),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                badgeLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: badgeColor,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 6),
+              Container(
+                constraints: const BoxConstraints(maxWidth: 92),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badgeLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: badgeColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Transform.scale(
+                scale: 0.84,
+                child: Switch(value: policy.enabled, onChanged: onToggle),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          Transform.scale(
-            scale: 0.85,
-            child: Switch(value: policy.enabled, onChanged: onToggle),
-          ),
-        ],
+        ),
       ),
     );
   }

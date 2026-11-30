@@ -164,6 +164,7 @@ class SubscriptionGroup {
     this.updateOnlyWhenConnected,
     this.lastUpdatedAt,
     this.trafficInfo,
+    this.isPinned = false,
     this.orderIndex = 0,
   });
 
@@ -194,6 +195,7 @@ class SubscriptionGroup {
 
   final DateTime? lastUpdatedAt;
   final SubscriptionTrafficInfo? trafficInfo;
+  final bool isPinned;
   final int orderIndex;
 
   bool get isRemote => url != null && url!.trim().isNotEmpty;
@@ -235,6 +237,7 @@ class SubscriptionGroup {
     DateTime? lastUpdatedAt,
     SubscriptionTrafficInfo? trafficInfo,
     bool clearTrafficInfo = false,
+    bool? isPinned,
     int? orderIndex,
   }) {
     final nextCustomHours = clearCustomAutoUpdateHours
@@ -261,6 +264,7 @@ class SubscriptionGroup {
           : (updateOnlyWhenConnected ?? this.updateOnlyWhenConnected),
       lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
       trafficInfo: clearTrafficInfo ? null : (trafficInfo ?? this.trafficInfo),
+      isPinned: isPinned ?? this.isPinned,
       orderIndex: orderIndex ?? this.orderIndex,
     );
   }
@@ -281,6 +285,7 @@ class SubscriptionGroup {
         'updateOnlyWhenConnected': updateOnlyWhenConnected,
         'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
         'trafficInfo': trafficInfo?.toJson(),
+        'isPinned': isPinned,
         'orderIndex': orderIndex,
       };
 
@@ -320,6 +325,7 @@ class SubscriptionGroup {
               Map<String, dynamic>.from(json['trafficInfo'] as Map),
             )
           : null,
+      isPinned: json['isPinned'] == true,
       orderIndex: (json['orderIndex'] as num?)?.toInt() ?? 0,
     );
   }

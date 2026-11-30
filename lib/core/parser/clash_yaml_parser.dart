@@ -70,6 +70,7 @@ class ClashYamlParser {
       'ss' || 'shadowsocks' => ProxyProtocol.shadowsocks,
       'hysteria2' || 'hy2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
+      'anytls' || 'any_tls' => ProxyProtocol.anytls,
       'socks5' || 'socks' => ProxyProtocol.socks,
       'http' || 'https' => ProxyProtocol.http,
       _ => null,
@@ -124,21 +125,30 @@ class ClashYamlParser {
     } else if (m['tls'] == true ||
         protocol == ProxyProtocol.trojan ||
         protocol == ProxyProtocol.hysteria2 ||
-        protocol == ProxyProtocol.tuic) {
+        protocol == ProxyProtocol.tuic ||
+        protocol == ProxyProtocol.anytls) {
       tls = TlsSecurityType.tls;
     }
 
-    final sni = m['servername']?.toString() ??
-        m['sni']?.toString() ??
+    final sni = _firstNonEmpty([
+          m['servername'],
+          m['sni'],
+        ]) ??
         (tls != TlsSecurityType.none ? server : '');
 
     final alpn = <String>[];
     final rawAlpn = m['alpn'];
     if (rawAlpn is YamlList) {
-      alpn.addAll(rawAlpn.map((e) => e.toString()));
+      alpn.addAll(
+        rawAlpn.map((e) => e.toString().trim()).where((e) => e.isNotEmpty),
+      );
     } else if (rawAlpn is String && rawAlpn.isNotEmpty) {
-      alpn.addAll(rawAlpn.split(',').map((e) => e.trim()));
+      alpn.addAll(
+        rawAlpn.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty),
+      );
     }
+
+    final rawClientFp = m['client-fingerprint']?.toString().trim() ?? '';
 
     return ProxyNode(
       id: generateId('n'),
@@ -161,7 +171,7 @@ class ClashYamlParser {
       tls: tls,
       sni: sni,
       alpn: alpn,
-      fingerprint: m['client-fingerprint']?.toString() ?? '',
+      fingerprint: rawClientFp.toLowerCase() == 'none' ? '' : rawClientFp,
       allowInsecure: m['skip-cert-verify'] == true,
       realityPublicKey: realityPbk,
       realityShortId: realitySid,
@@ -172,9 +182,53 @@ class ClashYamlParser {
       serverPorts: m['ports']?.toString() ?? '',
       congestionControl: m['congestion-controller']?.toString() ?? 'bbr',
       udpRelayMode: m['udp-relay-mode']?.toString() ?? 'native',
+      idleSessionCheckInterval: _parseDurationSeconds(
+        m['idle-session-check-interval'] ?? m['idle_session_check_interval'],
+      ),
+      idleSessionTimeout: _parseDurationSeconds(
+        m['idle-session-timeout'] ?? m['idle_session_timeout'],
+      ),
+      minIdleSession: _parseOptionalInt(
+        m['min-idle-session'] ?? m['min_idle_session'],
+      ),
       plugin: m['plugin']?.toString() ?? '',
       pluginOpts: m['plugin-opts']?.toString() ?? '',
     );
+  }
+
+  static String? _firstNonEmpty(List<dynamic> candidates) {
+    for (final raw in candidates) {
+      if (raw == null) continue;
+      final s = raw.toString().trim();
+      if (s.isNotEmpty) return s;
+    }
+    return null;
+  }
+
+  static int? _parseOptionalInt(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw.toString().trim());
+  }
+
+  static int? _parseDurationSeconds(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toInt();
+    final str = raw.toString().trim().toLowerCase();
+    if (str.isEmpty) return null;
+    final direct = int.tryParse(str);
+    if (direct != null) return direct;
+    final match = RegExp(r'^(\d+)\s*(ms|s|m|h)$').firstMatch(str);
+    if (match == null) return null;
+    final val = int.tryParse(match.group(1)!);
+    if (val == null) return null;
+    return switch (match.group(2)) {
+      'h' => val * 3600,
+      'm' => val * 60,
+      's' => val,
+      'ms' => (val / 1000).ceil(),
+      _ => val,
+    };
   }
 
   static int? _parseBandwidthMbps(dynamic raw) {

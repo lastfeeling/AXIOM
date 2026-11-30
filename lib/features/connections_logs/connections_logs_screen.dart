@@ -10,7 +10,14 @@ import '../../models/telemetry.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class ConnectionsLogsScreen extends ConsumerStatefulWidget {
-  const ConnectionsLogsScreen({super.key});
+  const ConnectionsLogsScreen({
+    super.key,
+    this.embedded = false,
+    this.isActive = true,
+  });
+
+  final bool embedded;
+  final bool isActive;
 
   @override
   ConsumerState<ConnectionsLogsScreen> createState() =>
@@ -21,6 +28,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   late final AppStateNotifier _notifier;
+  bool _watchingMonitor = false;
   String _connQuery = '';
   String _logLevelFilter = 'all';
 
@@ -29,12 +37,32 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _notifier = ref.read(appStateProvider.notifier);
-    Future.microtask(_notifier.enterMonitorScreen);
+    if (widget.isActive) {
+      _watchingMonitor = true;
+      Future.microtask(_notifier.enterMonitorScreen);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ConnectionsLogsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive != oldWidget.isActive) {
+      if (widget.isActive && !_watchingMonitor) {
+        _watchingMonitor = true;
+        Future.microtask(_notifier.enterMonitorScreen);
+      } else if (!widget.isActive && _watchingMonitor) {
+        _watchingMonitor = false;
+        _notifier.exitMonitorScreen();
+      }
+    }
   }
 
   @override
   void dispose() {
-    _notifier.exitMonitorScreen();
+    if (_watchingMonitor) {
+      _watchingMonitor = false;
+      _notifier.exitMonitorScreen();
+    }
     _tabController.dispose();
     super.dispose();
   }
@@ -46,57 +74,61 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         ref.watch(appStateProvider.select((s) => s.connections.length));
     final logCount = ref.watch(appStateProvider.select((s) => s.logs.length));
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
 
-    return LiquidGlassBackdrop(
-      enabled: liquidGlass,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('实时监控与内核日志'),
-          actions: [
-            if (ui.lastCompiledConfigJson != null)
-              IconButton(
-                tooltip: '查看编译生成的 sing-box JSON',
-                icon: const Icon(Icons.code_rounded),
-                onPressed: () =>
-                    _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
-              ),
-          ],
-          bottom: TabBar(
-            controller: _tabController,
-            tabs: [
-              Tab(text: '活跃连接 ($connCount)'),
-              Tab(text: '内核日志 ($logCount)'),
-            ],
-          ),
-        ),
-        body: TabBarView(
+    final scaffold = Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: Text(widget.embedded ? '连接与日志' : '实时监控与内核日志'),
+        actions: [
+          if (ui.lastCompiledConfigJson != null)
+            IconButton(
+              tooltip: '查看编译生成的 sing-box JSON',
+              icon: const Icon(Icons.code_rounded),
+              onPressed: () =>
+                  _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
+            ),
+        ],
+        bottom: TabBar(
           controller: _tabController,
-          children: [
-            Consumer(
-              builder: (context, ref, _) {
-                final connections = ref.watch(
-                  appStateProvider.select((s) => s.connections),
-                );
-                return _buildConnectionsTab(
-                  context,
-                  ui,
-                  connections,
-                  _notifier,
-                  liquidGlass,
-                );
-              },
-            ),
-            Consumer(
-              builder: (context, ref, _) {
-                final logs =
-                    ref.watch(appStateProvider.select((s) => s.logs));
-                return _buildLogsTab(context, logs, _notifier);
-              },
-            ),
+          tabs: [
+            Tab(text: '活跃连接 ($connCount)'),
+            Tab(text: '内核日志 ($logCount)'),
           ],
         ),
       ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          Consumer(
+            builder: (context, ref, _) {
+              final connections = ref.watch(
+                appStateProvider.select((s) => s.connections),
+              );
+              return _buildConnectionsTab(
+                context,
+                ui,
+                connections,
+                _notifier,
+                liquidGlass,
+                isWide: isWide,
+              );
+            },
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final logs = ref.watch(appStateProvider.select((s) => s.logs));
+              return _buildLogsTab(context, logs, _notifier, isWide: isWide);
+            },
+          ),
+        ],
+      ),
+    );
+
+    if (widget.embedded) return scaffold;
+    return LiquidGlassBackdrop(
+      enabled: liquidGlass,
+      child: scaffold,
     );
   }
 
@@ -105,8 +137,9 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     AppUiState ui,
     List<ActiveConnection> connections,
     AppStateNotifier notifier,
-    bool liquidGlass,
-  ) {
+    bool liquidGlass, {
+    required bool isWide,
+  }) {
     final q = _connQuery.trim().toLowerCase();
     final filtered = (q.isEmpty
             ? [...connections]
@@ -122,11 +155,13 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         (a, b) => (b.uploadBytes + b.downloadBytes)
             .compareTo(a.uploadBytes + a.downloadBytes),
       );
+    final hPad = isWide ? 24.0 : 16.0;
+    final bPad = isWide ? 28.0 : 112.0;
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
           child: LiquidGlassCard(
             liquidGlass: liquidGlass,
             borderRadius: 18,
@@ -146,6 +181,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 15,
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
                             const SizedBox(height: 3),
@@ -171,7 +207,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
           child: TextField(
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search_rounded),
@@ -185,7 +221,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           child: filtered.isEmpty
               ? Center(
                   child: Padding(
-                    padding: const EdgeInsets.only(bottom: 100),
+                    padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
                     child: Text(
                       ui.connectionState == VpnConnectionState.connected
                           ? '当前暂无活跃连接'
@@ -194,7 +230,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
+                  padding: EdgeInsets.fromLTRB(hPad, 8, hPad, bPad),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, idx) {
@@ -251,18 +287,21 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
   Widget _buildLogsTab(
     BuildContext context,
     List<CoreLogEntry> logs,
-    AppStateNotifier notifier,
-  ) {
+    AppStateNotifier notifier, {
+    required bool isWide,
+  }) {
     final filtered = _logLevelFilter == 'all'
         ? logs
         : logs
             .where((l) => l.level.toLowerCase().contains(_logLevelFilter))
             .toList();
+    final hPad = isWide ? 24.0 : 16.0;
+    final bPad = isWide ? 28.0 : 112.0;
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
           child: Row(
             children: [
               Expanded(
@@ -304,15 +343,15 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         ),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(
+              ? Center(
                   child: Padding(
-                    padding: EdgeInsets.only(bottom: 100),
-                    child: Text('暂无运行日志'),
+                    padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
+                    child: const Text('暂无运行日志'),
                   ),
                 )
               : SelectionArea(
                   child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
+                    padding: EdgeInsets.fromLTRB(hPad, 4, hPad, bPad),
                     itemCount: filtered.length,
                     itemBuilder: (context, idx) {
                       final entry = filtered[filtered.length - 1 - idx];

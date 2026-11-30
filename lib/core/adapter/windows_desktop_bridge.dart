@@ -167,6 +167,8 @@ class WindowsDesktopBridge {
     required bool connected,
     required String mode,
     required String tooltip,
+    int mixedPort = 10808,
+    bool allowLan = false,
   }) async {
     if (!Platform.isWindows || !_nativeAvailable) return;
     try {
@@ -174,6 +176,8 @@ class WindowsDesktopBridge {
         'connected': connected,
         'mode': mode,
         'tooltip': tooltip,
+        'mixedPort': mixedPort,
+        'allowLan': allowLan,
       });
     } catch (_) {}
   }

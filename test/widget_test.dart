@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/providers.dart';
+import 'package:mifan/app/theme.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
@@ -48,8 +49,18 @@ rules:
 ''';
 
 class _TestAppStateNotifier extends AppStateNotifier {
+  _TestAppStateNotifier([this._customSnapshot]);
+
+  final AppDataSnapshot? _customSnapshot;
+
   @override
   AppUiState build() {
+    if (_customSnapshot != null) {
+      return AppUiState(
+        data: _customSnapshot,
+        initialized: true,
+      );
+    }
     const sampleNode = ProxyNode(
       id: 'demo1',
       groupId: 'default',
@@ -108,33 +119,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. AXIOM branding + CoolApk-style Crystal Water-Droplet Nav Bar
+    // 1. AXIOM branding + Liquid Glass Droplet Nav Bar + Unified Grid
     expect(find.text('AXIOM'), findsOneWidget);
     expect(find.byType(DropletLiquidGlassNavBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('JP-Tokyo-REALITY'), findsAtLeastNWidgets(1));
 
-    // 2. Switch to Full Profile group BEFORE connecting -> immediately shows policy groups,测真延迟 & rules!
-    await tester.tap(find.text('机场完整配置'));
-    await tester.pumpAndSettle();
-    expect(find.text('节点选择'), findsOneWidget);
-    expect(find.text('AI 专用'), findsOneWidget);
-    expect(find.text('测真延迟'), findsOneWidget);
-
-    // Pre-select US-01 offline inside 节点选择 -> activeDisplayNodeName updates to US-01!
-    await tester.tap(find.text('US-01').first);
-    await tester.pumpAndSettle();
-
-    // Inspect rules tab offline
-    await tester.tap(find.text('分流规则 (3)'));
-    await tester.pumpAndSettle();
-    expect(find.text('openai.com'), findsOneWidget);
-
-    // 3. Test press-down swell + spring slide on Crystal Water-Droplet Nav Bar (`订阅` & `分流` tabs)
-    await tester.tap(find.text('订阅'));
-    await tester.pumpAndSettle();
-    expect(find.text('添加订阅'), findsOneWidget);
-
+    // 2. While active group is Node List ('默认分组'), Routing tab shows built-in rules
     final routeTabCenter = tester.getCenter(find.text('分流'));
     final gesture = await tester.startGesture(routeTabCenter);
     await tester.pump(const Duration(milliseconds: 80));
@@ -142,14 +133,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AI 大模型服务'), findsOneWidget);
     expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
+    expect(find.text('DNS 与嗅探'), findsOneWidget);
 
-    // 4. Switch to Settings and verify 实时监控与内核日志 + Liquid Glass toggle
+    // 3. Return to 节点 -> open compact GroupPickerSheet -> switch to Full Profile ('机场完整配置')
+    await tester.tap(find.text('节点'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('默认分组'));
+    await tester.pumpAndSettle();
+    expect(find.text('切换分组 (2)'), findsOneWidget);
+    await tester.tap(find.text('机场完整配置').last);
+    await tester.pumpAndSettle();
+    expect(find.text('节点选择'), findsOneWidget);
+    expect(find.text('AI 专用'), findsOneWidget);
+
+    // Pre-select US-01 offline inside 节点选择
+    await tester.tap(find.text('US-01').first);
+    await tester.pumpAndSettle();
+
+    // 4. Mode-aware Routing tab now automatically shows Full Profile rules!
+    await tester.tap(find.text('分流'));
+    await tester.pumpAndSettle();
+    expect(find.text('openai.com'), findsOneWidget);
+
+    // 5. Switch to 订阅 tab
+    await tester.tap(find.text('订阅'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加订阅'), findsOneWidget);
+
+    // 6. Switch to Settings and verify FlClash deduplicated grouped rows
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('实时监控与内核日志'), findsOneWidget);
-    expect(find.text('液态玻璃界面 (Liquid Glass)'), findsOneWidget);
-    await tester.tap(find.text('液态玻璃界面 (Liquid Glass)'));
-    await tester.pumpAndSettle();
+    expect(find.text('连接与日志'), findsOneWidget);
+    expect(find.text('主题'), findsOneWidget);
+    expect(find.text('网络'), findsOneWidget);
+    expect(find.text('内核'), findsOneWidget);
+    expect(find.text('备份与恢复'), findsOneWidget);
+    expect(find.text('关于'), findsOneWidget);
+    expect(find.text('液态玻璃界面 (Liquid Glass)'), findsNothing);
   });
 
   test('FullClashProfileCompiler & SingBoxConfigCompiler enforce Telegram CIDRs, auto_detect_interface, gvisor, local DNS and safe Android MTU', () {
@@ -375,5 +395,511 @@ rules:
     } finally {
       tmp.deleteSync(recursive: true);
     }
+  });
+
+  testWidgets('Full Profile policy group renders uniform 2-column grid tiles with zero overflow', (tester) async {
+    tester.view.physicalSize = const Size(392, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const shortName = '日本 02';
+    const longName = '香港 A10 Tomorin Network© 高松灯中国优化® 超长测试节点名称';
+    const yamlWithLongNode = '''
+proxies:
+  - name: "$shortName"
+    type: vless
+    server: jp.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+  - name: "$longName"
+    type: anytls
+    server: hk.example.com
+    port: 443
+    password: secret
+proxy-groups:
+  - name: "手动选择"
+    type: select
+    proxies:
+      - $shortName
+      - $longName
+rules:
+  - MATCH,手动选择
+''';
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(
+          id: 'g_long',
+          name: 'LongSub',
+          profileMode: ProfileMode.fullProfile,
+          rawFormat: RawProfileFormat.clashYaml,
+          rawContent: yamlWithLongNode,
+        ),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n_short',
+          groupId: 'g_long',
+          name: shortName,
+          protocol: ProxyProtocol.vless,
+          server: 'jp.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+          latencyMs: 132,
+        ),
+        ProxyNode(
+          id: 'n_long',
+          groupId: 'g_long',
+          name: longName,
+          protocol: ProxyProtocol.anytls,
+          server: 'hk.example.com',
+          port: 443,
+          password: 'secret',
+          latencyMs: 148,
+        ),
+      ],
+      settings: const AppSettings(
+        selectedGroupId: 'g_long',
+        selectedNodeId: 'n_short',
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final shortDelay = find.text('132ms');
+    final longDelay = find.text('148ms');
+    expect(shortDelay, findsOneWidget);
+    expect(longDelay, findsOneWidget);
+
+    final shortTile = find.ancestor(
+      of: shortDelay,
+      matching: find.byType(InkWell),
+    );
+    final longTile = find.ancestor(
+      of: longDelay,
+      matching: find.byType(InkWell),
+    );
+    final shortRect = tester.getRect(shortTile.first);
+    final longRect = tester.getRect(longTile.first);
+    final longDelayRect = tester.getRect(longDelay);
+
+    // Uniform 2-column grid: identical width, identical height, same row Y, latency strictly inside tile!
+    expect(shortRect.width, closeTo(longRect.width, 0.5));
+    expect(shortRect.height, closeTo(longRect.height, 0.5));
+    expect(shortRect.top, closeTo(longRect.top, 0.5));
+    expect(longDelayRect.right, lessThanOrEqualTo(longRect.right));
+  });
+
+  testWidgets(
+      'FlClash-style ThemeScreen switches styles, Pure Black OLED, 3-tier Liquid Glass, docked nav bar, and opens 3-tab palette',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(_TestAppStateNotifier.new),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Navigate to Settings -> 主题
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    // Open 网络 sub-screen & verify minimalist grouped rows
+    await tester.tap(find.text('网络'));
+    await tester.pumpAndSettle();
+    expect(find.text('流量接管'), findsOneWidget);
+    expect(find.text('混合端口'), findsOneWidget);
+    expect(find.text('协议栈'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // Open 主题 screen
+    expect(find.text('主题'), findsOneWidget);
+    await tester.tap(find.text('主题'));
+    await tester.pumpAndSettle();
+
+    // Verify ThemeScreen sections render cleanly
+    expect(find.text('主题模式'), findsOneWidget);
+
+    // Toggle Pure Black
+    final pureBlack = find.text('纯黑');
+    await tester.scrollUntilVisible(pureBlack, 240);
+    await tester.tap(pureBlack);
+    await tester.pumpAndSettle();
+
+    // Open 3-tab Custom Color Picker sheet via '+' tooltip button
+    final addColorBtn = find.byTooltip('自定义主题色');
+    await tester.scrollUntilVisible(addColorBtn, 240);
+    await tester.tap(addColorBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('自定义颜色'), findsOneWidget);
+    expect(find.text('网格'), findsOneWidget);
+    expect(find.text('光谱'), findsOneWidget);
+    expect(find.text('滑块'), findsOneWidget);
+
+    await tester.tap(find.text('光谱'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('滑块'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+
+    // Switch color style to 浅染 (tinted)
+    final tinted = find.text('浅染');
+    await tester.scrollUntilVisible(tinted, 240);
+    await tester.tap(tinted);
+    await tester.pumpAndSettle();
+
+    // Switch Liquid Glass to 标准 and Navigation bar to 贴底
+    final standardGlass = find.text('标准').last;
+    await tester.scrollUntilVisible(standardGlass, 240);
+    await tester.tap(standardGlass);
+    await tester.pumpAndSettle();
+
+    final dockedBar = find.text('贴底');
+    await tester.scrollUntilVisible(dockedBar, 240);
+    await tester.tap(dockedBar);
+    await tester.pumpAndSettle();
+
+    // Navigate back to shell -> docked bar renders cleanly without errors
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('AppSettings JSON persists full FlClash theme customization fields', () {
+    const custom = AppSettings(
+      themePreference: ThemePreference.dark,
+      pureBlack: true,
+      primaryColorValue: 0xFFFF2D55,
+      customPrimaryColors: [0xFF007AFF, 0xFFFF2D55],
+      colorStyle: ThemeColorStyle.tinted,
+      liquidGlassMode: LiquidGlassMode.standard,
+      floatingNavBar: false,
+      customTextScaleEnabled: true,
+      textScaleFactor: 1.15,
+    );
+    final restored = AppSettings.fromJson(custom.toJson());
+    expect(restored.themePreference, ThemePreference.dark);
+    expect(restored.pureBlack, isTrue);
+    expect(restored.primaryColorValue, 0xFFFF2D55);
+    expect(restored.customPrimaryColors, [0xFF007AFF, 0xFFFF2D55]);
+    expect(restored.colorStyle, ThemeColorStyle.tinted);
+    expect(restored.effectiveLiquidGlassMode, LiquidGlassMode.standard);
+    expect(restored.liquidGlassEnabled, isTrue);
+    expect(restored.floatingNavBar, isFalse);
+    expect(restored.customTextScaleEnabled, isTrue);
+    expect(restored.textScaleFactor, closeTo(1.15, 0.0001));
+
+    // Verify exact picked accent color (e.g. #FA7299) is preserved in vivid & tinted styles!
+    const sakuraPink = Color(0xFFFA7299);
+    expect(
+      MifanTheme.buildColorScheme(
+        seedColor: sakuraPink,
+        brightness: Brightness.light,
+        style: ThemeColorStyle.vivid,
+      ).primary,
+      sakuraPink,
+    );
+    expect(
+      MifanTheme.buildColorScheme(
+        seedColor: sakuraPink,
+        brightness: Brightness.dark,
+        style: ThemeColorStyle.tinted,
+      ).primary,
+      sakuraPink,
+    );
+  });
+
+  testWidgets(
+      'ChainProxyScreen creates new standalone chained node in chosen target group (auto & custom named) without mutating sources',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(id: 'default', name: '默认分组'),
+        SubscriptionGroup(
+          id: 'clash_full',
+          name: '机场完整配置',
+          profileMode: ProfileMode.fullProfile,
+          rawFormat: RawProfileFormat.clashYaml,
+          rawContent: _sampleClashYaml,
+        ),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'relay_1',
+          groupId: 'default',
+          name: 'HK-专线',
+          protocol: ProxyProtocol.vless,
+          server: 'hk.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+        ),
+        ProxyNode(
+          id: 'land_1',
+          groupId: 'default',
+          name: 'US-住宅',
+          protocol: ProxyProtocol.socks,
+          server: 'us.example.com',
+          port: 1080,
+        ),
+      ],
+      settings: const AppSettings(
+        selectedGroupId: 'default',
+        selectedNodeId: 'relay_1',
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open 分流 -> 链式代理 (allows picking target group!)
+    await tester.tap(find.text('分流'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('链式代理'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('添加到分组'), findsOneWidget);
+
+    // Choose target group = 机场完整配置
+    await tester.tap(find.text('默认分组'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('机场完整配置').last);
+    await tester.pumpAndSettle();
+
+    // Pick relay = HK-专线
+    await tester.tap(find.text('前置中转节点'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HK-专线').last);
+    await tester.pumpAndSettle();
+
+    // Pick landing = US-住宅
+    await tester.tap(find.text('最终落地节点'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('US-住宅').last);
+    await tester.pumpAndSettle();
+
+    // Enter custom name & add new chained node
+    await tester.enterText(find.byType(TextField), '专线落美国');
+    await tester.tap(find.text('新增链式节点'));
+    await tester.pumpAndSettle();
+
+    // Verify chained node created in 机场完整配置 and click 选用
+    expect(find.text('专线落美国'), findsOneWidget);
+    await tester.tap(find.text('选用'));
+    await tester.pumpAndSettle();
+
+    // Navigate back to 节点 tab -> 专线落美国 is visible right inside the Full Profile policy group!
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('节点'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('专线落美国'), findsAtLeastNWidgets(1));
+  });
+
+  testWidgets(
+      'Hides empty default group, shows unified 2-column grid with Auto Fastest, and supports pinning in Subscriptions',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(id: 'default', name: '默认分组'),
+        SubscriptionGroup(
+          id: 'sub_a',
+          name: '良心云',
+          url: 'https://example.com/sub-a',
+        ),
+        SubscriptionGroup(
+          id: 'sub_b',
+          name: '主力机场',
+          url: 'https://example.com/sub-b',
+          isPinned: true,
+        ),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n1',
+          groupId: 'sub_b',
+          name: '香港 01',
+          protocol: ProxyProtocol.vless,
+          server: 'hk1.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+          latencyMs: 65,
+        ),
+        ProxyNode(
+          id: 'n2',
+          groupId: 'sub_b',
+          name: '日本 01',
+          protocol: ProxyProtocol.anytls,
+          server: 'jp1.example.com',
+          port: 443,
+          password: 'pw',
+          latencyMs: 92,
+        ),
+      ],
+      // Deliberately starts pointed at empty 'default' -> must auto-fallback to pinned '主力机场'!
+      settings: const AppSettings(selectedGroupId: 'default'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Empty '默认分组' is hidden; pinned '主力机场' is active with 自动选择 + 2-column unified grid!
+    expect(find.text('默认分组'), findsNothing);
+    expect(find.text('主力机场'), findsAtLeastNWidgets(1));
+    expect(find.text('自动选择'), findsOneWidget);
+    expect(find.text('香港 01'), findsAtLeastNWidgets(1));
+    expect(find.text('日本 01'), findsOneWidget);
+
+    // Tap 自动选择 -> Hero card reflects 自动选择（最低延迟）
+    await tester.tap(find.text('自动选择'));
+    await tester.pumpAndSettle();
+    expect(find.text('自动选择（最低延迟）'), findsOneWidget);
+  });
+
+  test('Default mixed proxy port is 10808 and legacy 7890 JSON flags one-time migration', () {
+    const fresh = AppSettings();
+    expect(fresh.mixedPort, 10808);
+    expect(fresh.portMigrated10808, isTrue);
+
+    final legacyJson = <String, dynamic>{
+      'mixedPort': 7890,
+      'allowLan': false,
+    };
+    final legacyLoaded = AppSettings.fromJson(legacyJson);
+    expect(legacyLoaded.mixedPort, 7890);
+    expect(legacyLoaded.portMigrated10808, isFalse);
+
+    final modernJson = fresh.toJson();
+    final modernLoaded = AppSettings.fromJson(modernJson);
+    expect(modernLoaded.mixedPort, 10808);
+    expect(modernLoaded.portMigrated10808, isTrue);
+  });
+
+  testWidgets(
+      'Windows desktop wide shell renders 5-tab sidebar, mixed:10808 local/LAN readout, and 2-column subscriptions without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(
+          id: 'sub_1',
+          name: '主力订阅',
+          url: 'https://example.com/1',
+          isPinned: true,
+        ),
+        SubscriptionGroup(
+          id: 'sub_2',
+          name: '备用订阅',
+          url: 'https://example.com/2',
+        ),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n1',
+          groupId: 'sub_1',
+          name: '香港 01',
+          protocol: ProxyProtocol.vless,
+          server: 'hk1.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+          latencyMs: 52,
+        ),
+        ProxyNode(
+          id: 'n2',
+          groupId: 'sub_1',
+          name: '日本 01',
+          protocol: ProxyProtocol.anytls,
+          server: 'jp1.example.com',
+          port: 443,
+          password: 'pw',
+          latencyMs: 88,
+        ),
+      ],
+      settings: const AppSettings(
+        selectedGroupId: 'sub_1',
+        allowLan: false,
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Desktop sidebar displays exact `本地:[mixed:10808]` and `局域网:[未开启]`
+    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
+    expect(find.text('局域网:[未开启]'), findsOneWidget);
+    expect(find.text('连接与日志'), findsOneWidget);
+
+    // 2. Clicking LAN row toggles allowLan on -> displays `局域网:[mixed:10808]`
+    await tester.tap(find.text('局域网:[未开启]'));
+    await tester.pumpAndSettle();
+    expect(find.text('局域网:[mixed:10808]'), findsOneWidget);
+
+    // 3. Switch to 订阅 (2-column grid), 连接与日志 (direct desktop tab), and 设置
+    await tester.tap(find.text('订阅').first);
+    await tester.pumpAndSettle();
+    expect(find.text('主力订阅'), findsAtLeastNWidgets(1));
+    expect(find.text('备用订阅'), findsOneWidget);
+
+    await tester.tap(find.text('连接与日志').first);
+    await tester.pumpAndSettle();
+    expect(find.text('活跃连接 (0)'), findsOneWidget);
+    expect(find.text('内核日志 (0)'), findsOneWidget);
+
+    await tester.tap(find.text('设置').first);
+    await tester.pumpAndSettle();
+    expect(find.text('主题'), findsOneWidget);
+    expect(find.text('网络'), findsOneWidget);
+    // Desktop sidebar already exposes 连接与日志 -> Settings has only the sidebar instance
+    expect(find.text('连接与日志'), findsOneWidget);
   });
 }

@@ -12,7 +12,9 @@ import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
 
 void main() {
-  final singBoxExe = File('tools/sing-box/sing-box.exe');
+  final singBoxExe = File('tools/sing-box/sing-box.exe').existsSync()
+      ? File('tools/sing-box/sing-box.exe')
+      : File('dist/AXIOM-Windows-x64/sing-box.exe');
   final pathsByTag = <String, String>{};
   for (final tag in RulesetManager.allRuleSetTags) {
     final f = File('assets/rulesets/$tag.srs');
@@ -275,6 +277,207 @@ rules:
           (compiled.configMap['outbounds'] as List<dynamic>).cast<Map<String, dynamic>>();
       final aiSelector = outbounds.firstWhere((o) => o['tag'] == 'AI-Group');
       expect(aiSelector['default'], 'Node-SS');
+
+      await verifyWithRealSingBox(compiled.toPrettyJson());
+    });
+
+    test('compiles AnyTLS for Node Mode, Ephemeral URLTest, and Full Clash YAML (sanitizing invalid uTLS fp)', () async {
+      const anytlsNode = ProxyNode(
+        id: 'anytls_1',
+        groupId: 'default',
+        name: 'JP-AnyTLS-01',
+        protocol: ProxyProtocol.anytls,
+        server: 'anytls.example.com',
+        port: 443,
+        password: 'super-secret-password',
+        tls: TlsSecurityType.tls,
+        sni: 'anytls.example.com',
+        alpn: ['h2', 'http/1.1'],
+        fingerprint: 'none', // invalid uTLS fingerprint must be stripped cleanly
+        allowInsecure: true,
+        idleSessionCheckInterval: 30,
+        idleSessionTimeout: 45,
+        minIdleSession: 2,
+      );
+
+      final ephemeral = SingBoxConfigCompiler.compileEphemeralTestConfig(
+        targetNodes: const [anytlsNode],
+        allNodes: const [anytlsNode],
+        clashApiPort: 19090,
+        clashSecret: 'test_anytls_secret',
+        isAndroid: true,
+      );
+      final ephOuts = (ephemeral.configMap['outbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final ephAnytls = ephOuts.firstWhere((o) => o['tag'] == anytlsNode.tag);
+      expect(ephAnytls['type'], 'anytls');
+      expect(ephAnytls['password'], 'super-secret-password');
+      expect(ephAnytls['min_idle_session'], 0);
+      expect((ephAnytls['tls'] as Map)['utls'], isNull);
+      await verifyWithRealSingBox(ephemeral.toPrettyJson());
+
+      final nodeMode = SingBoxConfigCompiler.compileNodeMode(
+        activeNode: anytlsNode,
+        allNodes: const [anytlsNode],
+        groupNodes: const [anytlsNode],
+        routing: const RoutingAndDnsConfig(),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'node_anytls_secret',
+        includeTun: true,
+        isAndroid: true,
+      );
+      final nmOuts = (nodeMode.configMap['outbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final nmAnytls = nmOuts.firstWhere((o) => o['tag'] == anytlsNode.tag);
+      expect(nmAnytls['idle_session_check_interval'], '30s');
+      expect(nmAnytls['idle_session_timeout'], '45s');
+      expect(nmAnytls['min_idle_session'], 2);
+      await verifyWithRealSingBox(nodeMode.toPrettyJson());
+
+      const anytlsClashYaml = '''
+proxies:
+  - name: "HK-AnyTLS"
+    type: anytls
+    server: hk.anytls.example.com
+    port: 443
+    password: pw1
+    sni: hk.anytls.example.com
+    client-fingerprint: chrome
+    skip-cert-verify: true
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 1
+proxy-groups:
+  - name: "ProxySelect"
+    type: select
+    proxies:
+      - HK-AnyTLS
+      - DIRECT
+rules:
+  - MATCH,ProxySelect
+''';
+      final fullClash = FullClashProfileCompiler.compile(
+        yamlText: anytlsClashYaml,
+        routing: const RoutingAndDnsConfig(dnsMode: DnsMode.realIpSplit),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'clash_anytls_secret',
+        includeTun: true,
+        isAndroid: true,
+      );
+      await verifyWithRealSingBox(fullClash.toPrettyJson());
+    });
+
+    test('FullClashProfileCompiler injects standalone chained nodes and external relays into selectors', () async {
+      const clashYaml = '''
+proxies:
+  - name: "HK-Relay"
+    type: trojan
+    server: hk.example.com
+    port: 443
+    password: pw1
+    sni: hk.example.com
+proxy-groups:
+  - name: "ProxySelect"
+    type: select
+    proxies:
+      - HK-Relay
+      - DIRECT
+rules:
+  - MATCH,ProxySelect
+''';
+
+      const extRelay = ProxyNode(
+        id: 'ext_relay',
+        groupId: 'other_group',
+        name: 'JP-IPLC',
+        protocol: ProxyProtocol.shadowsocks,
+        server: 'jp.iplc.example.com',
+        port: 8388,
+        method: 'aes-256-gcm',
+        password: 'pw2',
+      );
+      const chainedNode = ProxyNode(
+        id: 'chain_1',
+        groupId: 'clash_full',
+        name: '日本中转 ➔ 美国住宅',
+        protocol: ProxyProtocol.socks,
+        server: 'us.home.example.com',
+        port: 1080,
+        username: 'u',
+        password: 'p',
+        detourNodeId: 'ext_relay',
+      );
+
+      final compiled = FullClashProfileCompiler.compile(
+        yamlText: clashYaml,
+        routing: const RoutingAndDnsConfig(dnsMode: DnsMode.realIpSplit),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'chain_clash_secret',
+        includeTun: true,
+        isAndroid: true,
+        selectedGroupOverrides: const {'ProxySelect': '日本中转 ➔ 美国住宅'},
+        extraChainedNodes: const [chainedNode],
+        allNodesById: const {
+          'ext_relay': extRelay,
+          'chain_1': chainedNode,
+        },
+      );
+
+      final outs = (compiled.configMap['outbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final sel = outs.firstWhere((o) => o['tag'] == 'ProxySelect');
+      expect(sel['outbounds'], contains('日本中转 ➔ 美国住宅'));
+      expect(sel['default'], '日本中转 ➔ 美国住宅');
+
+      final chainedOut = outs.firstWhere((o) => o['tag'] == '日本中转 ➔ 美国住宅');
+      expect(chainedOut['detour'], 'JP-IPLC');
+      expect(outs.any((o) => o['tag'] == 'JP-IPLC'), isTrue);
+
+      await verifyWithRealSingBox(compiled.toPrettyJson());
+    });
+
+    test('SingBoxConfigCompiler emits urltest auto_fastest outbound for Node Mode when group has >=2 nodes', () async {
+      const n1 = ProxyNode(
+        id: 'auto_n1',
+        groupId: 'g_nodes',
+        name: 'HK-01',
+        protocol: ProxyProtocol.vless,
+        server: 'hk.example.com',
+        port: 443,
+        uuid: '11111111-2222-3333-4444-555555555555',
+      );
+      const n2 = ProxyNode(
+        id: 'auto_n2',
+        groupId: 'g_nodes',
+        name: 'JP-01',
+        protocol: ProxyProtocol.trojan,
+        server: 'jp.example.com',
+        port: 443,
+        password: 'pw',
+      );
+      final compiled = SingBoxConfigCompiler.compileNodeMode(
+        activeNode: n1,
+        allNodes: const [n1, n2],
+        groupNodes: const [n1, n2],
+        routing: const RoutingAndDnsConfig(),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'auto_sec',
+        includeTun: true,
+        isAndroid: true,
+        useAutoFastest: true,
+      );
+      final outs = (compiled.configMap['outbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final proxySel = outs.firstWhere((o) => o['tag'] == 'proxy');
+      expect(proxySel['default'], 'auto_fastest');
+      expect(proxySel['outbounds'], contains('auto_fastest'));
+      final urlTest = outs.firstWhere((o) => o['tag'] == 'auto_fastest');
+      expect(urlTest['type'], 'urltest');
+      expect(urlTest['outbounds'], containsAll([n1.tag, n2.tag]));
 
       await verifyWithRealSingBox(compiled.toPrettyJson());
     });

@@ -34,6 +34,9 @@ class ProxyNode {
     this.serverPorts = '',
     this.congestionControl = 'bbr',
     this.udpRelayMode = 'native',
+    this.idleSessionCheckInterval,
+    this.idleSessionTimeout,
+    this.minIdleSession,
     this.plugin = '',
     this.pluginOpts = '',
     this.detourNodeId,
@@ -80,6 +83,11 @@ class ProxyNode {
 
   final String congestionControl;
   final String udpRelayMode;
+
+  /// AnyTLS session pool parameters (in seconds for intervals/timeouts).
+  final int? idleSessionCheckInterval;
+  final int? idleSessionTimeout;
+  final int? minIdleSession;
 
   final String plugin;
   final String pluginOpts;
@@ -136,6 +144,9 @@ class ProxyNode {
     String? serverPorts,
     String? congestionControl,
     String? udpRelayMode,
+    int? idleSessionCheckInterval,
+    int? idleSessionTimeout,
+    int? minIdleSession,
     String? plugin,
     String? pluginOpts,
     String? detourNodeId,
@@ -180,6 +191,10 @@ class ProxyNode {
       serverPorts: serverPorts ?? this.serverPorts,
       congestionControl: congestionControl ?? this.congestionControl,
       udpRelayMode: udpRelayMode ?? this.udpRelayMode,
+      idleSessionCheckInterval:
+          idleSessionCheckInterval ?? this.idleSessionCheckInterval,
+      idleSessionTimeout: idleSessionTimeout ?? this.idleSessionTimeout,
+      minIdleSession: minIdleSession ?? this.minIdleSession,
       plugin: plugin ?? this.plugin,
       pluginOpts: pluginOpts ?? this.pluginOpts,
       detourNodeId: clearDetour ? null : (detourNodeId ?? this.detourNodeId),
@@ -223,6 +238,11 @@ class ProxyNode {
         'serverPorts': serverPorts,
         'congestionControl': congestionControl,
         'udpRelayMode': udpRelayMode,
+        if (idleSessionCheckInterval != null)
+          'idleSessionCheckInterval': idleSessionCheckInterval,
+        if (idleSessionTimeout != null)
+          'idleSessionTimeout': idleSessionTimeout,
+        if (minIdleSession != null) 'minIdleSession': minIdleSession,
         'plugin': plugin,
         'pluginOpts': pluginOpts,
         'detourNodeId': detourNodeId,
@@ -278,6 +298,10 @@ class ProxyNode {
       serverPorts: json['serverPorts']?.toString() ?? '',
       congestionControl: json['congestionControl']?.toString() ?? 'bbr',
       udpRelayMode: json['udpRelayMode']?.toString() ?? 'native',
+      idleSessionCheckInterval:
+          (json['idleSessionCheckInterval'] as num?)?.toInt(),
+      idleSessionTimeout: (json['idleSessionTimeout'] as num?)?.toInt(),
+      minIdleSession: (json['minIdleSession'] as num?)?.toInt(),
       plugin: json['plugin']?.toString() ?? '',
       pluginOpts: json['pluginOpts']?.toString() ?? '',
       detourNodeId: json['detourNodeId']?.toString(),

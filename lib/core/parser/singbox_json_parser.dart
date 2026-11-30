@@ -79,6 +79,7 @@ class SingBoxJsonParser {
       'shadowsocks' => ProxyProtocol.shadowsocks,
       'hysteria2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
+      'anytls' => ProxyProtocol.anytls,
       'socks' => ProxyProtocol.socks,
       'http' => ProxyProtocol.http,
       _ => null,
@@ -94,7 +95,9 @@ class SingBoxJsonParser {
         : '$server:$port';
 
     // TLS / REALITY
-    TlsSecurityType tlsType = TlsSecurityType.none;
+    TlsSecurityType tlsType = protocol == ProxyProtocol.anytls
+        ? TlsSecurityType.tls
+        : TlsSecurityType.none;
     String sni = '';
     List<String> alpn = const [];
     String fingerprint = '';
@@ -103,7 +106,9 @@ class SingBoxJsonParser {
     String realitySid = '';
 
     final tlsMap = m['tls'];
-    if (tlsMap is Map && tlsMap['enabled'] == true) {
+    if (tlsMap is Map &&
+        (tlsMap['enabled'] == true ||
+            (protocol == ProxyProtocol.anytls && tlsMap['enabled'] != false))) {
       tlsType = TlsSecurityType.tls;
       sni = tlsMap['server_name']?.toString() ?? '';
       allowInsecure = tlsMap['insecure'] == true;
@@ -185,8 +190,32 @@ class SingBoxJsonParser {
       obfsPassword: obfsPass,
       congestionControl: m['congestion_control']?.toString() ?? 'bbr',
       udpRelayMode: m['udp_relay_mode']?.toString() ?? 'native',
+      idleSessionCheckInterval:
+          _parseDurationSeconds(m['idle_session_check_interval']),
+      idleSessionTimeout: _parseDurationSeconds(m['idle_session_timeout']),
+      minIdleSession: (m['min_idle_session'] as num?)?.toInt(),
       plugin: m['plugin']?.toString() ?? '',
       pluginOpts: m['plugin_opts']?.toString() ?? '',
     );
+  }
+
+  static int? _parseDurationSeconds(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toInt();
+    final str = raw.toString().trim().toLowerCase();
+    if (str.isEmpty) return null;
+    final direct = int.tryParse(str);
+    if (direct != null) return direct;
+    final match = RegExp(r'^(\d+)\s*(ms|s|m|h)$').firstMatch(str);
+    if (match == null) return null;
+    final val = int.tryParse(match.group(1)!);
+    if (val == null) return null;
+    return switch (match.group(2)) {
+      'h' => val * 3600,
+      'm' => val * 60,
+      's' => val,
+      'ms' => (val / 1000).ceil(),
+      _ => val,
+    };
   }
 }

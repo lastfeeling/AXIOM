@@ -1,46 +1,319 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Curated Apple iOS 26 / Linear-grade color system for AXIOM.
-/// Crisp alabaster-porcelain + sapphire-cobalt in Light Mode;
-/// Neutral deep obsidian graphite + luminous azure-cobalt in Dark Mode.
-class MifanTheme {
-  static const _sapphireLight = Color(0xFF2F6BFF);
-  static const _indigoLight = Color(0xFF4F46E5);
-  static const _sapphireDark = Color(0xFF72A7FF);
-  static const _indigoDark = Color(0xFF818CF8);
+import '../models/app_settings.dart';
 
-  static ThemeData light({bool liquidGlass = true}) {
+/// FlClash-inspired 4-level surface elevation hierarchy:
+/// - Light: `page` (tone ~94) -> `card` (tone ~98) -> `block` (tone ~94) -> `inset` (tone ~90)
+/// - Dark:  `page` (tone ~6)  -> `card` (tone ~15) -> `block` (tone ~21) -> `inset` (tone ~27)
+/// - Pure Black OLED: shifts dark surfaces down so `page` is `#000000` while cards stay clearly separated.
+enum MifanSurfaceLevel {
+  page,
+  card,
+  block,
+  inset;
+
+  static MifanSurfaceLevel floatingOf(ColorScheme scheme) =>
+      scheme.brightness == Brightness.dark ? block : card;
+
+  Color colorOf(ColorScheme scheme) {
+    final dark = scheme.brightness == Brightness.dark;
+    return switch (this) {
+      page => dark ? scheme.surface : scheme.surfaceContainer,
+      card => dark ? scheme.surfaceContainer : scheme.surfaceBright,
+      block => dark ? scheme.surfaceContainerHigh : scheme.surfaceContainer,
+      inset => scheme.surfaceContainerHighest,
+    };
+  }
+}
+
+/// FlClash-inspired seeded color & 4-style theme engine (`vivid`, `tinted`, `soft`, `monochrome`)
+/// with Pure Black OLED dark mode and neutral elevated surfaces.
+class MifanTheme {
+  static ColorScheme buildColorScheme({
+    required Color seedColor,
+    required Brightness brightness,
+    ThemeColorStyle style = ThemeColorStyle.vivid,
+    bool pureBlack = false,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final variant = switch (style) {
+      ThemeColorStyle.vivid || ThemeColorStyle.tinted =>
+        DynamicSchemeVariant.content,
+      ThemeColorStyle.soft => DynamicSchemeVariant.tonalSpot,
+      ThemeColorStyle.monochrome => DynamicSchemeVariant.monochrome,
+    };
+
     final base = ColorScheme.fromSeed(
-      seedColor: _sapphireLight,
+      seedColor: seedColor,
+      brightness: brightness,
+      dynamicSchemeVariant: variant,
+    );
+
+    // 1. Primary accent calibration: preserve the exact user-picked color (e.g. #FA7299)
+    // in vivid & tinted modes, only safeguarding extreme pure-white / pure-black invisibility.
+    final Color primary;
+    final Color onPrimary;
+    if (style == ThemeColorStyle.monochrome) {
+      primary = isDark ? const Color(0xFFF2F2F7) : const Color(0xFF1C1C1E);
+      onPrimary = isDark ? const Color(0xFF111113) : Colors.white;
+    } else if (style == ThemeColorStyle.soft) {
+      final hsl = HSLColor.fromColor(seedColor);
+      final safeL = isDark
+          ? hsl.lightness.clamp(0.28, 0.86)
+          : hsl.lightness.clamp(0.18, 0.78);
+      primary = hsl
+          .withSaturation((hsl.saturation * 0.62).clamp(0.0, 0.65))
+          .withLightness(safeL)
+          .toColor();
+      onPrimary = primary.computeLuminance() > 0.45
+          ? const Color(0xFF14161D)
+          : Colors.white;
+    } else {
+      final hsl = HSLColor.fromColor(seedColor);
+      if (!isDark && hsl.lightness > 0.88) {
+        primary = hsl.withLightness(0.78).toColor();
+      } else if (isDark && hsl.lightness < 0.14) {
+        primary = hsl.withLightness(0.28).toColor();
+      } else {
+        primary = seedColor;
+      }
+      onPrimary = primary.computeLuminance() > 0.45
+          ? const Color(0xFF14161D)
+          : Colors.white;
+    }
+
+    // 2. Clean 4-level surface hierarchy (neutral gray in vivid/soft/mono, subtle seed tint in tinted)
+    Color surfaceWithTone({
+      required Color neutral,
+      required double tintStrength,
+    }) {
+      if (style != ThemeColorStyle.tinted) return neutral;
+      final seedHsl = HSLColor.fromColor(seedColor);
+      if (seedHsl.saturation < 0.06) return neutral;
+      final wash = seedHsl
+          .withSaturation((seedHsl.saturation * 0.65).clamp(0.0, 0.55))
+          .withLightness(isDark ? 0.34 : 0.62)
+          .toColor();
+      return Color.lerp(neutral, wash, tintStrength)!;
+    }
+
+    final Color surface;
+    final Color surfaceBright;
+    final Color surfaceDim;
+    final Color surfaceLowest;
+    final Color surfaceLow;
+    final Color surfaceContainer;
+    final Color surfaceHigh;
+    final Color surfaceHighest;
+    final Color onSurface;
+    final Color onSurfaceVariant;
+    final Color outline;
+    final Color outlineVariant;
+
+    if (!isDark) {
+      surface = surfaceWithTone(
+        neutral: const Color(0xFFF6F6F9),
+        tintStrength: 0.04,
+      );
+      surfaceBright = surfaceWithTone(
+        neutral: const Color(0xFFFCFCFE),
+        tintStrength: 0.03,
+      );
+      surfaceDim = surfaceWithTone(
+        neutral: const Color(0xFFE5E5EC),
+        tintStrength: 0.08,
+      );
+      surfaceLowest = surfaceBright;
+      surfaceLow = surfaceWithTone(
+        neutral: const Color(0xFFF5F5F8),
+        tintStrength: 0.05,
+      );
+      surfaceContainer = surfaceWithTone(
+        neutral: const Color(0xFFF1F2F6),
+        tintStrength: 0.08,
+      );
+      surfaceHigh = surfaceWithTone(
+        neutral: const Color(0xFFE8E9F0),
+        tintStrength: 0.10,
+      );
+      surfaceHighest = surfaceWithTone(
+        neutral: const Color(0xFFDFE1EA),
+        tintStrength: 0.11,
+      );
+      onSurface = const Color(0xFF14161D);
+      onSurfaceVariant = const Color(0xFF5C6270);
+      outline = const Color(0xFF8C92A0);
+      outlineVariant = surfaceWithTone(
+        neutral: const Color(0xFFDCDFE8),
+        tintStrength: 0.10,
+      );
+    } else if (pureBlack) {
+      surface = Colors.black;
+      surfaceDim = Colors.black;
+      surfaceLowest = Colors.black;
+      surfaceLow = surfaceWithTone(
+        neutral: const Color(0xFF0A0B0F),
+        tintStrength: 0.06,
+      );
+      surfaceContainer = surfaceWithTone(
+        neutral: const Color(0xFF13151B),
+        tintStrength: 0.08,
+      );
+      surfaceHigh = surfaceWithTone(
+        neutral: const Color(0xFF1E212B),
+        tintStrength: 0.10,
+      );
+      surfaceHighest = surfaceWithTone(
+        neutral: const Color(0xFF292D3A),
+        tintStrength: 0.11,
+      );
+      surfaceBright = surfaceHighest;
+      onSurface = const Color(0xFFF5F7FB);
+      onSurfaceVariant = const Color(0xFF9CA3B2);
+      outline = const Color(0xFF6B7280);
+      outlineVariant = const Color(0xFF262A35);
+    } else {
+      surface = surfaceWithTone(
+        neutral: const Color(0xFF0F1116),
+        tintStrength: 0.06,
+      );
+      surfaceDim = surface;
+      surfaceLowest = surfaceWithTone(
+        neutral: const Color(0xFF0B0D12),
+        tintStrength: 0.05,
+      );
+      surfaceLow = surfaceWithTone(
+        neutral: const Color(0xFF14171F),
+        tintStrength: 0.07,
+      );
+      surfaceContainer = surfaceWithTone(
+        neutral: const Color(0xFF1B1F27),
+        tintStrength: 0.09,
+      );
+      surfaceHigh = surfaceWithTone(
+        neutral: const Color(0xFF252A35),
+        tintStrength: 0.11,
+      );
+      surfaceHighest = surfaceWithTone(
+        neutral: const Color(0xFF313745),
+        tintStrength: 0.12,
+      );
+      surfaceBright = surfaceHighest;
+      onSurface = const Color(0xFFF5F7FB);
+      onSurfaceVariant = const Color(0xFF9EA5B5);
+      outline = const Color(0xFF6E7687);
+      outlineVariant = surfaceWithTone(
+        neutral: const Color(0xFF2D3340),
+        tintStrength: 0.10,
+      );
+    }
+
+    // Primary container tuned to avoid harsh slabs under bright seeds (FlClash surfaces.md)
+    final primaryContainer = Color.lerp(
+      isDark ? surfaceHigh : surfaceBright,
+      primary,
+      isDark ? 0.24 : 0.14,
+    )!;
+    final onPrimaryContainer = isDark
+        ? Color.lerp(primary, Colors.white, 0.72)!
+        : Color.lerp(primary, const Color(0xFF0B1120), 0.55)!;
+
+    return base.copyWith(
+      primary: primary,
+      onPrimary: onPrimary,
+      surfaceTint: Colors.transparent,
+      primaryContainer: primaryContainer,
+      onPrimaryContainer: onPrimaryContainer,
+      secondaryContainer: isDark ? surfaceHigh : surfaceHighest,
+      onSecondaryContainer: onSurface,
+      surface: surface,
+      surfaceBright: surfaceBright,
+      surfaceDim: surfaceDim,
+      surfaceContainerLowest: surfaceLowest,
+      surfaceContainerLow: surfaceLow,
+      surfaceContainer: surfaceContainer,
+      surfaceContainerHigh: surfaceHigh,
+      surfaceContainerHighest: surfaceHighest,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+      outline: outline,
+      outlineVariant: outlineVariant,
+      shadow: Colors.black,
+    );
+  }
+
+  static ThemeData fromSettings(
+    AppSettings settings, {
+    required Brightness brightness,
+  }) {
+    final scheme = buildColorScheme(
+      seedColor: settings.primaryColor,
+      brightness: brightness,
+      style: settings.colorStyle,
+      pureBlack: settings.pureBlack,
+    );
+    return _buildThemeData(
+      scheme: scheme,
+      glassMode: settings.effectiveLiquidGlassMode,
+    );
+  }
+
+  static ThemeData light({
+    AppSettings? settings,
+    bool liquidGlass = true,
+  }) {
+    if (settings != null) {
+      return fromSettings(settings, brightness: Brightness.light);
+    }
+    final scheme = buildColorScheme(
+      seedColor: const Color(kDefaultPrimaryColorValue),
       brightness: Brightness.light,
     );
-    final scheme = base.copyWith(
-      primary: _sapphireLight,
-      onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFDCE7FF),
-      onPrimaryContainer: const Color(0xFF0A2463),
-      secondary: const Color(0xFF5A6582),
-      secondaryContainer: const Color(0xFFE3EAFA),
-      onSecondaryContainer: const Color(0xFF192236),
-      tertiary: _indigoLight,
-      surface: const Color(0xFFFFFFFF),
-      surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFF5F8FF),
-      surfaceContainer: const Color(0xFFEDF2FC),
-      surfaceContainerHigh: const Color(0xFFE3EAF8),
-      surfaceContainerHighest: const Color(0xFFDCE5F5),
-      onSurface: const Color(0xFF121826),
-      onSurfaceVariant: const Color(0xFF4F5A73),
-      outline: const Color(0xFF8E9DBB),
-      outlineVariant: const Color(0xFFDCE5F5),
+    return _buildThemeData(
+      scheme: scheme,
+      glassMode: liquidGlass ? LiquidGlassMode.ultra : LiquidGlassMode.none,
     );
+  }
+
+  static ThemeData dark({
+    AppSettings? settings,
+    bool liquidGlass = true,
+  }) {
+    if (settings != null) {
+      return fromSettings(settings, brightness: Brightness.dark);
+    }
+    final scheme = buildColorScheme(
+      seedColor: const Color(kDefaultPrimaryColorValue),
+      brightness: Brightness.dark,
+    );
+    return _buildThemeData(
+      scheme: scheme,
+      glassMode: liquidGlass ? LiquidGlassMode.ultra : LiquidGlassMode.none,
+    );
+  }
+
+  static ThemeData _buildThemeData({
+    required ColorScheme scheme,
+    required LiquidGlassMode glassMode,
+  }) {
+    final isDark = scheme.brightness == Brightness.dark;
+    final pageBg = MifanSurfaceLevel.page.colorOf(scheme);
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final floatBg = MifanSurfaceLevel.floatingOf(scheme).colorOf(scheme);
+    final subtleDivider = scheme.onSurface.withValues(alpha: 0.10);
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          liquidGlass ? Colors.transparent : const Color(0xFFEEF3FC),
+      scaffoldBackgroundColor: pageBg,
+      dividerColor: subtleDivider,
+      dividerTheme: DividerThemeData(
+        color: subtleDivider,
+        thickness: 0.6,
+        space: 1,
+      ),
       appBarTheme: AppBarTheme(
         centerTitle: false,
         elevation: 0,
@@ -48,12 +321,13 @@ class MifanTheme {
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         foregroundColor: scheme.onSurface,
-        systemOverlayStyle: const SystemUiOverlayStyle(
+        systemOverlayStyle: SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.dark,
-          statusBarBrightness: Brightness.light,
+          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
           systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: Brightness.dark,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
         ),
         titleTextStyle: TextStyle(
           color: scheme.onSurface,
@@ -64,212 +338,147 @@ class MifanTheme {
       ),
       cardTheme: CardThemeData(
         elevation: 0,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.7)),
         ),
-        color: liquidGlass
-            ? Colors.white.withValues(alpha: 0.54)
-            : Colors.white,
+        color: cardBg,
       ),
       chipTheme: ChipThemeData(
         elevation: 0,
         pressElevation: 0,
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        backgroundColor: liquidGlass
-            ? Colors.white.withValues(alpha: 0.48)
-            : const Color(0xFFFFFFFF),
-        selectedColor: const Color(0xFFDBEAFE).withValues(alpha: 0.82),
-        side: BorderSide(
-          color: liquidGlass
-              ? Colors.white.withValues(alpha: 0.90)
-              : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
-        ),
-        labelStyle: const TextStyle(
+        backgroundColor: cardBg,
+        selectedColor: scheme.primary,
+        side: BorderSide.none,
+        labelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF1E293B),
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return scheme.onPrimary;
+            }
+            return scheme.onSurface;
+          }),
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: scheme.onPrimary,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      popupMenuTheme: const PopupMenuThemeData(
-        elevation: 3,
+      popupMenuTheme: PopupMenuThemeData(
+        elevation: isDark ? 6 : 8,
+        color: floatBg,
         surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
       ),
-      dialogTheme: const DialogThemeData(
+      dialogTheme: DialogThemeData(
         elevation: 0,
+        backgroundColor: floatBg,
         surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: isDark ? scheme.surfaceContainer : pageBg,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
+          elevation: const WidgetStatePropertyAll(0),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
-              return _sapphireLight.withValues(alpha: 0.16);
+              return scheme.primary;
             }
-            return liquidGlass
-                ? Colors.white.withValues(alpha: 0.50)
-                : Colors.white;
+            return cardBg;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
-              return _sapphireLight;
+              return scheme.onPrimary;
             }
-            return const Color(0xFF475569);
+            return scheme.onSurfaceVariant;
           }),
           side: WidgetStatePropertyAll(
             BorderSide(
-              color: liquidGlass
-                  ? Colors.white.withValues(alpha: 0.85)
-                  : const Color(0xFFCBD5E1).withValues(alpha: 0.65),
+              color: scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
             ),
           ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: _sapphireLight,
-          foregroundColor: Colors.white,
+          backgroundColor: scheme.primary,
+          foregroundColor: scheme.onPrimary,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
         ),
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.onPrimary;
+          }
+          return null;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return scheme.primary;
+          }
+          return blockBg;
+        }),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: liquidGlass
-            ? Colors.white.withValues(alpha: 0.56)
-            : Colors.white,
+        fillColor: blockBg,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: const Color(0xFFCBD5E1).withValues(alpha: 0.7),
-          ),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: scheme.primary, width: 1.6),
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       ),
-    );
-  }
-
-  static ThemeData dark({bool liquidGlass = true}) {
-    final base = ColorScheme.fromSeed(
-      seedColor: _sapphireDark,
-      brightness: Brightness.dark,
-    );
-    final scheme = base.copyWith(
-      primary: _sapphireDark,
-      onPrimary: const Color(0xFF0A1628),
-      primaryContainer: const Color(0xFF1E3A5F),
-      onPrimaryContainer: const Color(0xFFDBEAFE),
-      secondary: const Color(0xFF94A3B8),
-      secondaryContainer: const Color(0xFF1B2436),
-      onSecondaryContainer: const Color(0xFFE2E8F0),
-      tertiary: _indigoDark,
-      surface: const Color(0xFF121826),
-      surfaceContainerLowest: const Color(0xFF0B0F19),
-      surfaceContainerLow: const Color(0xFF111827),
-      surfaceContainer: const Color(0xFF161E2E),
-      surfaceContainerHigh: const Color(0xFF1E293B),
-      surfaceContainerHighest: const Color(0xFF263348),
-      onSurface: const Color(0xFFF8FAFC),
-      onSurfaceVariant: const Color(0xFF94A3B8),
-      outline: const Color(0xFF64748B),
-      outlineVariant: const Color(0xFF253247),
-    );
-
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor:
-          liquidGlass ? Colors.transparent : const Color(0xFF0B0F19),
-      appBarTheme: AppBarTheme(
-        centerTitle: false,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: scheme.onSurface,
-        systemOverlayStyle: const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.light,
-          statusBarBrightness: Brightness.dark,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: Brightness.light,
-        ),
-        titleTextStyle: TextStyle(
-          color: scheme.onSurface,
-          fontSize: 20,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.2,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: liquidGlass
-                ? Colors.white.withValues(alpha: 0.11)
-                : scheme.outlineVariant.withValues(alpha: 0.6),
-          ),
-        ),
-        color: liquidGlass
-            ? const Color(0xFF151E30).withValues(alpha: 0.68)
-            : const Color(0xFF131A29),
-      ),
-      chipTheme: ChipThemeData(
-        elevation: 0,
-        pressElevation: 0,
-        shadowColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: liquidGlass
-            ? Colors.white.withValues(alpha: 0.09)
-            : const Color(0xFF161F30),
-        selectedColor: _sapphireDark.withValues(alpha: 0.24),
-        side: BorderSide(
-          color: Colors.white.withValues(alpha: 0.16),
-        ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: isDark
+            ? scheme.surfaceContainerHighest
+            : const Color(0xFF1F232B),
+        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      popupMenuTheme: const PopupMenuThemeData(
-        elevation: 3,
-        surfaceTintColor: Colors.transparent,
-      ),
-      dialogTheme: const DialogThemeData(
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: liquidGlass
-            ? const Color(0xFF161F30).withValues(alpha: 0.72)
-            : const Color(0xFF161F30),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.outlineVariant),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: Colors.white.withValues(alpha: 0.12),
-          ),
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      ),
     );
   }
 
+  /// Fixed semantic delay colors (never harmonized with seed so rose/orange themes don't confuse status).
   static Color latencyColor(int? ms, BuildContext context) {
-    if (ms == null) return Theme.of(context).colorScheme.outline;
-    if (ms < 0) return Theme.of(context).colorScheme.error;
-    if (ms < 150) return const Color(0xFF10B981);
-    if (ms < 400) return const Color(0xFFF59E0B);
-    return const Color(0xFFEF4444);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (ms == null) return Theme.of(context).colorScheme.onSurfaceVariant;
+    if (ms < 0) {
+      return isDark ? const Color(0xFFFF6B6B) : const Color(0xFFDC2626);
+    }
+    if (ms < 250) {
+      return isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A);
+    }
+    if (ms < 600) {
+      return isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+    }
+    return isDark ? const Color(0xFFFF6B6B) : const Color(0xFFDC2626);
   }
 }

@@ -23,9 +23,21 @@ class AxiomApp extends ConsumerWidget {
     return MaterialApp(
       title: 'AXIOM',
       debugShowCheckedModeBanner: false,
-      theme: MifanTheme.light(liquidGlass: settings.liquidGlassEnabled),
-      darkTheme: MifanTheme.dark(liquidGlass: settings.liquidGlassEnabled),
+      theme: MifanTheme.light(settings: settings),
+      darkTheme: MifanTheme.dark(settings: settings),
       themeMode: settings.themePreference.themeMode,
+      builder: (context, child) {
+        if (!settings.customTextScaleEnabled || child == null) {
+          return child ?? const SizedBox.shrink();
+        }
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: TextScaler.linear(settings.textScaleFactor),
+          ),
+          child: child,
+        );
+      },
       home: const AdaptiveShell(),
     );
   }

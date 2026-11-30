@@ -32,6 +32,7 @@ import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LocalDNSTransport
 import io.nekohasekai.libbox.NeighborUpdateListener
 import io.nekohasekai.libbox.NetworkInterfaceIterator
@@ -44,6 +45,8 @@ import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
@@ -240,19 +243,128 @@ class MainActivity : FlutterActivity() {
                     override fun triggerNativeCrash() {}
                 }
 
+                // Do NOT call server.start() here: MifanVpnService owns `<basePath>/command.sock`
+                // while VPN is active, and ephemeral URLTest only uses Clash API over loopback HTTP!
                 val server = CommandServer(handlerImpl, platformImpl)
-                server.start()
-                server.startOrReloadService(configJson, OverrideOptions())
+                var effectiveJson = configJson
+                var skippedCount = 0
+                try {
+                    server.startOrReloadService(effectiveJson, OverrideOptions())
+                } catch (firstErr: Throwable) {
+                    Log.w(TAG, "Ephemeral batch config rejected, isolating invalid outbounds: ${firstErr.message}")
+                    val filtered = filterValidOutboundsForTest(effectiveJson)
+                    if (filtered != null && filtered.validProxyCount > 0) {
+                        effectiveJson = filtered.json
+                        skippedCount = filtered.skippedCount
+                        server.startOrReloadService(effectiveJson, OverrideOptions())
+                    } else {
+                        throw firstErr
+                    }
+                }
                 ephemeralTestServer = server
-                mainHandler.post { result.success(mapOf("ok" to true)) }
+                mainHandler.post {
+                    result.success(mapOf("ok" to true, "skippedCount" to skippedCount))
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Ephemeral URLTest core failed", t)
+                AxiomNetworkMonitor.stop()
                 mainHandler.post {
                     result.success(
                         mapOf("ok" to false, "message" to (t.message ?: t.toString()))
                     )
                 }
             }
+        }
+    }
+
+    private data class FilteredTestConfig(
+        val json: String,
+        val validProxyCount: Int,
+        val skippedCount: Int
+    )
+
+    private fun filterValidOutboundsForTest(configJson: String): FilteredTestConfig? {
+        return try {
+            val root = JSONObject(configJson)
+            val arr = root.optJSONArray("outbounds") ?: return null
+            val byTag = LinkedHashMap<String, JSONObject>()
+            var directObj: JSONObject? = null
+            val proxyList = ArrayList<JSONObject>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = obj.optString("type")
+                val tag = obj.optString("tag")
+                if (type == "direct") {
+                    directObj = obj
+                } else {
+                    proxyList.add(obj)
+                }
+                if (tag.isNotEmpty()) {
+                    byTag[tag] = obj
+                }
+            }
+            if (proxyList.isEmpty()) return null
+            val direct = directObj ?: JSONObject().put("type", "direct").put("tag", "direct")
+
+            val validProxies = ArrayList<JSONObject>()
+            val validTags = HashSet<String>()
+            var skipped = 0
+
+            for (obj in proxyList) {
+                val chain = ArrayList<JSONObject>()
+                val seen = HashSet<String>()
+                var cur: JSONObject? = obj
+                var missingDetour = false
+                while (cur != null) {
+                    val t = cur.optString("tag")
+                    if (t.isNotEmpty() && !seen.add(t)) break
+                    chain.add(cur)
+                    val detour = cur.optString("detour")
+                    if (detour.isEmpty() || detour == "direct") break
+                    cur = byTag[detour]
+                    if (cur == null) {
+                        missingDetour = true
+                        break
+                    }
+                }
+                if (missingDetour) {
+                    skipped++
+                    continue
+                }
+                val probeArr = JSONArray()
+                for (c in chain) probeArr.put(c)
+                probeArr.put(direct)
+                val probeRoot = JSONObject(configJson)
+                probeRoot.put("outbounds", probeArr)
+                try {
+                    Libbox.checkConfig(probeRoot.toString())
+                    validProxies.add(obj)
+                    val t = obj.optString("tag")
+                    if (t.isNotEmpty()) validTags.add(t)
+                } catch (e: Throwable) {
+                    skipped++
+                    Log.w(TAG, "Skipped invalid test outbound [${obj.optString("tag")}/${obj.optString("type")}]: ${e.message}")
+                }
+            }
+
+            // Second pass: drop any proxy whose detour target was itself dropped
+            val finalArr = JSONArray()
+            var keptCount = 0
+            for (obj in validProxies) {
+                val detour = obj.optString("detour")
+                if (detour.isNotEmpty() && detour != "direct" && !validTags.contains(detour)) {
+                    skipped++
+                    continue
+                }
+                finalArr.put(obj)
+                keptCount++
+            }
+            finalArr.put(direct)
+            root.put("outbounds", finalArr)
+            FilteredTestConfig(root.toString(), keptCount, skipped)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to filter ephemeral outbounds: ${t.message}")
+            null
         }
     }
 
@@ -268,7 +380,6 @@ class MainActivity : FlutterActivity() {
         ephemeralTestServer = null
         if (srv != null) {
             runCatching { srv.closeService() }
-            runCatching { srv.close() }
             AxiomNetworkMonitor.stop()
         }
     }
