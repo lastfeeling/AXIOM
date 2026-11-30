@@ -12,18 +12,18 @@ import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/icons/service_brand_icons.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
 import '../settings/settings_subscreens.dart';
 
-/// Ultra-granular mode-aware Routing screen:
-/// - Common tools: Per-App / Process routing, Chain Proxy, DNS & Sniff, Online `.srs` Ruleset Updater.
-/// - Protocol guards: Block QUIC (UDP 443), Full Profile custom-rule overlay toggle.
-/// - Custom Rules (single add, Clash batch paste import, priority reorder ↑/↓, toggle, delete)
-///   + External Remote `.srs` Rule-Sets.
-/// - Node Mode: 32 ultra-granular MetaCubeX `.srs` categories organized in 8 collapsible groups
-///   with live search, action filter pills, and one-click reset.
-/// - Full Profile Mode: native profile rules inspector + optional top-priority custom/process rule overlay.
+/// Minimalist, FlClash-unified mode-aware Routing screen.
+///
+/// - Top grouped card: Per-App/Process, Chain Proxy, Custom Rules (dedicated sub-screen),
+///   DNS & Sniff (including Block QUIC), and 1-tap Online Ruleset Updater.
+/// - Full Profile Mode: native profile rules with real brand vector icons, search & target filter.
+/// - Node Mode: 4-segment routing preset + 32 built-in MetaCubeX `.srs` categories in 8 clean
+///   collapsible cards with genuine official brand SVG icons.
 class RoutingDnsScreen extends ConsumerStatefulWidget {
   const RoutingDnsScreen({super.key});
 
@@ -52,6 +52,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final routing = ui.data.routing;
     final group = ui.activeGroup;
     final chainCount = ui.data.nodes.where((n) => n.isChained).length;
+    final customTotal =
+        routing.customRules.length + routing.customRemoteRuleSets.length;
     final rulesetStatus = ui.rulesetStatus;
     final rsProgress = ui.rulesetUpdateProgress;
 
@@ -70,12 +72,9 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final hPad = isWide ? 24.0 : 16.0;
 
-    final rulesetSubtitle = rsProgress != null
-        ? '更新中 ${rsProgress.completed}/${rsProgress.total}'
-        : (rulesetStatus != null
-            ? '${rulesetStatus.installedCount}/${rulesetStatus.totalCount} 份'
-                '${rulesetStatus.lastUpdatedAt != null ? ' · ${formatTimestamp(rulesetStatus.lastUpdatedAt)}' : ''}'
-            : '${RulesetManager.allRuleSetTags.length} 份 .srs');
+    final rulesetTrailing = rsProgress != null
+        ? '${rsProgress.completed}/${rsProgress.total}'
+        : '${rulesetStatus?.installedCount ?? RulesetManager.allRuleSetTags.length} 份';
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -86,7 +85,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(hPad, 8, hPad, isWide ? 28 : 112),
             children: [
-              // 1. Common Tools Group
+              // Unified FlClash top navigation card (5 crisp single-line rows)
               SettingsSection(
                 children: [
                   SettingsNavRow(
@@ -119,6 +118,12 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                     ),
                   ),
                   SettingsNavRow(
+                    icon: Icons.tune_rounded,
+                    title: '自定义规则',
+                    trailingValue: customTotal > 0 ? '$customTotal 条' : null,
+                    onTap: () => pushPage(const CustomRulesScreen()),
+                  ),
+                  SettingsNavRow(
                     icon: Icons.dns_outlined,
                     title: 'DNS 与嗅探',
                     trailingValue: routing.dnsMode == DnsMode.fakeIp
@@ -128,12 +133,12 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   ),
                   SettingsNavRow(
                     icon: Icons.cloud_download_outlined,
-                    title: '在线更新规则库',
-                    trailingValue: rulesetSubtitle,
+                    title: '规则库',
+                    trailingValue: rulesetTrailing,
                     trailingWidget: rsProgress != null
                         ? const SizedBox(
-                            width: 16,
-                            height: 16,
+                            width: 15,
+                            height: 15,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : null,
@@ -143,41 +148,12 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-
-              // 2. Protocol & Overlay Quick Guards
-              SettingsSection(
-                title: '协议与增强选项',
-                children: [
-                  SettingsSwitchRow(
-                    icon: Icons.bolt_outlined,
-                    title: '屏蔽 QUIC (UDP 443，解决视频卡顿)',
-                    value: routing.blockQuic,
-                    onChanged: (v) => notifier.updateRouting(
-                      routing.copyWith(blockQuic: v),
-                    ),
-                  ),
-                  if (group.isFullProfile)
-                    SettingsSwitchRow(
-                      icon: Icons.layers_outlined,
-                      title: '自定义与进程规则置顶叠加到完整配置',
-                      value: routing.applyCustomRulesToFullProfile,
-                      onChanged: (v) => notifier.updateRouting(
-                        routing.copyWith(applyCustomRulesToFullProfile: v),
-                      ),
-                    ),
-                ],
-              ),
               const SizedBox(height: 18),
 
-              // 3. Mode-Aware Rules Section
-              if (group.isFullProfile) ...[
-                if (routing.applyCustomRulesToFullProfile) ...[
-                  ..._buildCustomAndRemoteRulesSection(context, ui, notifier),
-                  const SizedBox(height: 18),
-                ],
-                ..._buildFullProfileRulesSection(context, group),
-              ] else
+              // Mode-aware rules section immediately below
+              if (group.isFullProfile)
+                ..._buildFullProfileRulesSection(context, group)
+              else
                 ..._buildNodeModeRulesSection(context, ui, notifier),
             ],
           ),
@@ -193,184 +169,9 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final res = await notifier.updateRulesetsOnline();
     if (!context.mounted) return;
     final msg = res.failed == 0
-        ? '规则库更新完成：${res.succeeded} 份 .srs 均为最新'
-        : '规则库更新完成：${res.succeeded} 份成功，${res.failed} 份失败（已保留旧版）';
+        ? '规则库已更新 (${res.succeeded})'
+        : '已更新 ${res.succeeded} 份，${res.failed} 份失败';
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  List<Widget> _buildCustomAndRemoteRulesSection(
-    BuildContext context,
-    AppUiState ui,
-    AppStateNotifier notifier,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    final routing = ui.data.routing;
-    final nodesById = {for (final n in ui.data.nodes) n.id: n};
-
-    return [
-      // Custom Rules Header + Actions
-      Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4, bottom: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '自定义规则 (${routing.customRules.length})',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              onPressed: () => _showBatchImportRulesDialog(context, ref),
-              icon: const Icon(Icons.playlist_add_rounded, size: 17),
-              label: const Text('批量粘贴', style: TextStyle(fontSize: 12.5)),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              onPressed: () => _showAddRuleDialog(context, ref),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('添加', style: TextStyle(fontSize: 12.5)),
-            ),
-          ],
-        ),
-      ),
-      if (routing.customRules.isEmpty)
-        Material(
-          color: MifanSurfaceLevel.card.colorOf(scheme),
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Center(
-              child: Text(
-                '暂无自定义规则（最高优先级，支持域名、正则、IP、端口、进程与包名）',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        )
-      else
-        SettingsSection(
-          children: [
-            for (int i = 0; i < routing.customRules.length; i++)
-              _CustomRuleRow(
-                rule: routing.customRules[i],
-                targetNodeName: routing.customRules[i].targetNodeId != null
-                    ? nodesById[routing.customRules[i].targetNodeId]?.name
-                    : null,
-                canMoveUp: i > 0,
-                canMoveDown: i < routing.customRules.length - 1,
-                onMoveUp: () {
-                  final next = [...routing.customRules];
-                  final item = next.removeAt(i);
-                  next.insert(i - 1, item);
-                  notifier.updateRouting(routing.copyWith(customRules: next));
-                },
-                onMoveDown: () {
-                  final next = [...routing.customRules];
-                  final item = next.removeAt(i);
-                  next.insert(i + 1, item);
-                  notifier.updateRouting(routing.copyWith(customRules: next));
-                },
-                onToggle: (enabled) {
-                  final next = [...routing.customRules];
-                  next[i] = next[i].copyWith(enabled: enabled);
-                  notifier.updateRouting(routing.copyWith(customRules: next));
-                },
-                onDelete: () {
-                  final next = [...routing.customRules]..removeAt(i);
-                  notifier.updateRouting(routing.copyWith(customRules: next));
-                },
-              ),
-          ],
-        ),
-      const SizedBox(height: 16),
-
-      // External Remote `.srs` Rule-Sets
-      Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4, bottom: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '第三方远程规则集 .srs (${routing.customRemoteRuleSets.length})',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              onPressed: () => _showAddRemoteRuleSetDialog(context, ref),
-              icon: const Icon(Icons.add_link_rounded, size: 17),
-              label: const Text('添加 .srs', style: TextStyle(fontSize: 12.5)),
-            ),
-          ],
-        ),
-      ),
-      if (routing.customRemoteRuleSets.isNotEmpty)
-        SettingsSection(
-          children: [
-            for (int i = 0; i < routing.customRemoteRuleSets.length; i++)
-              _RemoteRuleSetRow(
-                ruleSet: routing.customRemoteRuleSets[i],
-                targetNodeName:
-                    routing.customRemoteRuleSets[i].targetNodeId != null
-                        ? nodesById[routing.customRemoteRuleSets[i].targetNodeId]
-                            ?.name
-                        : null,
-                onToggle: (enabled) {
-                  final next = [...routing.customRemoteRuleSets];
-                  next[i] = next[i].copyWith(enabled: enabled);
-                  notifier.updateRouting(
-                    routing.copyWith(customRemoteRuleSets: next),
-                  );
-                },
-                onDelete: () {
-                  final next = [...routing.customRemoteRuleSets]..removeAt(i);
-                  notifier.updateRouting(
-                    routing.copyWith(customRemoteRuleSets: next),
-                  );
-                },
-              ),
-          ],
-        )
-      else
-        Material(
-          color: MifanSurfaceLevel.card.colorOf(scheme),
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Center(
-              child: Text(
-                '可接入任意 sing-box 远程 .srs / .json 规则链接（自动每日更新）',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        ),
-    ];
   }
 
   List<Widget> _buildFullProfileRulesSection(
@@ -400,55 +201,39 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
 
     return [
       Padding(
-        padding: const EdgeInsets.only(left: 14, right: 6, bottom: 8),
-        child: Row(
-          children: [
-            Icon(Icons.layers_rounded, size: 15, color: scheme.primary),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '当前使用「${group.name}」自带规则 (${structure.rules.length})',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
+        padding: const EdgeInsets.only(left: 14, bottom: 7),
+        child: Text(
+          '配置规则 (${structure.rules.length})',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: scheme.onSurfaceVariant,
+          ),
         ),
       ),
-      TextField(
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search_rounded, size: 20),
-          hintText: '搜索域名、GeoSite、IP 或目标策略',
-          isDense: true,
-          fillColor: MifanSurfaceLevel.card.colorOf(scheme),
-        ),
+      _CompactSearchField(
+        hintText: '搜索规则',
+        value: _ruleSearchQuery,
         onChanged: (v) => setState(() => _ruleSearchQuery = v),
+        onClear: () => setState(() => _ruleSearchQuery = ''),
       ),
       const SizedBox(height: 8),
       SizedBox(
-        height: 36,
+        height: 34,
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            ChoiceChip(
-              label: Text('全部 (${structure.rules.length})'),
-              showCheckmark: false,
+            _FilterPill(
+              label: '全部 (${structure.rules.length})',
               selected: _ruleTargetFilter == 'ALL',
-              onSelected: (_) => setState(() => _ruleTargetFilter = 'ALL'),
+              onTap: () => setState(() => _ruleTargetFilter = 'ALL'),
             ),
             const SizedBox(width: 6),
             for (final entry in topTargets.take(10)) ...[
-              ChoiceChip(
-                label: Text('${entry.key} (${entry.value})'),
-                showCheckmark: false,
+              _FilterPill(
+                label: '${entry.key} (${entry.value})',
                 selected: _ruleTargetFilter == entry.key,
-                onSelected: (_) =>
-                    setState(() => _ruleTargetFilter = entry.key),
+                onTap: () => setState(() => _ruleTargetFilter = entry.key),
               ),
               const SizedBox(width: 6),
             ],
@@ -457,16 +242,16 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       ),
       const SizedBox(height: 10),
       if (shownRules.isEmpty)
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 28),
-          decoration: BoxDecoration(
-            color: MifanSurfaceLevel.card.colorOf(scheme),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Center(
-            child: Text(
-              '没有匹配的规则',
-              style: TextStyle(color: scheme.onSurfaceVariant),
+        Material(
+          color: MifanSurfaceLevel.card.colorOf(scheme),
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            child: Center(
+              child: Text(
+                '无匹配规则',
+                style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
+              ),
             ),
           ),
         )
@@ -483,8 +268,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   Divider(
                     height: 0.6,
                     thickness: 0.6,
-                    indent: 14,
-                    endIndent: 14,
+                    indent: 54,
+                    endIndent: 16,
                     color: scheme.onSurface.withValues(alpha: 0.08),
                   ),
               ],
@@ -519,10 +304,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     }
 
     final filteredPolicies = builtIns.where(matches).toList();
-    final enabledCount = builtIns.where((p) => p.enabled).length;
 
     return [
-      // Single-row 4-segment Routing Preset selector
       Padding(
         padding: const EdgeInsets.only(left: 14, bottom: 7),
         child: Text(
@@ -554,18 +337,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       ),
       const SizedBox(height: 18),
 
-      // Custom Rules & Remote .srs Rule-Sets
-      ..._buildCustomAndRemoteRulesSection(context, ui, notifier),
-      const SizedBox(height: 20),
-
-      // Ultra-Granular 32 Built-In Rule Categories Header + Search + Action Filter
+      // Built-in rules header + compact reset
       Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4, bottom: 6),
+        padding: const EdgeInsets.only(left: 14, right: 6, bottom: 7),
         child: Row(
           children: [
             Expanded(
               child: Text(
-                '精细内置分流规则 ($enabledCount/${builtIns.length} 已启用 · ${RulesetManager.allRuleSetTags.length} 份 .srs)',
+                '内置规则',
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -573,53 +352,47 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 ),
               ),
             ),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _confirmResetBuiltIns(context, notifier),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                child: Text(
+                  '重置',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.primary,
+                  ),
+                ),
               ),
-              onPressed: () => _confirmResetBuiltIns(context, notifier),
-              child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
             ),
           ],
         ),
       ),
-      TextField(
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search_rounded, size: 19),
-          hintText: '搜索分类或服务（如 Steam、Claude、PT、巴哈姆特、PayPal...）',
-          isDense: true,
-          fillColor: MifanSurfaceLevel.card.colorOf(scheme),
-          suffixIcon: _builtInSearchQuery.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 17),
-                  onPressed: () => setState(() => _builtInSearchQuery = ''),
-                )
-              : null,
-        ),
+      _CompactSearchField(
+        hintText: '搜索规则',
+        value: _builtInSearchQuery,
         onChanged: (v) => setState(() => _builtInSearchQuery = v),
+        onClear: () => setState(() => _builtInSearchQuery = ''),
       ),
       const SizedBox(height: 8),
       SizedBox(
-        height: 36,
+        height: 34,
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            ChoiceChip(
-              label: Text('全部 (${builtIns.length})'),
-              showCheckmark: false,
+            _FilterPill(
+              label: '全部',
               selected: _builtInActionFilter == null,
-              onSelected: (_) => setState(() => _builtInActionFilter = null),
+              onTap: () => setState(() => _builtInActionFilter = null),
             ),
             const SizedBox(width: 6),
             for (final action in RuleActionType.values) ...[
-              ChoiceChip(
-                label: Text(
-                  '${action.displayName} (${builtIns.where((p) => p.action == action).length})',
-                ),
-                showCheckmark: false,
+              _FilterPill(
+                label: action.displayName,
                 selected: _builtInActionFilter == action,
-                onSelected: (_) => setState(() {
+                onTap: () => setState(() {
                   _builtInActionFilter =
                       _builtInActionFilter == action ? null : action;
                 }),
@@ -629,7 +402,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           ],
         ),
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
 
       if (isFiltering) ...[
         if (filteredPolicies.isEmpty)
@@ -637,11 +410,11 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
             color: MifanSurfaceLevel.card.colorOf(scheme),
             borderRadius: BorderRadius.circular(20),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
+              padding: const EdgeInsets.symmetric(vertical: 28),
               child: Center(
                 child: Text(
-                  '没有匹配的内置规则分类',
-                  style: TextStyle(color: scheme.onSurfaceVariant),
+                  '无匹配规则',
+                  style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
                 ),
               ),
             ),
@@ -693,8 +466,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('恢复默认内置规则'),
-        content: const Text('将 32 项内置分流规则的开关与目标策略重置为推荐默认值（不影响你的自定义规则）。'),
+        title: const Text('重置内置规则'),
+        content: const Text('将内置分流规则恢复为默认设置。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -702,7 +475,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('恢复默认'),
+            child: const Text('重置'),
           ),
         ],
       ),
@@ -726,7 +499,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
 
     await showAdaptiveModal<void>(
       context: context,
-      desktopMaxWidth: 460,
+      desktopMaxWidth: 440,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final scheme = Theme.of(ctx).colorScheme;
@@ -742,22 +515,22 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${policy.category.emoji} ${policy.category.title}',
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  Row(
+                    children: [
+                      ServiceBrandIcon(category: policy.category, size: 30),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          policy.category.title,
+                          style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    policy.category.subtitle,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 5,
                     runSpacing: 4,
@@ -804,7 +577,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                             ? filterGroupId
                             : null,
                         isExpanded: true,
-                        decoration: const InputDecoration(labelText: '按分组筛选节点'),
+                        decoration: const InputDecoration(labelText: '分组'),
                         items: [
                           const DropdownMenuItem<String?>(
                             value: null,
@@ -827,7 +600,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                       key: ValueKey((filterGroupId, validValue)),
                       initialValue: validValue,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '指定节点或链式代理'),
+                      decoration: const InputDecoration(labelText: '目标节点'),
                       items: [
                         for (final n in groupNodes)
                           DropdownMenuItem(
@@ -870,338 +643,6 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     );
   }
 
-  Future<void> _showAddRuleDialog(BuildContext context, WidgetRef ref) async {
-    final ui = ref.read(appStateProvider);
-    RuleMatchType matchType = RuleMatchType.domainSuffix;
-    RuleActionType action = RuleActionType.proxy;
-    String? targetNodeId;
-    final valCtrl = TextEditingController();
-    final remarkCtrl = TextEditingController();
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('新增自定义规则'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<RuleMatchType>(
-                    initialValue: matchType,
-                    decoration: const InputDecoration(labelText: '匹配类型'),
-                    items: [
-                      for (final t in RuleMatchType.values)
-                        DropdownMenuItem(value: t, child: Text(t.displayName)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => matchType = v);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: valCtrl,
-                    decoration: InputDecoration(
-                      labelText: '匹配值 *',
-                      hintText: switch (matchType) {
-                        RuleMatchType.domainSuffix => '如 openai.com',
-                        RuleMatchType.domainKeyword => '如 github',
-                        RuleMatchType.domainFull => '如 api.example.com',
-                        RuleMatchType.domainRegex => r'如 ^ad\..*\.com$',
-                        RuleMatchType.ipCidr => '如 1.1.1.0/24',
-                        RuleMatchType.port => '如 443 或 8000:8080',
-                        RuleMatchType.packageName => '如 org.telegram.messenger',
-                        RuleMatchType.processName => '如 chrome.exe',
-                        RuleMatchType.geoSite => '如 geosite-openai',
-                        RuleMatchType.geoIp => '如 geoip-cn',
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<RuleActionType>(
-                    initialValue: action,
-                    decoration: const InputDecoration(labelText: '命中动作'),
-                    items: [
-                      for (final a in RuleActionType.values)
-                        DropdownMenuItem(value: a, child: Text(a.displayName)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => action = v);
-                    },
-                  ),
-                  if (action == RuleActionType.specificNode) ...[
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: targetNodeId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: '指定节点'),
-                      items: [
-                        for (final n in ui.data.nodes)
-                          DropdownMenuItem(
-                            value: n.id,
-                            child: Text(n.name, overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: (v) => setLocal(() => targetNodeId = v),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: remarkCtrl,
-                    decoration: const InputDecoration(labelText: '备注（可选）'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('添加'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (ok == true && valCtrl.text.trim().isNotEmpty) {
-      final newRule = CustomRouteRule(
-        id: generateId('rule'),
-        matchType: matchType,
-        value: valCtrl.text.trim(),
-        action: action,
-        targetNodeId: targetNodeId,
-        remark: remarkCtrl.text.trim(),
-      );
-      final routing = ref.read(appStateProvider).data.routing;
-      await ref.read(appStateProvider.notifier).updateRouting(
-            routing.copyWith(customRules: [...routing.customRules, newRule]),
-          );
-    }
-  }
-
-  Future<void> _showBatchImportRulesDialog(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final textCtrl = TextEditingController();
-    RuleActionType defaultAction = RuleActionType.proxy;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('批量粘贴导入规则'),
-          content: SizedBox(
-            width: 500,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '支持 Clash 规则行（如 DOMAIN-SUFFIX,openai.com,PROXY / PROCESS-NAME,qbittorrent.exe,DIRECT）或每行一个域名/IP/进程名：',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<RuleActionType>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(
-                        value: RuleActionType.proxy,
-                        label: Text('默认走代理'),
-                      ),
-                      ButtonSegment(
-                        value: RuleActionType.direct,
-                        label: Text('默认直连'),
-                      ),
-                      ButtonSegment(
-                        value: RuleActionType.reject,
-                        label: Text('默认拦截'),
-                      ),
-                    ],
-                    selected: {defaultAction},
-                    onSelectionChanged: (s) =>
-                        setLocal(() => defaultAction = s.first),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: textCtrl,
-                  maxLines: 8,
-                  decoration: const InputDecoration(
-                    hintText:
-                        'DOMAIN-SUFFIX,emby.example.com,PROXY\nPROCESS-NAME,qbittorrent.exe,DIRECT\n1.1.1.1/32',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (ok == true && textCtrl.text.trim().isNotEmpty) {
-      final parsed = CustomRouteRule.parseBatchLines(
-        textCtrl.text,
-        defaultAction: defaultAction,
-        idGenerator: (i) => generateId('batch_$i'),
-      );
-      if (parsed.isEmpty) return;
-      final routing = ref.read(appStateProvider).data.routing;
-      await ref.read(appStateProvider.notifier).updateRouting(
-            routing.copyWith(customRules: [...routing.customRules, ...parsed]),
-          );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已批量导入 ${parsed.length} 条自定义规则')),
-        );
-      }
-    }
-  }
-
-  Future<void> _showAddRemoteRuleSetDialog(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final ui = ref.read(appStateProvider);
-    final tagCtrl = TextEditingController();
-    final urlCtrl = TextEditingController();
-    RuleActionType action = RuleActionType.proxy;
-    String format = 'binary';
-    bool viaProxy = true;
-    String? targetNodeId;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('添加远程规则集 (.srs / .json)'),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: tagCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '规则名称 *',
-                      hintText: '如 Emby 私有库 / 自定义分流',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: urlCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '远程规则集 URL *',
-                      hintText: 'https://raw.githubusercontent.com/.../rule.srs',
-                    ),
-                    onChanged: (v) {
-                      if (v.trim().toLowerCase().endsWith('.json') &&
-                          format != 'source') {
-                        setLocal(() => format = 'source');
-                      } else if (v.trim().toLowerCase().endsWith('.srs') &&
-                          format != 'binary') {
-                        setLocal(() => format = 'binary');
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<RuleActionType>(
-                    initialValue: action,
-                    decoration: const InputDecoration(labelText: '命中动作'),
-                    items: [
-                      for (final a in RuleActionType.values)
-                        DropdownMenuItem(value: a, child: Text(a.displayName)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setLocal(() => action = v);
-                    },
-                  ),
-                  if (action == RuleActionType.specificNode) ...[
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: targetNodeId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: '指定节点'),
-                      items: [
-                        for (final n in ui.data.nodes)
-                          DropdownMenuItem(
-                            value: n.id,
-                            child: Text(n.name, overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: (v) => setLocal(() => targetNodeId = v),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('经由代理下载规则集', style: TextStyle(fontSize: 13.5)),
-                    value: viaProxy,
-                    onChanged: (v) => setLocal(() => viaProxy = v),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('添加'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    final url = urlCtrl.text.trim();
-    if (ok == true &&
-        (url.startsWith('http://') || url.startsWith('https://'))) {
-      final rs = CustomRemoteRuleSet(
-        id: generateId('rs'),
-        tag: tagCtrl.text.trim().isNotEmpty ? tagCtrl.text.trim() : '远程规则',
-        url: url,
-        action: action,
-        format: format,
-        downloadViaProxy: viaProxy,
-        targetNodeId:
-            action == RuleActionType.specificNode ? targetNodeId : null,
-      );
-      final routing = ref.read(appStateProvider).data.routing;
-      await ref.read(appStateProvider.notifier).updateRouting(
-            routing.copyWith(
-              customRemoteRuleSets: [...routing.customRemoteRuleSets, rs],
-            ),
-          );
-    }
-  }
-
   Future<void> _showDesktopProcessRuleSheet(
     BuildContext context,
     WidgetRef ref,
@@ -1215,7 +656,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       ('Cursor.exe', 'Cursor'),
       ('steam.exe', 'Steam'),
       ('git.exe', 'Git'),
-      ('qbittorrent.exe', 'qBittorrent (PT/BT)'),
+      ('qbittorrent.exe', 'qBittorrent'),
       ('Thunder.exe', '迅雷'),
       ('python.exe', 'Python'),
     ];
@@ -1228,7 +669,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('按进程分流'),
           content: SizedBox(
-            width: 460,
+            width: 440,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1289,7 +730,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 TextField(
                   controller: customCtrl,
                   decoration: const InputDecoration(
-                    labelText: '进程名（如 qbittorrent.exe）',
+                    labelText: '进程名',
+                    hintText: 'qbittorrent.exe',
                   ),
                 ),
               ],
@@ -1298,7 +740,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('关闭'),
+              child: const Text('取消'),
             ),
             FilledButton(
               onPressed: () async {
@@ -1327,84 +769,476 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
   }
 }
 
-/// Collapsible card representing one of the 8 major rule groups (e.g. AI / Streaming / Gaming).
-class _RuleCategoryGroupCard extends StatelessWidget {
-  const _RuleCategoryGroupCard({
-    required this.group,
-    required this.policies,
-    required this.nodesById,
-    required this.initiallyExpanded,
-    required this.onTogglePolicy,
-    required this.onConfigurePolicy,
-  });
+// =============================================================================
+// Dedicated FlClash-style Sub-Screen: Custom Rules & Remote .srs Rule-Sets
+// =============================================================================
 
-  final RuleCategoryGroup group;
-  final List<BuiltInRulePolicy> policies;
-  final Map<String, dynamic> nodesById;
-  final bool initiallyExpanded;
-  final void Function(BuiltInRuleCategory cat, bool enabled) onTogglePolicy;
-  final ValueChanged<BuiltInRulePolicy> onConfigurePolicy;
+class CustomRulesScreen extends ConsumerWidget {
+  const CustomRulesScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
-    final enabledCount = policies.where((p) => p.enabled).length;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ui = ref.watch(uiCoreStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+    final routing = ui.data.routing;
+    final group = ui.activeGroup;
+    final nodesById = {for (final n in ui.data.nodes) n.id: n};
 
-    return Material(
-      color: cardBg,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          initiallyExpanded: initiallyExpanded,
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          leading: Text(group.emoji, style: const TextStyle(fontSize: 19)),
-          title: Text(
-            group.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('自定义规则'),
+        actions: [
+          IconButton(
+            tooltip: '批量粘贴',
+            icon: const Icon(Icons.playlist_add_rounded),
+            onPressed: () => _showBatchImportRulesDialog(context, ref),
           ),
-          subtitle: Text(
-            '$enabledCount/${policies.length} 项已启用',
-            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          IconButton(
+            tooltip: '添加规则',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: () => _showAddRuleDialog(context, ref),
           ),
-          children: [
-            Divider(
-              height: 0.6,
-              thickness: 0.6,
-              indent: 16,
-              endIndent: 16,
-              color: scheme.onSurface.withValues(alpha: 0.08),
-            ),
-            for (int i = 0; i < policies.length; i++) ...[
-              _BuiltInPolicyRow(
-                policy: policies[i],
-                targetNodeName: policies[i].targetNodeId != null
-                    ? (nodesById[policies[i].targetNodeId]?.name as String?)
-                    : null,
-                onToggle: (v) => onTogglePolicy(policies[i].category, v),
-                onConfigureAction: () => onConfigurePolicy(policies[i]),
-              ),
-              if (i < policies.length - 1)
-                Divider(
-                  height: 0.6,
-                  thickness: 0.6,
-                  indent: 52,
-                  endIndent: 16,
-                  color: scheme.onSurface.withValues(alpha: 0.08),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+            children: [
+              if (group.isFullProfile) ...[
+                SettingsSection(
+                  children: [
+                    SettingsSwitchRow(
+                      icon: Icons.layers_outlined,
+                      title: '叠加到完整配置',
+                      value: routing.applyCustomRulesToFullProfile,
+                      onChanged: (v) => notifier.updateRouting(
+                        routing.copyWith(applyCustomRulesToFullProfile: v),
+                      ),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 18),
+              ],
+              SettingsSection(
+                title: '规则',
+                children: [
+                  for (int i = 0; i < routing.customRules.length; i++)
+                    _CustomRuleRow(
+                      rule: routing.customRules[i],
+                      targetNodeName: routing.customRules[i].targetNodeId != null
+                          ? nodesById[routing.customRules[i].targetNodeId]?.name
+                          : null,
+                      canMoveUp: i > 0,
+                      canMoveDown: i < routing.customRules.length - 1,
+                      onMoveUp: () {
+                        final next = [...routing.customRules];
+                        final item = next.removeAt(i);
+                        next.insert(i - 1, item);
+                        notifier.updateRouting(
+                          routing.copyWith(customRules: next),
+                        );
+                      },
+                      onMoveDown: () {
+                        final next = [...routing.customRules];
+                        final item = next.removeAt(i);
+                        next.insert(i + 1, item);
+                        notifier.updateRouting(
+                          routing.copyWith(customRules: next),
+                        );
+                      },
+                      onToggle: (enabled) {
+                        final next = [...routing.customRules];
+                        next[i] = next[i].copyWith(enabled: enabled);
+                        notifier.updateRouting(
+                          routing.copyWith(customRules: next),
+                        );
+                      },
+                      onDelete: () {
+                        final next = [...routing.customRules]..removeAt(i);
+                        notifier.updateRouting(
+                          routing.copyWith(customRules: next),
+                        );
+                      },
+                    ),
+                  SettingsNavRow(
+                    icon: Icons.add_rounded,
+                    title: '添加规则',
+                    showChevron: false,
+                    onTap: () => _showAddRuleDialog(context, ref),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              SettingsSection(
+                title: '远程规则集',
+                children: [
+                  for (int i = 0; i < routing.customRemoteRuleSets.length; i++)
+                    _RemoteRuleSetRow(
+                      ruleSet: routing.customRemoteRuleSets[i],
+                      targetNodeName:
+                          routing.customRemoteRuleSets[i].targetNodeId != null
+                              ? nodesById[routing
+                                      .customRemoteRuleSets[i].targetNodeId]
+                                  ?.name
+                              : null,
+                      onToggle: (enabled) {
+                        final next = [...routing.customRemoteRuleSets];
+                        next[i] = next[i].copyWith(enabled: enabled);
+                        notifier.updateRouting(
+                          routing.copyWith(customRemoteRuleSets: next),
+                        );
+                      },
+                      onDelete: () {
+                        final next = [...routing.customRemoteRuleSets]
+                          ..removeAt(i);
+                        notifier.updateRouting(
+                          routing.copyWith(customRemoteRuleSets: next),
+                        );
+                      },
+                    ),
+                  SettingsNavRow(
+                    icon: Icons.add_link_rounded,
+                    title: '添加远程规则集',
+                    showChevron: false,
+                    onTap: () => _showAddRemoteRuleSetDialog(context, ref),
+                  ),
+                ],
+              ),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
+
+  Future<void> _showAddRuleDialog(BuildContext context, WidgetRef ref) async {
+    final ui = ref.read(appStateProvider);
+    RuleMatchType matchType = RuleMatchType.domainSuffix;
+    RuleActionType action = RuleActionType.proxy;
+    String? targetNodeId;
+    final valCtrl = TextEditingController();
+    final remarkCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('添加规则'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<RuleMatchType>(
+                    initialValue: matchType,
+                    decoration: const InputDecoration(labelText: '类型'),
+                    items: [
+                      for (final t in RuleMatchType.values)
+                        DropdownMenuItem(value: t, child: Text(t.displayName)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => matchType = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: valCtrl,
+                    decoration: InputDecoration(
+                      labelText: '匹配值',
+                      hintText: switch (matchType) {
+                        RuleMatchType.domainSuffix => 'openai.com',
+                        RuleMatchType.domainKeyword => 'github',
+                        RuleMatchType.domainFull => 'api.example.com',
+                        RuleMatchType.domainRegex => r'^ad\..*\.com$',
+                        RuleMatchType.ipCidr => '1.1.1.0/24',
+                        RuleMatchType.port => '443 或 8000:8080',
+                        RuleMatchType.packageName => 'org.telegram.messenger',
+                        RuleMatchType.processName => 'chrome.exe',
+                        RuleMatchType.geoSite => 'geosite-openai',
+                        RuleMatchType.geoIp => 'geoip-cn',
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<RuleActionType>(
+                    initialValue: action,
+                    decoration: const InputDecoration(labelText: '动作'),
+                    items: [
+                      for (final a in RuleActionType.values)
+                        DropdownMenuItem(value: a, child: Text(a.displayName)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => action = v);
+                    },
+                  ),
+                  if (action == RuleActionType.specificNode) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: targetNodeId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '目标节点'),
+                      items: [
+                        for (final n in ui.data.nodes)
+                          DropdownMenuItem(
+                            value: n.id,
+                            child: Text(n.name, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (v) => setLocal(() => targetNodeId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: remarkCtrl,
+                    decoration: const InputDecoration(labelText: '备注'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('添加'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true && valCtrl.text.trim().isNotEmpty) {
+      final newRule = CustomRouteRule(
+        id: generateId('rule'),
+        matchType: matchType,
+        value: valCtrl.text.trim(),
+        action: action,
+        targetNodeId: targetNodeId,
+        remark: remarkCtrl.text.trim(),
+      );
+      final routing = ref.read(appStateProvider).data.routing;
+      await ref.read(appStateProvider.notifier).updateRouting(
+            routing.copyWith(customRules: [...routing.customRules, newRule]),
+          );
+    }
+  }
+
+  Future<void> _showBatchImportRulesDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final textCtrl = TextEditingController();
+    RuleActionType defaultAction = RuleActionType.proxy;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('批量粘贴'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<RuleActionType>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: RuleActionType.proxy,
+                        label: Text('代理'),
+                      ),
+                      ButtonSegment(
+                        value: RuleActionType.direct,
+                        label: Text('直连'),
+                      ),
+                      ButtonSegment(
+                        value: RuleActionType.reject,
+                        label: Text('拦截'),
+                      ),
+                    ],
+                    selected: {defaultAction},
+                    onSelectionChanged: (s) =>
+                        setLocal(() => defaultAction = s.first),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: textCtrl,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    hintText:
+                        'DOMAIN-SUFFIX,emby.example.com,PROXY\nPROCESS-NAME,qbittorrent.exe,DIRECT\n1.1.1.1/32',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('导入'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true && textCtrl.text.trim().isNotEmpty) {
+      final parsed = CustomRouteRule.parseBatchLines(
+        textCtrl.text,
+        defaultAction: defaultAction,
+        idGenerator: (i) => generateId('batch_$i'),
+      );
+      if (parsed.isEmpty) return;
+      final routing = ref.read(appStateProvider).data.routing;
+      await ref.read(appStateProvider.notifier).updateRouting(
+            routing.copyWith(customRules: [...routing.customRules, ...parsed]),
+          );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已导入 ${parsed.length} 条规则')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showAddRemoteRuleSetDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final ui = ref.read(appStateProvider);
+    final tagCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    RuleActionType action = RuleActionType.proxy;
+    String format = 'binary';
+    bool viaProxy = true;
+    String? targetNodeId;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('添加远程规则集'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: tagCtrl,
+                    decoration: const InputDecoration(labelText: '名称'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: urlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '链接 (.srs / .json)',
+                      hintText: 'https://.../rule.srs',
+                    ),
+                    onChanged: (v) {
+                      if (v.trim().toLowerCase().endsWith('.json') &&
+                          format != 'source') {
+                        setLocal(() => format = 'source');
+                      } else if (v.trim().toLowerCase().endsWith('.srs') &&
+                          format != 'binary') {
+                        setLocal(() => format = 'binary');
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<RuleActionType>(
+                    initialValue: action,
+                    decoration: const InputDecoration(labelText: '动作'),
+                    items: [
+                      for (final a in RuleActionType.values)
+                        DropdownMenuItem(value: a, child: Text(a.displayName)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => action = v);
+                    },
+                  ),
+                  if (action == RuleActionType.specificNode) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: targetNodeId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '目标节点'),
+                      items: [
+                        for (final n in ui.data.nodes)
+                          DropdownMenuItem(
+                            value: n.id,
+                            child: Text(n.name, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (v) => setLocal(() => targetNodeId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('代理下载', style: TextStyle(fontSize: 14)),
+                    value: viaProxy,
+                    onChanged: (v) => setLocal(() => viaProxy = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('添加'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final url = urlCtrl.text.trim();
+    if (ok == true &&
+        (url.startsWith('http://') || url.startsWith('https://'))) {
+      final rs = CustomRemoteRuleSet(
+        id: generateId('rs'),
+        tag: tagCtrl.text.trim().isNotEmpty ? tagCtrl.text.trim() : '远程规则',
+        url: url,
+        action: action,
+        format: format,
+        downloadViaProxy: viaProxy,
+        targetNodeId:
+            action == RuleActionType.specificNode ? targetNodeId : null,
+      );
+      final routing = ref.read(appStateProvider).data.routing;
+      await ref.read(appStateProvider.notifier).updateRouting(
+            routing.copyWith(
+              customRemoteRuleSets: [...routing.customRemoteRuleSets, rs],
+            ),
+          );
+    }
+  }
 }
 
-/// Dedicated FlClash-style sub-screen for DNS, Sniff, and IPv6 settings.
+// =============================================================================
+// Dedicated FlClash-style Sub-Screen: DNS, Sniff, QUIC & IPv6
+// =============================================================================
+
 class DnsAdvancedScreen extends ConsumerWidget {
   const DnsAdvancedScreen({super.key});
 
@@ -1463,11 +1297,11 @@ class DnsAdvancedScreen extends ConsumerWidget {
                   segments: const [
                     ButtonSegment(
                       value: DnsMode.realIpSplit,
-                      label: Text('Real-IP 防污染'),
+                      label: Text('Real-IP'),
                     ),
                     ButtonSegment(
                       value: DnsMode.fakeIp,
-                      label: Text('FakeIP 极速'),
+                      label: Text('FakeIP'),
                     ),
                   ],
                   selected: {routing.dnsMode},
@@ -1486,7 +1320,7 @@ class DnsAdvancedScreen extends ConsumerWidget {
                     trailingValue: routing.remoteDnsServer,
                     onTap: () => _editString(
                       context,
-                      title: '远程 DNS / DoH',
+                      title: '远程 DNS',
                       initial: routing.remoteDnsServer,
                       hint: '1.1.1.1 或 https://dns.google/dns-query',
                       onSave: (v) => notifier.updateRouting(
@@ -1500,7 +1334,7 @@ class DnsAdvancedScreen extends ConsumerWidget {
                     trailingValue: routing.directDnsServer,
                     onTap: () => _editString(
                       context,
-                      title: '国内直连 DNS',
+                      title: '直连 DNS',
                       initial: routing.directDnsServer,
                       hint: '223.5.5.5 或 119.29.29.29',
                       onSave: (v) => notifier.updateRouting(
@@ -1516,10 +1350,18 @@ class DnsAdvancedScreen extends ConsumerWidget {
                 children: [
                   SettingsSwitchRow(
                     icon: Icons.troubleshoot_rounded,
-                    title: '协议嗅探 (Sniff)',
+                    title: '协议嗅探',
                     value: routing.sniffEnabled,
                     onChanged: (v) => notifier.updateRouting(
                       routing.copyWith(sniffEnabled: v),
+                    ),
+                  ),
+                  SettingsSwitchRow(
+                    icon: Icons.bolt_outlined,
+                    title: '屏蔽 QUIC',
+                    value: routing.blockQuic,
+                    onChanged: (v) => notifier.updateRouting(
+                      routing.copyWith(blockQuic: v),
                     ),
                   ),
                   SettingsSwitchRow(
@@ -1540,6 +1382,255 @@ class DnsAdvancedScreen extends ConsumerWidget {
   }
 }
 
+// =============================================================================
+// Unified Minimalist Primitives & Rows
+// =============================================================================
+
+class _CompactSearchField extends StatefulWidget {
+  const _CompactSearchField({
+    required this.hintText,
+    required this.value,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final String hintText;
+  final String value;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  State<_CompactSearchField> createState() => _CompactSearchFieldState();
+}
+
+class _CompactSearchFieldState extends State<_CompactSearchField> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.value);
+
+  @override
+  void didUpdateWidget(covariant _CompactSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != _ctrl.text) {
+      _ctrl.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: MifanSurfaceLevel.card.colorOf(scheme),
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: TextField(
+        controller: _ctrl,
+        onChanged: widget.onChanged,
+        style: const TextStyle(fontSize: 14),
+        decoration: InputDecoration(
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          filled: false,
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 19,
+            color: scheme.onSurfaceVariant,
+          ),
+          prefixIconConstraints:
+              const BoxConstraints(minWidth: 42, minHeight: 38),
+          hintText: widget.hintText,
+          hintStyle: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+          suffixIcon: widget.value.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 17),
+                  onPressed: () {
+                    _ctrl.clear();
+                    widget.onClear();
+                  },
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = selected
+        ? scheme.primary
+        : MifanSurfaceLevel.card.colorOf(scheme);
+    final fg = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// FlClash-unified collapsible group card matching [SettingsSection] exact metrics.
+class _RuleCategoryGroupCard extends StatefulWidget {
+  const _RuleCategoryGroupCard({
+    required this.group,
+    required this.policies,
+    required this.nodesById,
+    required this.initiallyExpanded,
+    required this.onTogglePolicy,
+    required this.onConfigurePolicy,
+  });
+
+  final RuleCategoryGroup group;
+  final List<BuiltInRulePolicy> policies;
+  final Map<String, dynamic> nodesById;
+  final bool initiallyExpanded;
+  final void Function(BuiltInRuleCategory cat, bool enabled) onTogglePolicy;
+  final ValueChanged<BuiltInRulePolicy> onConfigurePolicy;
+
+  @override
+  State<_RuleCategoryGroupCard> createState() => _RuleCategoryGroupCardState();
+}
+
+class _RuleCategoryGroupCardState extends State<_RuleCategoryGroupCard> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final enabledCount = widget.policies.where((p) => p.enabled).length;
+
+    return Material(
+      color: cardBg,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Icon(
+                        ruleCategoryGroupIcon(widget.group),
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        widget.group.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '$enabledCount/${widget.policies.length}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      duration: const Duration(milliseconds: 180),
+                      turns: _expanded ? 0.5 : 0.0,
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Divider(
+              height: 0.6,
+              thickness: 0.6,
+              indent: 16,
+              endIndent: 16,
+              color: scheme.onSurface.withValues(alpha: 0.08),
+            ),
+            for (int i = 0; i < widget.policies.length; i++) ...[
+              _BuiltInPolicyRow(
+                policy: widget.policies[i],
+                targetNodeName: widget.policies[i].targetNodeId != null
+                    ? (widget.nodesById[widget.policies[i].targetNodeId]?.name
+                        as String?)
+                    : null,
+                onToggle: (v) =>
+                    widget.onTogglePolicy(widget.policies[i].category, v),
+                onConfigureAction: () =>
+                    widget.onConfigurePolicy(widget.policies[i]),
+              ),
+              if (i < widget.policies.length - 1)
+                Divider(
+                  height: 0.6,
+                  thickness: 0.6,
+                  indent: 56,
+                  endIndent: 16,
+                  color: scheme.onSurface.withValues(alpha: 0.08),
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ProfileRuleRow extends StatelessWidget {
   const _ProfileRuleRow({required this.rule});
 
@@ -1553,54 +1644,51 @@ class _ProfileRuleRow extends StatelessWidget {
         ? const Color(0xFF10B981)
         : (upper.contains('REJECT') ? scheme.error : scheme.primary);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: MifanSurfaceLevel.block.colorOf(scheme),
-              borderRadius: BorderRadius.circular(6),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 50),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        child: Row(
+          children: [
+            ServiceBrandIcon.fromRule(
+              type: rule.type,
+              payload: rule.payload,
+              target: rule.target,
+              size: 26,
             ),
-            child: Text(
-              rule.type,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: scheme.onSurfaceVariant,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                rule.payload,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              rule.payload,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            constraints: const BoxConstraints(maxWidth: 110),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-            decoration: BoxDecoration(
-              color: targetColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Text(
-              rule.target,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: targetColor,
+            const SizedBox(width: 8),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 112),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: targetColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                rule.target,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: targetColor,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1652,12 +1740,12 @@ class _CustomRuleRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 Text(
-                  '${rule.matchType.displayName} → $actionText'
+                  '${rule.matchType.displayName} · $actionText'
                   '${rule.remark.isNotEmpty ? ' · ${rule.remark}' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1671,7 +1759,7 @@ class _CustomRuleRow extends StatelessWidget {
           ),
           if (canMoveUp)
             IconButton(
-              tooltip: '上移优先级',
+              tooltip: '上移',
               visualDensity: VisualDensity.compact,
               iconSize: 17,
               icon: const Icon(Icons.arrow_upward_rounded),
@@ -1679,7 +1767,7 @@ class _CustomRuleRow extends StatelessWidget {
             ),
           if (canMoveDown)
             IconButton(
-              tooltip: '下移优先级',
+              tooltip: '下移',
               visualDensity: VisualDensity.compact,
               iconSize: 17,
               icon: const Icon(Icons.arrow_downward_rounded),
@@ -1732,12 +1820,12 @@ class _RemoteRuleSetRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${ruleSet.tag}  →  $actionText',
+                  '${ruleSet.tag} · $actionText',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 Text(
@@ -1745,7 +1833,7 @@ class _RemoteRuleSetRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 11.5,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
@@ -1795,54 +1883,30 @@ class _BuiltInPolicyRow extends StatelessWidget {
     return InkWell(
       onTap: onConfigureAction,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 54),
+        constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 7, 10, 7),
+          padding: const EdgeInsets.fromLTRB(16, 6, 10, 6),
           child: Row(
             children: [
-              SizedBox(
-                width: 24,
-                child: Center(
-                  child: Text(
-                    policy.category.emoji,
-                    style: const TextStyle(fontSize: 17),
-                  ),
-                ),
-              ),
+              ServiceBrandIcon(category: policy.category, size: 28),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      policy.category.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      policy.category.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  policy.category.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Container(
-                constraints: const BoxConstraints(maxWidth: 96),
+                constraints: const BoxConstraints(maxWidth: 92),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.14),
+                  color: badgeColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -1850,8 +1914,8 @@ class _BuiltInPolicyRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
                     color: badgeColor,
                   ),
                 ),

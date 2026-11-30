@@ -132,8 +132,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await gesture.up();
     await tester.pumpAndSettle();
+    expect(find.text('自定义规则'), findsOneWidget);
     expect(find.text('DNS 与嗅探'), findsOneWidget);
-    expect(find.text('在线更新规则库'), findsOneWidget);
+    expect(find.text('规则库'), findsOneWidget);
     final routingScroll = find
         .descendant(
           of: find.byType(RoutingDnsScreen),
@@ -141,11 +142,11 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('广告与隐私追踪拦截'),
+      find.text('广告拦截'),
       220,
       scrollable: routingScroll,
     );
-    expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
+    expect(find.text('广告拦截'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('AI 大模型服务'),
       220,

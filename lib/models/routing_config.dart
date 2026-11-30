@@ -80,10 +80,10 @@ enum RuleActionType {
   specificNode;
 
   String get displayName => switch (this) {
-        RuleActionType.proxy => '走主代理',
+        RuleActionType.proxy => '代理',
         RuleActionType.direct => '直连',
         RuleActionType.reject => '拦截',
-        RuleActionType.specificNode => '指定节点/链路',
+        RuleActionType.specificNode => '指定节点',
       };
 
   static RuleActionType fromString(String? value) {
@@ -106,14 +106,14 @@ enum RuleCategoryGroup {
   financeAndDomestic;
 
   String get title => switch (this) {
-        RuleCategoryGroup.securityAndNetwork => '安全与基础保护',
-        RuleCategoryGroup.ai => 'AI 大模型（独立分流）',
-        RuleCategoryGroup.socialAndMessaging => '即时通讯与国际社媒',
-        RuleCategoryGroup.streamingAndAcg => '国际流媒体与二次元',
-        RuleCategoryGroup.devAndScholar => '开发、云服务与学术',
-        RuleCategoryGroup.appleAndMicrosoft => 'Apple 与 Microsoft（国内外分离）',
-        RuleCategoryGroup.gaming => '游戏平台（下载直连 / 社区代理）',
-        RuleCategoryGroup.financeAndDomestic => '跨境支付、电商与国内大厂',
+        RuleCategoryGroup.securityAndNetwork => '安全与保护',
+        RuleCategoryGroup.ai => 'AI 大模型',
+        RuleCategoryGroup.socialAndMessaging => '社媒与通讯',
+        RuleCategoryGroup.streamingAndAcg => '影音与流媒体',
+        RuleCategoryGroup.devAndScholar => '开发与学术',
+        RuleCategoryGroup.appleAndMicrosoft => 'Apple 与 Microsoft',
+        RuleCategoryGroup.gaming => '游戏平台',
+        RuleCategoryGroup.financeAndDomestic => '金融与国内服务',
       };
 
   String get emoji => switch (this) {
@@ -232,38 +232,38 @@ enum BuiltInRuleCategory {
       };
 
   String get title => switch (this) {
-        BuiltInRuleCategory.adBlock => '广告与隐私追踪拦截',
-        BuiltInRuleCategory.privateLan => '局域网与私有域名',
-        BuiltInRuleCategory.btPtDirect => 'BT / PT 下载与 Tracker',
-        BuiltInRuleCategory.openai => 'OpenAI / ChatGPT',
-        BuiltInRuleCategory.anthropic => 'Claude (Anthropic)',
-        BuiltInRuleCategory.gemini => 'Google Gemini',
-        BuiltInRuleCategory.xaiPerplexityCursor => 'Grok / Perplexity / Cursor',
+        BuiltInRuleCategory.adBlock => '广告拦截',
+        BuiltInRuleCategory.privateLan => '局域网直连',
+        BuiltInRuleCategory.btPtDirect => 'BT / PT 下载',
+        BuiltInRuleCategory.openai => 'OpenAI',
+        BuiltInRuleCategory.anthropic => 'Claude',
+        BuiltInRuleCategory.gemini => 'Gemini',
+        BuiltInRuleCategory.xaiPerplexityCursor => 'Grok / Cursor',
         BuiltInRuleCategory.aiServices => 'AI 大模型服务',
-        BuiltInRuleCategory.telegram => 'Telegram（含全量 IP 段）',
-        BuiltInRuleCategory.discord => 'Discord 语音与社区',
-        BuiltInRuleCategory.twitterSocial => 'X (Twitter) 与 Reddit',
-        BuiltInRuleCategory.metaSocial => 'Instagram / Facebook / WhatsApp',
-        BuiltInRuleCategory.lineAndOtherSocial => 'LINE 与其他海外社媒',
+        BuiltInRuleCategory.telegram => 'Telegram',
+        BuiltInRuleCategory.discord => 'Discord',
+        BuiltInRuleCategory.twitterSocial => 'X / Reddit',
+        BuiltInRuleCategory.metaSocial => 'Meta / WhatsApp',
+        BuiltInRuleCategory.lineAndOtherSocial => 'LINE / 社媒',
         BuiltInRuleCategory.youtube => 'YouTube',
         BuiltInRuleCategory.netflix => 'Netflix',
-        BuiltInRuleCategory.disneyAndHbo => 'Disney+ / HBO / Prime Video',
-        BuiltInRuleCategory.spotifyAndTwitch => 'Spotify 与 Twitch',
-        BuiltInRuleCategory.tiktok => 'TikTok 国际版',
-        BuiltInRuleCategory.acgAndBahamut => '巴哈姆特 / Pixiv / Niconico',
-        BuiltInRuleCategory.githubDev => 'GitHub / GitLab / Docker / 开发',
-        BuiltInRuleCategory.googleCn => 'Google 国内加速服务',
-        BuiltInRuleCategory.google => 'Google 全球服务',
-        BuiltInRuleCategory.cloudflareAndScholar => 'Cloudflare 与海外学术科研',
-        BuiltInRuleCategory.appleCn => 'Apple 国内加速（App Store / CDN）',
-        BuiltInRuleCategory.appleGlobal => 'Apple 国际服务与 iCloud',
-        BuiltInRuleCategory.microsoftCn => 'Microsoft 国内直连（更新与商店）',
-        BuiltInRuleCategory.microsoftGlobal => 'Bing / OneDrive / Microsoft 国际',
-        BuiltInRuleCategory.gameDownloads => '游戏平台高速下载 CDN',
-        BuiltInRuleCategory.steamAndGames => 'Steam 社区 / Epic / 主机与游戏商店',
-        BuiltInRuleCategory.financeAndCrypto => 'PayPal / Stripe / Wise / 加密交易所',
-        BuiltInRuleCategory.amazonAndSpeedtest => 'Amazon 与 Speedtest 测速',
-        BuiltInRuleCategory.domesticMedia => '国内影音与大厂（B站/抖音/腾讯/阿里）',
+        BuiltInRuleCategory.disneyAndHbo => 'Disney+ / HBO',
+        BuiltInRuleCategory.spotifyAndTwitch => 'Spotify / Twitch',
+        BuiltInRuleCategory.tiktok => 'TikTok',
+        BuiltInRuleCategory.acgAndBahamut => 'Pixiv / 巴哈姆特',
+        BuiltInRuleCategory.githubDev => 'GitHub / 开发',
+        BuiltInRuleCategory.googleCn => 'Google 国内',
+        BuiltInRuleCategory.google => 'Google',
+        BuiltInRuleCategory.cloudflareAndScholar => 'Cloudflare / 学术',
+        BuiltInRuleCategory.appleCn => 'Apple 国内',
+        BuiltInRuleCategory.appleGlobal => 'Apple',
+        BuiltInRuleCategory.microsoftCn => 'Microsoft 国内',
+        BuiltInRuleCategory.microsoftGlobal => 'Microsoft',
+        BuiltInRuleCategory.gameDownloads => '游戏下载 CDN',
+        BuiltInRuleCategory.steamAndGames => 'Steam / 游戏',
+        BuiltInRuleCategory.financeAndCrypto => 'PayPal / 金融',
+        BuiltInRuleCategory.amazonAndSpeedtest => 'Amazon / 测速',
+        BuiltInRuleCategory.domesticMedia => '国内影音与大厂',
       };
 
   String get subtitle => switch (this) {
