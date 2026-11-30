@@ -40,6 +40,9 @@ class ProxyNode {
     this.plugin = '',
     this.pluginOpts = '',
     this.detourNodeId,
+    this.sourceId,
+    this.rawName,
+    this.hiddenByFilter = false,
     this.latencyMs,
     this.tcpPingMs,
     this.lastTestedAt,
@@ -95,6 +98,15 @@ class ProxyNode {
   /// Optional upstream relay node ID (NekoBox-style chain proxy: relay -> landing).
   final String? detourNodeId;
 
+  /// Optional sub-subscription source ID when belonging to an aggregated group.
+  final String? sourceId;
+
+  /// Original subscription node name preserved before regex renaming / prefixing / numbering.
+  final String? rawName;
+
+  /// Non-destructively hides nodes matched by group filter rules (restored instantly when filter changes).
+  final bool hiddenByFilter;
+
   /// Real end-to-end HTTP 204 delay in ms (-1 means failed/timeout, null untested).
   final int? latencyMs;
 
@@ -104,6 +116,9 @@ class ProxyNode {
   final Map<String, dynamic> rawExtra;
 
   bool get isChained => detourNodeId != null && detourNodeId!.isNotEmpty;
+
+  String get originalName =>
+      (rawName != null && rawName!.isNotEmpty) ? rawName! : name;
 
   String get endpointSummary => '$server:$port';
 
@@ -151,6 +166,11 @@ class ProxyNode {
     String? pluginOpts,
     String? detourNodeId,
     bool clearDetour = false,
+    String? sourceId,
+    bool clearSourceId = false,
+    String? rawName,
+    bool clearRawName = false,
+    bool? hiddenByFilter,
     int? latencyMs,
     bool clearLatency = false,
     int? tcpPingMs,
@@ -198,6 +218,9 @@ class ProxyNode {
       plugin: plugin ?? this.plugin,
       pluginOpts: pluginOpts ?? this.pluginOpts,
       detourNodeId: clearDetour ? null : (detourNodeId ?? this.detourNodeId),
+      sourceId: clearSourceId ? null : (sourceId ?? this.sourceId),
+      rawName: clearRawName ? null : (rawName ?? this.rawName),
+      hiddenByFilter: hiddenByFilter ?? this.hiddenByFilter,
       latencyMs: clearLatency ? null : (latencyMs ?? this.latencyMs),
       tcpPingMs: clearTcpPing ? null : (tcpPingMs ?? this.tcpPingMs),
       lastTestedAt: lastTestedAt ?? this.lastTestedAt,
@@ -246,6 +269,9 @@ class ProxyNode {
         'plugin': plugin,
         'pluginOpts': pluginOpts,
         'detourNodeId': detourNodeId,
+        if (sourceId != null) 'sourceId': sourceId,
+        if (rawName != null) 'rawName': rawName,
+        if (hiddenByFilter) 'hiddenByFilter': true,
         'latencyMs': latencyMs,
         'tcpPingMs': tcpPingMs,
         'lastTestedAt': lastTestedAt?.toIso8601String(),
@@ -305,6 +331,9 @@ class ProxyNode {
       plugin: json['plugin']?.toString() ?? '',
       pluginOpts: json['pluginOpts']?.toString() ?? '',
       detourNodeId: json['detourNodeId']?.toString(),
+      sourceId: json['sourceId']?.toString(),
+      rawName: json['rawName']?.toString(),
+      hiddenByFilter: json['hiddenByFilter'] == true,
       latencyMs: (json['latencyMs'] as num?)?.toInt(),
       tcpPingMs: (json['tcpPingMs'] as num?)?.toInt(),
       lastTestedAt: json['lastTestedAt'] != null

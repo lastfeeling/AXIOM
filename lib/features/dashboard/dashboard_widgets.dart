@@ -548,11 +548,13 @@ class GroupPickerBar extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        activeGroup.isFullProfile
-                            ? Icons.layers_rounded
-                            : (activeGroup.isRemote
-                                ? Icons.cloud_done_outlined
-                                : Icons.folder_outlined),
+                        activeGroup.isAggregated
+                            ? Icons.hub_rounded
+                            : (activeGroup.isFullProfile
+                                ? Icons.layers_rounded
+                                : (activeGroup.isRemote
+                                    ? Icons.cloud_done_outlined
+                                    : Icons.folder_outlined)),
                         size: 18,
                         color: scheme.primary,
                       ),
@@ -773,7 +775,7 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
                 final g = filtered[idx];
                 final selected = g.id == widget.activeGroupId;
                 final count = widget.nodeCountOf(g.id);
-                final info = g.trafficInfo;
+                final info = g.aggregatedTrafficInfo;
                 return Material(
                   color: selected
                       ? scheme.primary.withValues(alpha: 0.13)
@@ -805,11 +807,13 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
                           Row(
                             children: [
                               Icon(
-                                g.isFullProfile
-                                    ? Icons.layers_rounded
-                                    : (g.isRemote
-                                        ? Icons.cloud_done_outlined
-                                        : Icons.folder_outlined),
+                                g.isAggregated
+                                    ? Icons.hub_rounded
+                                    : (g.isFullProfile
+                                        ? Icons.layers_rounded
+                                        : (g.isRemote
+                                            ? Icons.cloud_done_outlined
+                                            : Icons.folder_outlined)),
                                 size: 18,
                                 color: selected
                                     ? scheme.primary

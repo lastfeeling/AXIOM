@@ -16,6 +16,7 @@ import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
+import '../core/parser/node_rename_engine.dart';
 import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
 import '../core/storage/app_repository.dart';
@@ -133,7 +134,7 @@ class AppUiState {
     }
     // Prefer the first visible group that actually has nodes (avoids landing on empty default).
     for (final g in groups) {
-      if (data.nodes.any((n) => n.groupId == g.id) || g.isFullProfile) {
+      if (nodesForGroup(g.id).isNotEmpty || g.isFullProfile) {
         return g;
       }
     }
@@ -154,20 +155,64 @@ class AppUiState {
     return 500000; // untested sits between valid & failed
   }
 
+  /// Counts active (non-filtered) nodes belonging to a specific [sourceId] inside [groupId].
+  int activeNodeCountForSource(String groupId, String sourceId) {
+    var count = 0;
+    for (final n in data.nodes) {
+      if (n.groupId == groupId && n.sourceId == sourceId && !n.hiddenByFilter) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Returns all candidate nodes in [groupId] belonging to enabled sources (including
+  /// `hiddenByFilter == true` items) so `NodeNamingScreen` can render accurate live previews.
+  List<ProxyNode> allPreviewNodesForGroup(String groupId) {
+    final group = data.groups.where((g) => g.id == groupId).firstOrNull;
+    final disabledSourceIds = group != null && group.isAggregated
+        ? {
+            for (final s in group.sources)
+              if (!s.enabled) s.id,
+          }
+        : const <String>{};
+    return data.nodes
+        .where(
+          (n) =>
+              n.groupId == groupId &&
+              (n.sourceId == null || !disabledSourceIds.contains(n.sourceId)),
+        )
+        .toList();
+  }
+
   List<ProxyNode> nodesForGroup(String groupId) {
     final perSnapshotCache =
         _groupNodesMemo[data] ??= <String, List<ProxyNode>>{};
     final cached = perSnapshotCache[groupId];
     if (cached != null) return cached;
 
-    final rawList = data.nodes.where((n) => n.groupId == groupId).toList();
+    final group = data.groups.where((g) => g.id == groupId).firstOrNull;
+    final disabledSourceIds = group != null && group.isAggregated
+        ? {
+            for (final s in group.sources)
+              if (!s.enabled) s.id,
+          }
+        : const <String>{};
+
+    final rawList = data.nodes
+        .where(
+          (n) =>
+              n.groupId == groupId &&
+              !n.hiddenByFilter &&
+              (n.sourceId == null || !disabledSourceIds.contains(n.sourceId)),
+        )
+        .toList();
     if (rawList.length <= 1) {
       final immutable = List<ProxyNode>.unmodifiable(rawList);
       perSnapshotCache[groupId] = immutable;
       return immutable;
     }
 
-    final group = data.groups.where((g) => g.id == groupId).firstOrNull;
     final sortMode = group?.sortMode ?? NodeSortMode.defaultOrder;
     if (sortMode == NodeSortMode.defaultOrder) {
       final immutable = List<ProxyNode>.unmodifiable(rawList);
@@ -1578,6 +1623,310 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
+  /// Applies [group.namingConfig] + per-source prefixes/ordering offline across [allNodes]
+  /// in <1ms without any network fetch.
+  List<ProxyNode> _reapplyGroupNamingToNodes(
+    SubscriptionGroup group,
+    List<ProxyNode> allNodes,
+  ) {
+    final otherNodes = <ProxyNode>[];
+    final disabledGroupNodes = <ProxyNode>[];
+    final enabledGroupNodes = <ProxyNode>[];
+
+    final sourcesById = {for (final s in group.sources) s.id: s};
+    final disabledIds = group.isAggregated
+        ? {
+            for (final s in group.sources)
+              if (!s.enabled) s.id,
+          }
+        : const <String>{};
+
+    for (final n in allNodes) {
+      if (n.groupId != group.id) {
+        otherNodes.add(n);
+      } else if (n.sourceId != null && disabledIds.contains(n.sourceId)) {
+        disabledGroupNodes.add(n);
+      } else {
+        enabledGroupNodes.add(n);
+      }
+    }
+
+    // Order enabled source nodes by their source's order in `group.sources`
+    if (group.isAggregated && group.sources.length > 1) {
+      final orderMap = {
+        for (int i = 0; i < group.sources.length; i++) group.sources[i].id: i,
+      };
+      final indexed = [
+        for (int i = 0; i < enabledGroupNodes.length; i++)
+          (i, enabledGroupNodes[i]),
+      ];
+      indexed.sort((a, b) {
+        final oa = a.$2.sourceId != null ? (orderMap[a.$2.sourceId] ?? 999) : 1000;
+        final ob = b.$2.sourceId != null ? (orderMap[b.$2.sourceId] ?? 999) : 1000;
+        return oa != ob ? oa.compareTo(ob) : a.$1.compareTo(b.$1);
+      });
+      enabledGroupNodes
+        ..clear()
+        ..addAll(indexed.map((e) => e.$2));
+    }
+
+    final shouldTransform = group.isAggregated ||
+        group.namingConfig.isActive ||
+        enabledGroupNodes.any((n) => n.rawName != null || n.hiddenByFilter);
+
+    final transformed = shouldTransform
+        ? NodeRenameEngine.applyToNodes(
+            nodes: enabledGroupNodes,
+            config: group.namingConfig,
+            sourcesById: sourcesById,
+          )
+        : enabledGroupNodes;
+
+    return [...otherNodes, ...transformed, ...disabledGroupNodes];
+  }
+
+  Future<int> _refreshGroupCore(SubscriptionGroup group) async {
+    final settings = state.data.settings;
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+    final localProxy = isConnected ? settings.mixedPort : null;
+
+    if (group.isAggregated) {
+      final activeSources = group.sources
+          .where((s) => s.enabled && s.url.trim().isNotEmpty)
+          .toList();
+      if (activeSources.isEmpty) return state.nodesForGroup(group.id).length;
+
+      final fetchedBySource = <String, FetchedSubscription>{};
+      final errBySource = <String, String>{};
+      final queue = Queue<SubscriptionSource>.from(activeSources);
+      final workers = activeSources.length < 4 ? activeSources.length : 4;
+
+      Future<void> runWorker() async {
+        while (queue.isNotEmpty) {
+          final src = queue.removeFirst();
+          try {
+            final res = await SubscriptionParser.fetchRemote(
+              url: src.url,
+              groupId: group.id,
+              userAgent: src.userAgent,
+              localProxyPort: localProxy,
+            );
+            fetchedBySource[src.id] = res;
+          } catch (e) {
+            errBySource[src.id] = e.toString().replaceFirst('Bad state: ', '');
+          }
+        }
+      }
+
+      await Future.wait([for (int i = 0; i < workers; i++) runWorker()]);
+      if (fetchedBySource.isEmpty && errBySource.isNotEmpty) {
+        // Still record per-source error states without wiping existing nodes!
+        final latest = state.data.groups
+                .where((g) => g.id == group.id)
+                .firstOrNull ??
+            group;
+        final updatedSources = [
+          for (final s in latest.sources)
+            if (errBySource.containsKey(s.id))
+              s.copyWith(lastError: errBySource[s.id])
+            else
+              s,
+        ];
+        final nextGroups = state.data.groups
+            .map(
+              (g) => g.id == group.id
+                  ? latest.copyWith(sources: updatedSources)
+                  : g,
+            )
+            .toList();
+        await _persist(state.data.copyWith(groups: nextGroups));
+        throw StateError(errBySource.values.first);
+      }
+
+      final now = DateTime.now();
+      final latestGroup =
+          state.data.groups.where((g) => g.id == group.id).firstOrNull ?? group;
+      final updatedSources = <SubscriptionSource>[];
+      for (final s in latestGroup.sources) {
+        if (fetchedBySource.containsKey(s.id)) {
+          final f = fetchedBySource[s.id]!;
+          updatedSources.add(
+            s.copyWith(
+              lastUpdatedAt: now,
+              trafficInfo: f.trafficInfo ?? s.trafficInfo,
+              clearLastError: true,
+            ),
+          );
+        } else if (errBySource.containsKey(s.id)) {
+          updatedSources.add(s.copyWith(lastError: errBySource[s.id]));
+        } else {
+          updatedSources.add(s);
+        }
+      }
+
+      final updatedGroup = latestGroup.copyWith(
+        sources: updatedSources,
+        lastUpdatedAt: now,
+      );
+
+      // Replace ONLY nodes belonging to sources that succeeded; keep failed/untouched sources & chains!
+      final oldById = {
+        for (final n in state.data.nodes)
+          if (n.groupId == group.id) n.id: n,
+      };
+      final freshSourceNodes = <ProxyNode>[];
+      for (final entry in fetchedBySource.entries) {
+        for (final n in entry.value.parsed.nodes) {
+          freshSourceNodes.add(
+            n.copyWith(
+              groupId: group.id,
+              sourceId: entry.key,
+              rawName: n.name,
+            ),
+          );
+        }
+      }
+      final newBySourceAndRaw = {
+        for (final n in freshSourceNodes)
+          '${n.sourceId}|${n.originalName}': n,
+      };
+
+      ProxyNode relinkChain(ProxyNode n) {
+        if (!n.isChained) return n;
+        final oldRelay = oldById[n.detourNodeId];
+        if (oldRelay == null) return n;
+        final remapped =
+            newBySourceAndRaw['${oldRelay.sourceId}|${oldRelay.originalName}'];
+        return remapped != null ? n.copyWith(detourNodeId: remapped.id) : n;
+      }
+
+      final keptNodes = <ProxyNode>[];
+      for (final n in state.data.nodes) {
+        if (n.groupId != group.id) {
+          keptNodes.add(relinkChain(n));
+        } else if (n.isChained) {
+          keptNodes.add(relinkChain(n));
+        } else if (n.sourceId == null ||
+            !fetchedBySource.containsKey(n.sourceId)) {
+          keptNodes.add(n);
+        }
+      }
+
+      final combinedNodes = _reapplyGroupNamingToNodes(
+        updatedGroup,
+        [...keptNodes, ...freshSourceNodes],
+      );
+      final nextGroups = state.data.groups
+          .map((g) => g.id == group.id ? updatedGroup : g)
+          .toList();
+
+      final activeVisible = combinedNodes
+          .where((n) => n.groupId == group.id && !n.hiddenByFilter)
+          .toList();
+      var nextSettings = state.data.settings;
+      if (nextSettings.selectedGroupId == group.id &&
+          nextSettings.selectedNodeId != kAutoFastestNodeId &&
+          activeVisible.isNotEmpty &&
+          !activeVisible.any((n) => n.id == nextSettings.selectedNodeId)) {
+        nextSettings = nextSettings.copyWith(
+          selectedNodeId: activeVisible.first.id,
+        );
+      }
+
+      await _persist(
+        state.data.copyWith(
+          groups: nextGroups,
+          nodes: combinedNodes,
+          settings: nextSettings,
+        ),
+      );
+      return state.nodesForGroup(group.id).length;
+    }
+
+    // Standard single remote subscription refresh
+    final fetched = await SubscriptionParser.fetchRemote(
+      url: group.url!,
+      groupId: group.id,
+      userAgent: group.userAgent,
+      localProxyPort: localProxy,
+    );
+
+    final latestGroup =
+        state.data.groups.where((g) => g.id == group.id).firstOrNull ?? group;
+    final useFull = latestGroup.profileMode == ProfileMode.fullProfile &&
+        fetched.parsed.isFullProfileCapable;
+
+    final updatedGroup = latestGroup.copyWith(
+      rawFormat: fetched.parsed.rawFormat,
+      rawContent: useFull ? fetched.parsed.rawContent : null,
+      clearRawContent: !useFull,
+      lastUpdatedAt: DateTime.now(),
+      trafficInfo: fetched.trafficInfo ?? latestGroup.trafficInfo,
+    );
+
+    final oldGroupNodesById = {
+      for (final n in state.data.nodes)
+        if (n.groupId == group.id) n.id: n,
+    };
+    final rawFreshNodes = [
+      for (final n in fetched.parsed.nodes) n.copyWith(rawName: n.name),
+    ];
+    final newGroupNodesByRaw = {
+      for (final n in rawFreshNodes) n.originalName: n,
+    };
+
+    ProxyNode relinkSingle(ProxyNode n) {
+      if (!n.isChained) return n;
+      final oldRelay = oldGroupNodesById[n.detourNodeId];
+      if (oldRelay != null) {
+        final remapped = newGroupNodesByRaw[oldRelay.originalName];
+        if (remapped != null) {
+          return n.copyWith(detourNodeId: remapped.id);
+        }
+      }
+      return n;
+    }
+
+    final preservedChains = state.data.nodes
+        .where((n) => n.groupId == group.id && n.isChained)
+        .map(relinkSingle)
+        .toList();
+    final otherNodes = state.data.nodes
+        .where((n) => n.groupId != group.id)
+        .map(relinkSingle)
+        .toList();
+
+    final mergedNodes = _reapplyGroupNamingToNodes(
+      updatedGroup,
+      [...otherNodes, ...rawFreshNodes, ...preservedChains],
+    );
+
+    final nextGroups = state.data.groups
+        .map((g) => g.id == group.id ? updatedGroup : g)
+        .toList();
+
+    final visibleNodes = mergedNodes
+        .where((n) => n.groupId == group.id && !n.hiddenByFilter)
+        .toList();
+    var nextSettings = state.data.settings;
+    if (nextSettings.selectedGroupId == group.id &&
+        nextSettings.selectedNodeId != kAutoFastestNodeId &&
+        visibleNodes.isNotEmpty) {
+      nextSettings = nextSettings.copyWith(
+        selectedNodeId: visibleNodes.first.id,
+      );
+    }
+
+    await _persist(
+      state.data.copyWith(
+        groups: nextGroups,
+        nodes: mergedNodes,
+        settings: nextSettings,
+      ),
+    );
+    return state.nodesForGroup(group.id).length;
+  }
+
   Future<int> refreshSubscription(
     String groupId, {
     bool isAuto = false,
@@ -1599,99 +1948,130 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     state = state.copyWith(isUpdatingSubscription: true, clearError: true);
     try {
-      final fetched = await SubscriptionParser.fetchRemote(
-        url: group.url!,
-        groupId: groupId,
-        userAgent: group.userAgent,
-        localProxyPort: isConnected ? settings.mixedPort : null,
-      );
-
-      final useFull = group.profileMode == ProfileMode.fullProfile &&
-          fetched.parsed.isFullProfileCapable;
-
-      final updatedGroup = group.copyWith(
-        rawFormat: fetched.parsed.rawFormat,
-        rawContent: useFull ? fetched.parsed.rawContent : null,
-        clearRawContent: !useFull,
-        lastUpdatedAt: DateTime.now(),
-        trafficInfo: fetched.trafficInfo ?? group.trafficInfo,
-      );
-
-      final nextGroups = state.data.groups
-          .map((g) => g.id == groupId ? updatedGroup : g)
-          .toList();
-      final oldGroupNodesById = {
-        for (final n in state.data.nodes)
-          if (n.groupId == groupId) n.id: n,
-      };
-      final newGroupNodesByName = {
-        for (final n in fetched.parsed.nodes) n.name: n,
-      };
-      // Preserve user-created chained nodes in this group across remote refreshes,
-      // and re-link any relay node IDs that were regenerated by name match!
-      final preservedChains = state.data.nodes
-          .where((n) => n.groupId == groupId && n.isChained)
-          .map((chained) {
-        final oldRelay = oldGroupNodesById[chained.detourNodeId];
-        if (oldRelay != null) {
-          final remapped = newGroupNodesByName[oldRelay.name];
-          if (remapped != null) {
-            return chained.copyWith(detourNodeId: remapped.id);
-          }
-        }
-        return chained;
-      }).toList();
-
-      // Also re-link chained nodes in OTHER groups whose relay was in this refreshed group!
-      final otherNodes = state.data.nodes
-          .where((n) => n.groupId != groupId)
-          .map((n) {
-        if (!n.isChained) return n;
-        final oldRelay = oldGroupNodesById[n.detourNodeId];
-        if (oldRelay != null) {
-          final remapped = newGroupNodesByName[oldRelay.name];
-          if (remapped != null) {
-            return n.copyWith(detourNodeId: remapped.id);
-          }
-        }
-        return n;
-      }).toList();
-      final nextNodes = [
-        ...otherNodes,
-        ...fetched.parsed.nodes,
-        ...preservedChains,
-      ];
-
-      var nextSettings = state.data.settings;
-      if (nextSettings.selectedGroupId == groupId &&
-          nextSettings.selectedNodeId != kAutoFastestNodeId &&
-          fetched.parsed.nodes.isNotEmpty) {
-        nextSettings = nextSettings.copyWith(
-          selectedNodeId: fetched.parsed.nodes.first.id,
-        );
-      }
-
+      final count = await _refreshGroupCore(group);
       if (state.refreshErrorsByGroupId.containsKey(groupId)) {
         final nextErrs = Map<String, String>.from(state.refreshErrorsByGroupId)
           ..remove(groupId);
         state = state.copyWith(refreshErrorsByGroupId: nextErrs);
       }
-
-      await _persist(
-        state.data.copyWith(
-          groups: nextGroups,
-          nodes: nextNodes,
-          settings: nextSettings,
-        ),
-      );
-      return fetched.parsed.nodes.length;
+      return count;
     } finally {
       state = state.copyWith(isUpdatingSubscription: false);
     }
   }
 
-  /// Concurrent fault-tolerant batch refresh for all remote subscriptions (4 workers).
-  /// Single subscription failures (timeout / anti-IP-leak guard / bad payload) never cancel peers.
+  /// Refreshes a single [SubscriptionSource] inside an aggregated [SubscriptionGroup].
+  Future<int> refreshAggregatedSource(
+    String aggGroupId,
+    String sourceId,
+  ) async {
+    final group =
+        state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (group == null || !group.isAggregated) return 0;
+    final src = group.sources.where((s) => s.id == sourceId).firstOrNull;
+    if (src == null || src.url.trim().isEmpty) return 0;
+
+    final settings = state.data.settings;
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+    final requireConnected = group.effectiveUpdateOnlyWhenConnected(
+      globalDefault: settings.updateSubOnlyWhenConnected,
+    );
+    if (requireConnected && !isConnected) {
+      throw StateError('已开启仅在连接时更新，请先连接代理');
+    }
+
+    state = state.copyWith(isUpdatingSubscription: true, clearError: true);
+    try {
+      final fetched = await SubscriptionParser.fetchRemote(
+        url: src.url,
+        groupId: aggGroupId,
+        userAgent: src.userAgent,
+        localProxyPort: isConnected ? settings.mixedPort : null,
+      );
+      final now = DateTime.now();
+      final latestGroup =
+          state.data.groups.where((g) => g.id == aggGroupId).firstOrNull ??
+              group;
+      final updatedSources = [
+        for (final s in latestGroup.sources)
+          if (s.id == sourceId)
+            s.copyWith(
+              lastUpdatedAt: now,
+              trafficInfo: fetched.trafficInfo ?? s.trafficInfo,
+              clearLastError: true,
+            )
+          else
+            s,
+      ];
+      final updatedGroup = latestGroup.copyWith(
+        sources: updatedSources,
+        lastUpdatedAt: now,
+      );
+
+      final freshNodes = [
+        for (final n in fetched.parsed.nodes)
+          n.copyWith(
+            groupId: aggGroupId,
+            sourceId: sourceId,
+            rawName: n.name,
+          ),
+      ];
+      final oldById = {
+        for (final n in state.data.nodes)
+          if (n.groupId == aggGroupId && n.sourceId == sourceId) n.id: n,
+      };
+      final newByRaw = {for (final n in freshNodes) n.originalName: n};
+
+      final kept = <ProxyNode>[];
+      for (final n in state.data.nodes) {
+        if (n.groupId == aggGroupId &&
+            n.sourceId == sourceId &&
+            !n.isChained) {
+          continue;
+        }
+        if (n.isChained && oldById.containsKey(n.detourNodeId)) {
+          final remapped = newByRaw[oldById[n.detourNodeId]!.originalName];
+          kept.add(remapped != null ? n.copyWith(detourNodeId: remapped.id) : n);
+        } else {
+          kept.add(n);
+        }
+      }
+
+      final combinedNodes = _reapplyGroupNamingToNodes(
+        updatedGroup,
+        [...kept, ...freshNodes],
+      );
+      final nextGroups = state.data.groups
+          .map((g) => g.id == aggGroupId ? updatedGroup : g)
+          .toList();
+      await _persist(
+        state.data.copyWith(groups: nextGroups, nodes: combinedNodes),
+      );
+      return state.activeNodeCountForSource(aggGroupId, sourceId);
+    } catch (e) {
+      final errMsg = e.toString().replaceFirst('Bad state: ', '');
+      final latestGroup =
+          state.data.groups.where((g) => g.id == aggGroupId).firstOrNull ??
+              group;
+      final updatedSources = [
+        for (final s in latestGroup.sources)
+          if (s.id == sourceId) s.copyWith(lastError: errMsg) else s,
+      ];
+      final nextGroups = state.data.groups
+          .map(
+            (g) => g.id == aggGroupId
+                ? latestGroup.copyWith(sources: updatedSources)
+                : g,
+          )
+          .toList();
+      await _persist(state.data.copyWith(groups: nextGroups));
+      rethrow;
+    } finally {
+      state = state.copyWith(isUpdatingSubscription: false);
+    }
+  }
+
+  /// Concurrent fault-tolerant batch refresh for all remote & aggregated subscriptions (4 workers).
   Future<({int succeeded, int failed, int skipped})>
       refreshAllSubscriptions() async {
     final remotes = state.visibleGroups.where((g) => g.isRemote).toList();
@@ -1728,77 +2108,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           if (requireConnected && !isConnected) {
             throw StateError('已开启仅连接更新');
           }
-
-          final fetched = await SubscriptionParser.fetchRemote(
-            url: group.url!,
-            groupId: group.id,
-            userAgent: group.userAgent,
-            localProxyPort: isConnected ? settings.mixedPort : null,
-          );
-
-          final latestGroup = state.data.groups
-                  .where((g) => g.id == group.id)
-                  .firstOrNull ??
-              group;
-          final useFull = latestGroup.profileMode == ProfileMode.fullProfile &&
-              fetched.parsed.isFullProfileCapable;
-          final updatedGroup = latestGroup.copyWith(
-            rawFormat: fetched.parsed.rawFormat,
-            rawContent: useFull ? fetched.parsed.rawContent : null,
-            clearRawContent: !useFull,
-            lastUpdatedAt: DateTime.now(),
-            trafficInfo: fetched.trafficInfo ?? latestGroup.trafficInfo,
-          );
-
-          final oldById = {
-            for (final n in state.data.nodes)
-              if (n.groupId == group.id) n.id: n,
-          };
-          final newByName = {
-            for (final n in fetched.parsed.nodes) n.name: n,
-          };
-          ProxyNode relink(ProxyNode n) {
-            if (!n.isChained) return n;
-            final oldRelay = oldById[n.detourNodeId];
-            final remapped =
-                oldRelay != null ? newByName[oldRelay.name] : null;
-            return remapped != null ? n.copyWith(detourNodeId: remapped.id) : n;
-          }
-
-          final preservedChains = state.data.nodes
-              .where((n) => n.groupId == group.id && n.isChained)
-              .map(relink)
-              .toList();
-          final otherNodes = state.data.nodes
-              .where((n) => n.groupId != group.id)
-              .map(relink)
-              .toList();
-
-          final nextGroups = state.data.groups
-              .map((g) => g.id == group.id ? updatedGroup : g)
-              .toList();
-          final nextNodes = [
-            ...otherNodes,
-            ...fetched.parsed.nodes,
-            ...preservedChains,
-          ];
-
-          var nextSettings = state.data.settings;
-          if (nextSettings.selectedGroupId == group.id &&
-              nextSettings.selectedNodeId != kAutoFastestNodeId &&
-              fetched.parsed.nodes.isNotEmpty) {
-            nextSettings = nextSettings.copyWith(
-              selectedNodeId: fetched.parsed.nodes.first.id,
-            );
-          }
-
-          await _persist(
-            state.data.copyWith(
-              groups: nextGroups,
-              nodes: nextNodes,
-              settings: nextSettings,
-            ),
-          );
+          await _refreshGroupCore(group);
           succeeded++;
         } catch (e) {
           failed++;
@@ -1842,7 +2152,309 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final nextGroups = state.data.groups
         .map((g) => g.id == updated.id ? updated : g)
         .toList();
+    final nextNodes = _reapplyGroupNamingToNodes(updated, state.data.nodes);
+    await _persist(state.data.copyWith(groups: nextGroups, nodes: nextNodes));
+  }
+
+  /// Updates [GroupNamingConfig] and recomputes all node names & filter visibility offline immediately.
+  Future<void> updateGroupNamingConfig(
+    String groupId,
+    GroupNamingConfig namingConfig,
+  ) async {
+    final group = state.data.groups.where((g) => g.id == groupId).firstOrNull;
+    if (group == null) return;
+    final updated = group.copyWith(namingConfig: namingConfig);
+    await updateGroupMetadata(updated);
+  }
+
+  /// Creates a new aggregated subscription group, optionally absorbing existing single groups
+  /// immediately offline and/or fetching newly added remote URLs.
+  Future<SubscriptionGroup> createAggregatedGroup({
+    required String name,
+    List<String> mergeGroupIds = const [],
+    List<({String name, String url, String userAgent, String prefix})>
+        newSources = const [],
+    GroupNamingConfig? namingConfig,
+  }) async {
+    final aggId = generateId('agg');
+    final mergeSet = mergeGroupIds.where((id) => id != 'default').toSet();
+    final absorbedSources = <SubscriptionSource>[];
+    var workingNodes = <ProxyNode>[];
+    final absorbedGroupsById = {
+      for (final g in state.data.groups)
+        if (mergeSet.contains(g.id) && !g.isAggregated && g.isRemote) g.id: g,
+    };
+
+    final sourceIdByOldGroupId = <String, String>{};
+    for (final g in absorbedGroupsById.values) {
+      final srcId = generateId('src');
+      sourceIdByOldGroupId[g.id] = srcId;
+      absorbedSources.add(
+        SubscriptionSource(
+          id: srcId,
+          name: g.name,
+          url: g.url ?? '',
+          userAgent: g.userAgent,
+          lastUpdatedAt: g.lastUpdatedAt,
+          trafficInfo: g.trafficInfo,
+        ),
+      );
+    }
+
+    for (final n in state.data.nodes) {
+      final mappedSrcId = sourceIdByOldGroupId[n.groupId];
+      if (mappedSrcId != null) {
+        workingNodes.add(
+          n.copyWith(
+            groupId: aggId,
+            sourceId: n.isChained ? null : mappedSrcId,
+            rawName: n.originalName,
+          ),
+        );
+      } else {
+        workingNodes.add(n);
+      }
+    }
+
+    final pendingRemoteSources = <SubscriptionSource>[];
+    for (final item in newSources) {
+      if (item.url.trim().isEmpty) continue;
+      final src = SubscriptionSource(
+        id: generateId('src'),
+        name: item.name.trim().isEmpty ? '订阅源' : item.name.trim(),
+        url: item.url.trim(),
+        userAgent: item.userAgent,
+        prefix: item.prefix,
+      );
+      pendingRemoteSources.add(src);
+    }
+
+    final aggGroup = SubscriptionGroup(
+      id: aggId,
+      name: name.trim().isEmpty ? '聚合订阅' : name.trim(),
+      isAggregated: true,
+      sources: [...absorbedSources, ...pendingRemoteSources],
+      namingConfig: namingConfig ?? const GroupNamingConfig.aggregatedDefaults(),
+      lastUpdatedAt: absorbedSources.isNotEmpty ? DateTime.now() : null,
+      orderIndex: state.data.groups.length,
+    );
+
+    final remainingGroups = state.data.groups
+        .where((g) => !absorbedGroupsById.containsKey(g.id))
+        .toList();
+    final transformedNodes = _reapplyGroupNamingToNodes(aggGroup, workingNodes);
+    final visibleInAgg = transformedNodes
+        .where((n) => n.groupId == aggId && !n.hiddenByFilter)
+        .toList();
+
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: aggId,
+      selectedNodeId: visibleInAgg.length >= 2
+          ? kAutoFastestNodeId
+          : (visibleInAgg.isNotEmpty ? visibleInAgg.first.id : null),
+      clearSelectedNode: visibleInAgg.isEmpty,
+    );
+
+    await _persist(
+      state.data.copyWith(
+        groups: [...remainingGroups, aggGroup],
+        nodes: transformedNodes,
+        settings: nextSettings,
+      ),
+    );
+
+    if (pendingRemoteSources.isNotEmpty) {
+      for (final s in pendingRemoteSources) {
+        try {
+          await refreshAggregatedSource(aggId, s.id);
+        } catch (_) {}
+      }
+    }
+    return state.data.groups.where((g) => g.id == aggId).first;
+  }
+
+  /// Moves an existing standalone remote subscription into [targetAggGroupId] instantaneously.
+  Future<void> mergeSingleGroupIntoAggregated({
+    required String singleGroupId,
+    required String targetAggGroupId,
+  }) async {
+    if (singleGroupId == 'default' || singleGroupId == targetAggGroupId) return;
+    final single =
+        state.data.groups.where((g) => g.id == singleGroupId).firstOrNull;
+    final target =
+        state.data.groups.where((g) => g.id == targetAggGroupId).firstOrNull;
+    if (single == null ||
+        target == null ||
+        single.isAggregated ||
+        !single.isRemote ||
+        !target.isAggregated) {
+      return;
+    }
+
+    // Hydrate Full Profile YAML nodes first if needed so none are missed!
+    final hydrated = _hydrateMissingNodesFromRawContent(
+      state.data,
+      onlyGroupId: singleGroupId,
+    ).data;
+
+    final newSrc = SubscriptionSource(
+      id: generateId('src'),
+      name: single.name,
+      url: single.url ?? '',
+      userAgent: single.userAgent,
+      lastUpdatedAt: single.lastUpdatedAt,
+      trafficInfo: single.trafficInfo,
+    );
+    final updatedAgg = target.copyWith(
+      sources: [...target.sources, newSrc],
+      lastUpdatedAt: DateTime.now(),
+    );
+
+    final movedNodes = hydrated.nodes.map((n) {
+      if (n.groupId != singleGroupId) return n;
+      return n.copyWith(
+        groupId: targetAggGroupId,
+        sourceId: n.isChained ? null : newSrc.id,
+        rawName: n.originalName,
+      );
+    }).toList();
+
+    final finalNodes = _reapplyGroupNamingToNodes(updatedAgg, movedNodes);
+    final nextGroups = hydrated.groups
+        .where((g) => g.id != singleGroupId)
+        .map((g) => g.id == targetAggGroupId ? updatedAgg : g)
+        .toList();
+
+    var nextSettings = hydrated.settings;
+    if (nextSettings.selectedGroupId == singleGroupId) {
+      final aggVisible = finalNodes
+          .where((n) => n.groupId == targetAggGroupId && !n.hiddenByFilter)
+          .toList();
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: targetAggGroupId,
+        selectedNodeId: aggVisible.length >= 2
+            ? kAutoFastestNodeId
+            : (aggVisible.isNotEmpty ? aggVisible.first.id : null),
+      );
+    }
+
+    await _persist(
+      hydrated.copyWith(
+        groups: nextGroups,
+        nodes: finalNodes,
+        settings: nextSettings,
+      ),
+    );
+  }
+
+  /// Splits a [SubscriptionSource] out of an aggregated group back into a standalone subscription.
+  Future<void> splitSourceOutOfAggregated({
+    required String aggGroupId,
+    required String sourceId,
+  }) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null || !agg.isAggregated) return;
+    final src = agg.sources.where((s) => s.id == sourceId).firstOrNull;
+    if (src == null) return;
+
+    final newStandaloneId = generateId('sub');
+    final standalone = SubscriptionGroup(
+      id: newStandaloneId,
+      name: src.name,
+      url: src.url,
+      userAgent: src.userAgent,
+      lastUpdatedAt: src.lastUpdatedAt,
+      trafficInfo: src.trafficInfo,
+      orderIndex: state.data.groups.length,
+    );
+
+    final updatedAgg = agg.copyWith(
+      sources: agg.sources.where((s) => s.id != sourceId).toList(),
+    );
+
+    final movedNodes = state.data.nodes.map((n) {
+      if (n.groupId == aggGroupId && n.sourceId == sourceId) {
+        return n.copyWith(
+          groupId: newStandaloneId,
+          clearSourceId: true,
+          name: n.originalName,
+          hiddenByFilter: false,
+        );
+      }
+      return n;
+    }).toList();
+
+    final finalNodes = _reapplyGroupNamingToNodes(updatedAgg, movedNodes);
+    final nextGroups = [
+      for (final g in state.data.groups)
+        if (g.id == aggGroupId) updatedAgg else g,
+      standalone,
+    ];
+    await _persist(
+      state.data.copyWith(groups: nextGroups, nodes: finalNodes),
+    );
+  }
+
+  /// Adds a new remote subscription source into [aggGroupId] and fetches it immediately.
+  Future<int> addSourceToAggregatedGroup({
+    required String aggGroupId,
+    required String name,
+    required String url,
+    String userAgent = 'clash.meta/v1.18.0',
+    String prefix = '',
+  }) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null || !agg.isAggregated) return 0;
+
+    final src = SubscriptionSource(
+      id: generateId('src'),
+      name: name.trim().isEmpty ? '订阅源' : name.trim(),
+      url: url.trim(),
+      userAgent: userAgent,
+      prefix: prefix,
+    );
+    final updatedAgg = agg.copyWith(sources: [...agg.sources, src]);
+    final nextGroups = state.data.groups
+        .map((g) => g.id == aggGroupId ? updatedAgg : g)
+        .toList();
     await _persist(state.data.copyWith(groups: nextGroups));
+    return refreshAggregatedSource(aggGroupId, src.id);
+  }
+
+  Future<void> updateAggregatedSource(
+    String aggGroupId,
+    SubscriptionSource updatedSource,
+  ) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null || !agg.isAggregated) return;
+    final updatedAgg = agg.copyWith(
+      sources: [
+        for (final s in agg.sources)
+          if (s.id == updatedSource.id) updatedSource else s,
+      ],
+    );
+    await updateGroupMetadata(updatedAgg);
+  }
+
+  Future<void> deleteAggregatedSource(
+    String aggGroupId,
+    String sourceId,
+  ) async {
+    final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
+    if (agg == null || !agg.isAggregated) return;
+    final updatedAgg = agg.copyWith(
+      sources: agg.sources.where((s) => s.id != sourceId).toList(),
+    );
+    final remainingNodes = state.data.nodes
+        .where((n) => !(n.groupId == aggGroupId && n.sourceId == sourceId))
+        .toList();
+    final finalNodes = _reapplyGroupNamingToNodes(updatedAgg, remainingNodes);
+    final nextGroups = state.data.groups
+        .map((g) => g.id == aggGroupId ? updatedAgg : g)
+        .toList();
+    await _persist(
+      state.data.copyWith(groups: nextGroups, nodes: finalNodes),
+    );
   }
 
   Future<void> addLocalGroup(String name) async {

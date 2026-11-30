@@ -8,7 +8,9 @@ enum ProfileMode {
       };
 
   static ProfileMode fromString(String? value) {
-    return value == 'fullProfile' ? ProfileMode.fullProfile : ProfileMode.nodeList;
+    return value == 'fullProfile'
+        ? ProfileMode.fullProfile
+        : ProfileMode.nodeList;
   }
 }
 
@@ -147,6 +149,280 @@ class SubscriptionTrafficInfo {
   }
 }
 
+/// One remote subscription source inside an aggregated [SubscriptionGroup].
+class SubscriptionSource {
+  const SubscriptionSource({
+    required this.id,
+    required this.name,
+    required this.url,
+    this.userAgent = 'clash.meta/v1.18.0',
+    this.prefix = '',
+    this.enabled = true,
+    this.lastUpdatedAt,
+    this.trafficInfo,
+    this.lastError,
+  });
+
+  final String id;
+  final String name;
+  final String url;
+  final String userAgent;
+
+  /// Optional short prefix prepended to nodes from this source (e.g. `主力 · `).
+  final String prefix;
+  final bool enabled;
+  final DateTime? lastUpdatedAt;
+  final SubscriptionTrafficInfo? trafficInfo;
+  final String? lastError;
+
+  SubscriptionSource copyWith({
+    String? id,
+    String? name,
+    String? url,
+    String? userAgent,
+    String? prefix,
+    bool? enabled,
+    DateTime? lastUpdatedAt,
+    SubscriptionTrafficInfo? trafficInfo,
+    bool clearTrafficInfo = false,
+    String? lastError,
+    bool clearLastError = false,
+  }) {
+    return SubscriptionSource(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      url: url ?? this.url,
+      userAgent: userAgent ?? this.userAgent,
+      prefix: prefix ?? this.prefix,
+      enabled: enabled ?? this.enabled,
+      lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
+      trafficInfo: clearTrafficInfo ? null : (trafficInfo ?? this.trafficInfo),
+      lastError: clearLastError ? null : (lastError ?? this.lastError),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'url': url,
+        'userAgent': userAgent,
+        if (prefix.isNotEmpty) 'prefix': prefix,
+        'enabled': enabled,
+        if (lastUpdatedAt != null)
+          'lastUpdatedAt': lastUpdatedAt!.toIso8601String(),
+        if (trafficInfo != null) 'trafficInfo': trafficInfo!.toJson(),
+        if (lastError != null) 'lastError': lastError,
+      };
+
+  factory SubscriptionSource.fromJson(Map<String, dynamic> json) {
+    return SubscriptionSource(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '订阅源',
+      url: json['url']?.toString() ?? '',
+      userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
+      prefix: json['prefix']?.toString() ?? '',
+      enabled: json['enabled'] != false,
+      lastUpdatedAt: json['lastUpdatedAt'] != null
+          ? DateTime.tryParse(json['lastUpdatedAt'].toString())
+          : null,
+      trafficInfo: json['trafficInfo'] is Map
+          ? SubscriptionTrafficInfo.fromJson(
+              Map<String, dynamic>.from(json['trafficInfo'] as Map),
+            )
+          : null,
+      lastError: json['lastError']?.toString(),
+    );
+  }
+}
+
+/// Ordered regex replacement rule (`pattern` -> `replacement`, supporting `$0..$9` and `{sub}`).
+class NodeRenameRule {
+  const NodeRenameRule({
+    required this.id,
+    required this.pattern,
+    required this.replacement,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String pattern;
+  final String replacement;
+  final bool enabled;
+
+  NodeRenameRule copyWith({
+    String? id,
+    String? pattern,
+    String? replacement,
+    bool? enabled,
+  }) {
+    return NodeRenameRule(
+      id: id ?? this.id,
+      pattern: pattern ?? this.pattern,
+      replacement: replacement ?? this.replacement,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'pattern': pattern,
+        'replacement': replacement,
+        'enabled': enabled,
+      };
+
+  factory NodeRenameRule.fromJson(Map<String, dynamic> json) {
+    return NodeRenameRule(
+      id: json['id']?.toString() ?? '',
+      pattern: json['pattern']?.toString() ?? '',
+      replacement: json['replacement']?.toString() ?? '',
+      enabled: json['enabled'] != false,
+    );
+  }
+}
+
+/// Group-level node filtering, cleaning, regex renaming, and duplicate numbering configuration.
+class GroupNamingConfig {
+  const GroupNamingConfig({
+    this.filterInfoNodes = false,
+    this.stripEmoji = false,
+    this.autoNumberDuplicates = false,
+    this.includePattern = '',
+    this.excludePattern = '',
+    this.rules = const [],
+  });
+
+  /// Recommended defaults when creating a new aggregated group.
+  const GroupNamingConfig.aggregatedDefaults()
+      : filterInfoNodes = true,
+        stripEmoji = true,
+        autoNumberDuplicates = true,
+        includePattern = '',
+        excludePattern = '',
+        rules = const [];
+
+  final bool filterInfoNodes;
+  final bool stripEmoji;
+  final bool autoNumberDuplicates;
+  final String includePattern;
+  final String excludePattern;
+  final List<NodeRenameRule> rules;
+
+  bool get isActive =>
+      filterInfoNodes ||
+      stripEmoji ||
+      autoNumberDuplicates ||
+      includePattern.trim().isNotEmpty ||
+      excludePattern.trim().isNotEmpty ||
+      rules.any((r) => r.enabled && r.pattern.trim().isNotEmpty);
+
+  /// Standard region normalization preset rules (combine with `autoNumberDuplicates: true`
+  /// to turn heterogeneous multi-airport names into crisp `香港 01`, `日本 01`, `美国 01`...).
+  static List<NodeRenameRule> standardRegionPresets() => const [
+        NodeRenameRule(
+          id: 'preset_hk',
+          pattern: r'^.*(香港|HKG|\bHK\b|Hong\s*Kong).*$',
+          replacement: '香港',
+        ),
+        NodeRenameRule(
+          id: 'preset_tw',
+          pattern: r'^.*(台湾|台北|新北|\bTW\b|Taiwan|Taipei).*$',
+          replacement: '台湾',
+        ),
+        NodeRenameRule(
+          id: 'preset_jp',
+          pattern: r'^.*(日本|东京|大阪|\bJP\b|Japan|Tokyo|Osaka).*$',
+          replacement: '日本',
+        ),
+        NodeRenameRule(
+          id: 'preset_sg',
+          pattern: r'^.*(新加坡|狮城|\bSG\b|SGP|Singapore).*$',
+          replacement: '新加坡',
+        ),
+        NodeRenameRule(
+          id: 'preset_us',
+          pattern:
+              r'^.*(美国|洛杉矶|圣何塞|西雅图|硅谷|\bUS\b|USA|United\s*States|Los\s*Angeles|San\s*Jose|Seattle).*$',
+          replacement: '美国',
+        ),
+        NodeRenameRule(
+          id: 'preset_kr',
+          pattern: r'^.*(韩国|首尔|\bKR\b|Korea|Seoul).*$',
+          replacement: '韩国',
+        ),
+        NodeRenameRule(
+          id: 'preset_uk',
+          pattern: r'^.*(英国|伦敦|\bUK\b|\bGB\b|London|United\s*Kingdom).*$',
+          replacement: '英国',
+        ),
+        NodeRenameRule(
+          id: 'preset_de',
+          pattern: r'^.*(德国|法兰克福|\bDE\b|Germany|Frankfurt).*$',
+          replacement: '德国',
+        ),
+        NodeRenameRule(
+          id: 'preset_fr',
+          pattern: r'^.*(法国|巴黎|\bFR\b|France|Paris).*$',
+          replacement: '法国',
+        ),
+        NodeRenameRule(
+          id: 'preset_ca',
+          pattern: r'^.*(加拿大|多伦多|温哥华|\bCA\b|Canada|Toronto|Vancouver).*$',
+          replacement: '加拿大',
+        ),
+        NodeRenameRule(
+          id: 'preset_au',
+          pattern: r'^.*(澳大利亚|澳洲|悉尼|\bAU\b|Australia|Sydney).*$',
+          replacement: '澳大利亚',
+        ),
+      ];
+
+  GroupNamingConfig copyWith({
+    bool? filterInfoNodes,
+    bool? stripEmoji,
+    bool? autoNumberDuplicates,
+    String? includePattern,
+    String? excludePattern,
+    List<NodeRenameRule>? rules,
+  }) {
+    return GroupNamingConfig(
+      filterInfoNodes: filterInfoNodes ?? this.filterInfoNodes,
+      stripEmoji: stripEmoji ?? this.stripEmoji,
+      autoNumberDuplicates: autoNumberDuplicates ?? this.autoNumberDuplicates,
+      includePattern: includePattern ?? this.includePattern,
+      excludePattern: excludePattern ?? this.excludePattern,
+      rules: rules ?? this.rules,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'filterInfoNodes': filterInfoNodes,
+        'stripEmoji': stripEmoji,
+        'autoNumberDuplicates': autoNumberDuplicates,
+        if (includePattern.isNotEmpty) 'includePattern': includePattern,
+        if (excludePattern.isNotEmpty) 'excludePattern': excludePattern,
+        if (rules.isNotEmpty) 'rules': [for (final r in rules) r.toJson()],
+      };
+
+  factory GroupNamingConfig.fromJson(Map<String, dynamic> json) {
+    final rawRules = json['rules'];
+    final parsedRules = rawRules is List
+        ? [
+            for (final e in rawRules)
+              if (e is Map)
+                NodeRenameRule.fromJson(Map<String, dynamic>.from(e)),
+          ]
+        : const <NodeRenameRule>[];
+    return GroupNamingConfig(
+      filterInfoNodes: json['filterInfoNodes'] == true,
+      stripEmoji: json['stripEmoji'] == true,
+      autoNumberDuplicates: json['autoNumberDuplicates'] == true,
+      includePattern: json['includePattern']?.toString() ?? '',
+      excludePattern: json['excludePattern']?.toString() ?? '',
+      rules: parsedRules,
+    );
+  }
+}
+
 class SubscriptionGroup {
   const SubscriptionGroup({
     required this.id,
@@ -158,6 +434,9 @@ class SubscriptionGroup {
     this.rawFormat = RawProfileFormat.none,
     this.rawContent,
     this.selectedGroupOverrides = const {},
+    this.isAggregated = false,
+    this.sources = const [],
+    this.namingConfig = const GroupNamingConfig(),
     this.autoUpdateEnabled,
     this.autoUpdateHours = 24,
     this.customAutoUpdateHours,
@@ -177,9 +456,13 @@ class SubscriptionGroup {
   final RawProfileFormat rawFormat;
   final String? rawContent;
 
-  /// Persisted user pre-selections for policy groups in Full Profile Mode:
-  /// `{ "🤖 AI服务": "美国-01", "🚀 节点选择": "日本-02" }`.
+  /// Persisted user pre-selections for policy groups in Full Profile Mode.
   final Map<String, String> selectedGroupOverrides;
+
+  /// True when this group aggregates multiple [sources] into a unified node pool.
+  final bool isAggregated;
+  final List<SubscriptionSource> sources;
+  final GroupNamingConfig namingConfig;
 
   /// Per-group override for automatic subscription updates (`null` = follow global setting).
   final bool? autoUpdateEnabled;
@@ -198,8 +481,43 @@ class SubscriptionGroup {
   final bool isPinned;
   final int orderIndex;
 
-  bool get isRemote => url != null && url!.trim().isNotEmpty;
-  bool get isFullProfile => profileMode == ProfileMode.fullProfile;
+  bool get isRemote => isAggregated
+      ? sources.any((s) => s.enabled && s.url.trim().isNotEmpty)
+      : (url != null && url!.trim().isNotEmpty);
+
+  bool get isFullProfile =>
+      !isAggregated && profileMode == ProfileMode.fullProfile;
+
+  /// Sums reported traffic across enabled sub-sources for the aggregated group header.
+  SubscriptionTrafficInfo? get aggregatedTrafficInfo {
+    if (!isAggregated) return trafficInfo;
+    int up = 0;
+    int down = 0;
+    int total = 0;
+    int? earliestExpire;
+    bool hasAny = false;
+    for (final s in sources) {
+      if (!s.enabled) continue;
+      final t = s.trafficInfo;
+      if (t == null || t.totalBytes <= 0) continue;
+      hasAny = true;
+      up += t.uploadBytes;
+      down += t.downloadBytes;
+      total += t.totalBytes;
+      if (t.expireTimestamp != null && t.expireTimestamp! > 0) {
+        if (earliestExpire == null || t.expireTimestamp! < earliestExpire) {
+          earliestExpire = t.expireTimestamp;
+        }
+      }
+    }
+    if (!hasAny) return null;
+    return SubscriptionTrafficInfo(
+      uploadBytes: up,
+      downloadBytes: down,
+      totalBytes: total,
+      expireTimestamp: earliestExpire,
+    );
+  }
 
   bool get hasCustomUpdatePolicy =>
       autoUpdateEnabled != null ||
@@ -227,6 +545,9 @@ class SubscriptionGroup {
     String? rawContent,
     bool clearRawContent = false,
     Map<String, String>? selectedGroupOverrides,
+    bool? isAggregated,
+    List<SubscriptionSource>? sources,
+    GroupNamingConfig? namingConfig,
     bool? autoUpdateEnabled,
     bool clearAutoUpdateEnabled = false,
     int? autoUpdateHours,
@@ -254,10 +575,14 @@ class SubscriptionGroup {
       rawContent: clearRawContent ? null : (rawContent ?? this.rawContent),
       selectedGroupOverrides:
           selectedGroupOverrides ?? this.selectedGroupOverrides,
+      isAggregated: isAggregated ?? this.isAggregated,
+      sources: sources ?? this.sources,
+      namingConfig: namingConfig ?? this.namingConfig,
       autoUpdateEnabled: clearAutoUpdateEnabled
           ? null
           : (autoUpdateEnabled ?? this.autoUpdateEnabled),
-      autoUpdateHours: nextCustomHours ?? (autoUpdateHours ?? this.autoUpdateHours),
+      autoUpdateHours:
+          nextCustomHours ?? (autoUpdateHours ?? this.autoUpdateHours),
       customAutoUpdateHours: nextCustomHours,
       updateOnlyWhenConnected: clearUpdateOnlyWhenConnected
           ? null
@@ -279,6 +604,11 @@ class SubscriptionGroup {
         'rawFormat': rawFormat.name,
         'rawContent': rawContent,
         'selectedGroupOverrides': selectedGroupOverrides,
+        if (isAggregated) 'isAggregated': true,
+        if (sources.isNotEmpty)
+          'sources': [for (final s in sources) s.toJson()],
+        if (isAggregated || namingConfig.isActive)
+          'namingConfig': namingConfig.toJson(),
         'autoUpdateEnabled': autoUpdateEnabled,
         'autoUpdateHours': autoUpdateHours,
         'customAutoUpdateHours': customAutoUpdateHours,
@@ -297,7 +627,16 @@ class SubscriptionGroup {
         overrides[entry.key.toString()] = entry.value.toString();
       }
     }
+    final rawSources = json['sources'];
+    final parsedSources = rawSources is List
+        ? [
+            for (final e in rawSources)
+              if (e is Map)
+                SubscriptionSource.fromJson(Map<String, dynamic>.from(e)),
+          ]
+        : const <SubscriptionSource>[];
     final customHours = (json['customAutoUpdateHours'] as num?)?.toInt();
+    final isAgg = json['isAggregated'] == true || parsedSources.isNotEmpty;
     return SubscriptionGroup(
       id: json['id']?.toString() ?? 'default',
       name: json['name']?.toString() ?? '默认分组',
@@ -308,6 +647,15 @@ class SubscriptionGroup {
       rawFormat: RawProfileFormat.fromString(json['rawFormat']?.toString()),
       rawContent: json['rawContent']?.toString(),
       selectedGroupOverrides: overrides,
+      isAggregated: isAgg,
+      sources: parsedSources,
+      namingConfig: json['namingConfig'] is Map
+          ? GroupNamingConfig.fromJson(
+              Map<String, dynamic>.from(json['namingConfig'] as Map),
+            )
+          : (isAgg
+              ? const GroupNamingConfig.aggregatedDefaults()
+              : const GroupNamingConfig()),
       autoUpdateEnabled: json['autoUpdateEnabled'] is bool
           ? json['autoUpdateEnabled'] as bool
           : null,

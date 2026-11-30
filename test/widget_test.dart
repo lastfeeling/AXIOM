@@ -7,9 +7,11 @@ import 'package:mifan/app/providers.dart';
 import 'package:mifan/app/theme.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
+import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
+import 'package:mifan/features/subscriptions/subscriptions_screen.dart';
 import 'package:mifan/main.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
@@ -966,5 +968,227 @@ rules:
     expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 't.co', 'PROXY'), 'x');
     expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'chatgpt.com', 'PROXY'), 'openai');
     expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'online.example.com', 'DIRECT'), isNull);
+  });
+
+  test('NodeRenameEngine filters info nodes non-destructively, expands regex groups, and auto-numbers duplicates', () {
+    const srcA = SubscriptionSource(
+      id: 'src_a',
+      name: '主力',
+      url: 'https://a.example.com/sub',
+      trafficInfo: SubscriptionTrafficInfo(
+        uploadBytes: 10 * 1024 * 1024 * 1024,
+        downloadBytes: 50 * 1024 * 1024 * 1024,
+        totalBytes: 200 * 1024 * 1024 * 1024,
+      ),
+    );
+    const srcB = SubscriptionSource(
+      id: 'src_b',
+      name: '备用',
+      url: 'https://b.example.com/sub',
+      trafficInfo: SubscriptionTrafficInfo(
+        uploadBytes: 20 * 1024 * 1024 * 1024,
+        downloadBytes: 60 * 1024 * 1024 * 1024,
+        totalBytes: 400 * 1024 * 1024 * 1024,
+      ),
+    );
+    final config = GroupNamingConfig(
+      filterInfoNodes: true,
+      stripEmoji: true,
+      autoNumberDuplicates: true,
+      rules: GroupNamingConfig.standardRegionPresets(),
+    );
+
+    const rawNodes = [
+      ProxyNode(
+        id: 'info1',
+        groupId: 'agg1',
+        sourceId: 'src_a',
+        name: '官网: a.example.com 剩余流量 140GB',
+        protocol: ProxyProtocol.vless,
+        server: '1.1.1.1',
+        port: 443,
+      ),
+      ProxyNode(
+        id: 'hk1',
+        groupId: 'agg1',
+        sourceId: 'src_a',
+        name: '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]',
+        protocol: ProxyProtocol.vless,
+        server: 'hk1.example.com',
+        port: 443,
+      ),
+      ProxyNode(
+        id: 'hk2',
+        groupId: 'agg1',
+        sourceId: 'src_b',
+        name: 'HK-BGP-Node-03',
+        protocol: ProxyProtocol.trojan,
+        server: 'hk2.example.com',
+        port: 443,
+      ),
+      ProxyNode(
+        id: 'jp1',
+        groupId: 'agg1',
+        sourceId: 'src_b',
+        name: '🇯🇵 Tokyo 高速节点',
+        protocol: ProxyProtocol.anytls,
+        server: 'jp1.example.com',
+        port: 443,
+      ),
+    ];
+
+    final transformed = NodeRenameEngine.applyToNodes(
+      nodes: rawNodes,
+      config: config,
+      sourcesById: {'src_a': srcA, 'src_b': srcB},
+    );
+
+    expect(transformed[0].hiddenByFilter, isTrue);
+    expect(transformed[0].originalName, '官网: a.example.com 剩余流量 140GB');
+    expect(transformed[1].hiddenByFilter, isFalse);
+    expect(transformed[1].name, '香港 01');
+    expect(transformed[1].originalName, '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]');
+    expect(transformed[2].name, '香港 02');
+    expect(transformed[3].name, '日本');
+
+    // Turning off filter restores filtered node offline from preserved rawName!
+    final restored = NodeRenameEngine.applyToNodes(
+      nodes: transformed,
+      config: const GroupNamingConfig(),
+      sourcesById: {'src_a': srcA, 'src_b': srcB},
+    );
+    expect(restored[0].hiddenByFilter, isFalse);
+    expect(restored[1].name, '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]');
+
+    // JSON round-trip + aggregated traffic summation
+    final group = SubscriptionGroup(
+      id: 'agg1',
+      name: '主力聚合',
+      isAggregated: true,
+      sources: const [srcA, srcB],
+      namingConfig: config,
+    );
+    final reloaded = SubscriptionGroup.fromJson(group.toJson());
+    expect(reloaded.isAggregated, isTrue);
+    expect(reloaded.sources.length, 2);
+    expect(reloaded.namingConfig.rules.length, config.rules.length);
+    expect(
+      reloaded.aggregatedTrafficInfo!.usedBytes,
+      140 * 1024 * 1024 * 1024,
+    );
+    expect(
+      reloaded.aggregatedTrafficInfo!.totalBytes,
+      600 * 1024 * 1024 * 1024,
+    );
+  });
+
+  testWidgets(
+      'Aggregated subscription card renders 1-per-row sources cleanly and tucks management into overflow menu',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const srcA = SubscriptionSource(
+      id: 'src_a',
+      name: '机场 A',
+      url: 'https://a.example.com/sub',
+      trafficInfo: SubscriptionTrafficInfo(
+        downloadBytes: 62 * 1024 * 1024 * 1024,
+        totalBytes: 200 * 1024 * 1024 * 1024,
+        expireTimestamp: 1893456000,
+      ),
+    );
+    const srcB = SubscriptionSource(
+      id: 'src_b',
+      name: '机场 B',
+      url: 'https://b.example.com/sub',
+      trafficInfo: SubscriptionTrafficInfo(
+        downloadBytes: 80 * 1024 * 1024 * 1024,
+        totalBytes: 400 * 1024 * 1024 * 1024,
+        expireTimestamp: 1896134400,
+      ),
+    );
+    final aggGroup = SubscriptionGroup(
+      id: 'agg_main',
+      name: '主力聚合组',
+      isAggregated: true,
+      sources: const [srcA, srcB],
+      namingConfig: GroupNamingConfig(
+        filterInfoNodes: true,
+        stripEmoji: true,
+        autoNumberDuplicates: true,
+        rules: GroupNamingConfig.standardRegionPresets(),
+      ),
+    );
+    const singleGroup = SubscriptionGroup(
+      id: 'sub_backup',
+      name: '备用单订阅',
+      url: 'https://c.example.com/sub',
+    );
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: [
+        const SubscriptionGroup(id: 'default', name: '默认分组'),
+        aggGroup,
+        singleGroup,
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n1',
+          groupId: 'agg_main',
+          sourceId: 'src_a',
+          rawName: '🇭🇰 香港 IEPL 01',
+          name: '香港 01',
+          protocol: ProxyProtocol.vless,
+          server: 'hk1.example.com',
+          port: 443,
+        ),
+        ProxyNode(
+          id: 'n2',
+          groupId: 'agg_main',
+          sourceId: 'src_b',
+          rawName: 'HK-BGP-02',
+          name: '香港 02',
+          protocol: ProxyProtocol.trojan,
+          server: 'hk2.example.com',
+          port: 443,
+        ),
+      ],
+      settings: const AppSettings(selectedGroupId: 'agg_main'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+        ],
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const SubscriptionsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Main card shows aggregated group & nested 1-per-row sources, WITHOUT bottom button clutter
+    expect(find.text('主力聚合组'), findsOneWidget);
+    expect(find.text('机场 A'), findsOneWidget);
+    expect(find.text('机场 B'), findsOneWidget);
+    expect(find.text('备用单订阅'), findsOneWidget);
+    expect(find.text('节点命名'), findsNothing);
+    expect(find.text('管理订阅'), findsNothing);
+
+    // 2. Tapping `···` opens clean modal menu with `管理订阅` and `节点命名`
+    await tester.tap(find.byTooltip('更多操作').first);
+    await tester.pumpAndSettle();
+    expect(find.text('管理订阅'), findsOneWidget);
+    expect(find.text('节点命名'), findsOneWidget);
+
+    // 3. Entering `节点命名` shows live preview of renamed nodes
+    await tester.tap(find.text('节点命名'));
+    await tester.pumpAndSettle();
+    expect(find.text('过滤提示节点'), findsOneWidget);
+    expect(find.text('同名自动编号'), findsOneWidget);
   });
 }
