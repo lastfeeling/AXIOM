@@ -16,6 +16,7 @@ import 'package:mifan/models/proxy_node.dart';
 import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
+import 'package:mifan/ui/icons/service_brand_icons.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
 
 const _sampleClashYaml = '''
@@ -941,5 +942,29 @@ rules:
     expect(find.text('混合端口'), findsOneWidget);
     expect(find.text('10808'), findsOneWidget);
     expect(find.text('本地:[mixed:10808]'), findsOneWidget);
+  });
+
+  test('ServiceBrandIcon bundles all built-in SVGs and prevents substring false matches', () {
+    for (final cat in BuiltInRuleCategory.values) {
+      final slug = ServiceBrandIcon.slugForCategory(cat);
+      if (slug != null) {
+        final file = File('assets/icons/services/$slug.svg');
+        expect(
+          file.existsSync(),
+          isTrue,
+          reason: 'Missing official SVG asset for $cat: ${file.path}',
+        );
+      }
+    }
+
+    // Strict domain-boundary verification (netflix.com != x.com, microsoft.com != t.co)
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'netflix.com', 'PROXY'), 'netflix');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'microsoft.com', 'DIRECT'), 'microsoft');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'reddit.com', 'PROXY'), 'reddit');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'x.com', 'PROXY'), 'x');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'api.x.com', 'PROXY'), 'x');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 't.co', 'PROXY'), 'x');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'chatgpt.com', 'PROXY'), 'openai');
+    expect(ServiceBrandIcon.slugForRule('DOMAIN-SUFFIX', 'online.example.com', 'DIRECT'), isNull);
   });
 }

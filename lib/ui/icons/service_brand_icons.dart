@@ -69,6 +69,14 @@ class ServiceBrandIcon extends StatelessWidget {
     return ServiceBrandIcon._spec(key: key, spec: spec, size: size);
   }
 
+  /// Exposes the matched brand SVG slug for unit tests.
+  static String? slugForRule(String type, String payload, String target) =>
+      _matchRuleSpec(type, payload, target).slug;
+
+  /// Exposes the configured SVG slug for a [BuiltInRuleCategory] for asset checks.
+  static String? slugForCategory(BuiltInRuleCategory c) =>
+      _specForCategory(c).slug;
+
   static _BrandSpec _specForCategory(BuiltInRuleCategory c) => switch (c) {
         BuiltInRuleCategory.adBlock => const _BrandSpec(
             slug: 'adguard',
@@ -219,150 +227,175 @@ class ServiceBrandIcon extends StatelessWidget {
       };
 
   static _BrandSpec _matchRuleSpec(String type, String payload, String target) {
-    final text = '${payload.toLowerCase()} ${target.toLowerCase()}';
-    final p = payload.toLowerCase();
+    final p = payload.trim().toLowerCase();
     final t = type.toUpperCase();
+    final targetLower = target.trim().toLowerCase();
 
-    bool has(List<String> keys) => keys.any((k) => p.contains(k));
-    bool hasAny(List<String> keys) => keys.any((k) => text.contains(k));
+    // Tokenize on domain/rule separators so short labels like 'x.com', 't.co',
+    // 'line', or 'pt' never falsely match substrings like 'netflix.com' or 'microsoft.com'.
+    final tokens = p.split(RegExp(r'[^a-z0-9]+')).where((s) => s.isNotEmpty).toSet();
 
-    if (has(['openai', 'chatgpt', 'oaistatic', 'oaiusercontent'])) {
+    bool domainIs(List<String> domains) =>
+        domains.any((d) => p == d || p.endsWith('.$d'));
+    bool hasToken(List<String> keys) => keys.any(tokens.contains);
+    bool hasSub(List<String> keys) => keys.any((k) => p.contains(k));
+
+    if (hasSub(['openai', 'chatgpt', 'oaistatic', 'oaiusercontent'])) {
       return _specForCategory(BuiltInRuleCategory.openai);
     }
-    if (has(['claude', 'anthropic'])) {
+    if (hasSub(['claude', 'anthropic'])) {
       return _specForCategory(BuiltInRuleCategory.anthropic);
     }
-    if (has(['gemini', 'aistudio', 'bard'])) {
+    if (hasSub(['gemini', 'aistudio']) || hasToken(['bard'])) {
       return _specForCategory(BuiltInRuleCategory.gemini);
     }
-    if (has(['cursor'])) {
+    if (hasToken(['cursor']) || domainIs(['cursor.sh', 'cursor.com'])) {
       return _specForCategory(BuiltInRuleCategory.xaiPerplexityCursor);
     }
-    if (has(['perplexity'])) {
+    if (hasSub(['perplexity'])) {
       return const _BrandSpec(slug: 'perplexity', brandColor: Color(0xFF1FB8CD));
     }
-    if (has(['huggingface'])) {
+    if (hasSub(['huggingface'])) {
       return _specForCategory(BuiltInRuleCategory.aiServices);
     }
-    if (has(['telegram', 't.me', 'tdesktop'])) {
+    if (hasSub(['telegram', 'tdesktop']) || domainIs(['t.me', 'telegra.ph'])) {
       return _specForCategory(BuiltInRuleCategory.telegram);
     }
-    if (has(['discord'])) {
+    if (hasSub(['discord'])) {
       return _specForCategory(BuiltInRuleCategory.discord);
     }
-    if (has(['twitter', 'twimg', 'x.com', 't.co'])) {
-      return _specForCategory(BuiltInRuleCategory.twitterSocial);
-    }
-    if (has(['reddit'])) {
-      return const _BrandSpec(slug: 'reddit', brandColor: Color(0xFFFF4500));
-    }
-    if (has(['whatsapp'])) {
-      return const _BrandSpec(slug: 'whatsapp', brandColor: Color(0xFF25D366));
-    }
-    if (has(['instagram'])) {
-      return const _BrandSpec(slug: 'instagram', brandColor: Color(0xFFE4405F));
-    }
-    if (has(['facebook', 'meta', 'fbcdn'])) {
-      return _specForCategory(BuiltInRuleCategory.metaSocial);
-    }
-    if (has(['line'])) {
-      return _specForCategory(BuiltInRuleCategory.lineAndOtherSocial);
-    }
-    if (has(['youtube', 'youtu.be', 'googlevideo'])) {
-      return _specForCategory(BuiltInRuleCategory.youtube);
-    }
-    if (has(['netflix', 'nflx'])) {
+    if (hasSub(['netflix', 'nflx'])) {
       return _specForCategory(BuiltInRuleCategory.netflix);
     }
-    if (has(['hbo', 'disney', 'primevideo'])) {
+    if (hasSub(['youtube', 'googlevideo']) || domainIs(['youtu.be'])) {
+      return _specForCategory(BuiltInRuleCategory.youtube);
+    }
+    if (hasSub(['twitter', 'twimg']) || domainIs(['x.com', 't.co'])) {
+      return _specForCategory(BuiltInRuleCategory.twitterSocial);
+    }
+    if (hasSub(['reddit', 'redd.it'])) {
+      return const _BrandSpec(slug: 'reddit', brandColor: Color(0xFFFF4500));
+    }
+    if (hasSub(['whatsapp'])) {
+      return const _BrandSpec(slug: 'whatsapp', brandColor: Color(0xFF25D366));
+    }
+    if (hasSub(['instagram', 'cdninstagram'])) {
+      return const _BrandSpec(slug: 'instagram', brandColor: Color(0xFFE4405F));
+    }
+    if (hasSub(['facebook', 'fbcdn']) || hasToken(['meta'])) {
+      return _specForCategory(BuiltInRuleCategory.metaSocial);
+    }
+    if (domainIs(['line.me', 'line-apps.com', 'line-scdn.net']) ||
+        hasToken(['line'])) {
+      return _specForCategory(BuiltInRuleCategory.lineAndOtherSocial);
+    }
+    if (hasSub(['disney', 'primevideo']) || hasToken(['hbo', 'hbomax'])) {
       return _specForCategory(BuiltInRuleCategory.disneyAndHbo);
     }
-    if (has(['spotify'])) {
+    if (hasSub(['spotify', 'scdn.co'])) {
       return _specForCategory(BuiltInRuleCategory.spotifyAndTwitch);
     }
-    if (has(['twitch'])) {
+    if (hasSub(['twitch'])) {
       return const _BrandSpec(slug: 'twitch', brandColor: Color(0xFF9146FF));
     }
-    if (has(['tiktok', 'byteoversea', 'musical.ly'])) {
+    if (hasSub(['tiktok', 'byteoversea', 'musical.ly'])) {
       return _specForCategory(BuiltInRuleCategory.tiktok);
     }
-    if (has(['pixiv', 'bahamut', 'gamer.com.tw'])) {
+    if (hasSub(['pixiv', 'pximg', 'bahamut', 'gamer.com.tw'])) {
       return _specForCategory(BuiltInRuleCategory.acgAndBahamut);
     }
-    if (has(['github', 'githubusercontent'])) {
+    if (hasSub(['github', 'githubusercontent'])) {
       return _specForCategory(BuiltInRuleCategory.githubDev);
     }
-    if (has(['docker'])) {
+    if (hasSub(['docker'])) {
       return const _BrandSpec(slug: 'docker', brandColor: Color(0xFF2496ED));
     }
-    if (has(['google', 'gstatic', 'gmail', 'googleapis'])) {
+    if (hasSub(['google', 'gstatic', 'gmail', 'googleapis'])) {
       return _specForCategory(BuiltInRuleCategory.google);
     }
-    if (has(['cloudflare'])) {
+    if (hasSub(['cloudflare'])) {
       return _specForCategory(BuiltInRuleCategory.cloudflareAndScholar);
     }
-    if (has(['apple', 'icloud', 'mzstatic', 'itunes'])) {
+    if (hasSub(['apple', 'icloud', 'mzstatic', 'itunes'])) {
       return _specForCategory(BuiltInRuleCategory.appleGlobal);
     }
-    if (has(['microsoft', 'windows', 'bing', 'onedrive', 'office', 'xbox', 'msn'])) {
+    if (hasSub(['microsoft', 'windows', 'onedrive', 'office', 'xbox']) ||
+        hasToken(['bing', 'msn'])) {
       return _specForCategory(BuiltInRuleCategory.microsoftGlobal);
     }
-    if (has(['steam', 'steampowered'])) {
+    if (hasSub(['steam', 'steampowered'])) {
       return _specForCategory(BuiltInRuleCategory.steamAndGames);
     }
-    if (has(['epicgames'])) {
+    if (hasSub(['epicgames'])) {
       return const _BrandSpec(
         slug: 'epicgames',
         brandColor: Color(0xFF18181B),
         darkBrandColor: Color(0xFFF4F4F5),
       );
     }
-    if (has(['playstation', 'sony'])) {
-      return const _BrandSpec(slug: 'playstation', brandColor: Color(0xFF003791), darkBrandColor: Color(0xFF60A5FA));
+    if (hasSub(['playstation', 'sony'])) {
+      return const _BrandSpec(
+        slug: 'playstation',
+        brandColor: Color(0xFF003791),
+        darkBrandColor: Color(0xFF60A5FA),
+      );
     }
-    if (has(['nintendo'])) {
+    if (hasSub(['nintendo'])) {
       return const _BrandSpec(slug: 'nintendo', brandColor: Color(0xFFE60012));
     }
-    if (has(['riot', 'valorant', 'leagueoflegends'])) {
+    if (hasSub(['riotgames', 'valorant', 'leagueoflegends']) ||
+        hasToken(['riot'])) {
       return const _BrandSpec(slug: 'riotgames', brandColor: Color(0xFFEB0029));
     }
-    if (has(['nvidia'])) {
+    if (hasSub(['nvidia'])) {
       return const _BrandSpec(slug: 'nvidia', brandColor: Color(0xFF76B900));
     }
-    if (has(['paypal'])) {
+    if (hasSub(['paypal'])) {
       return _specForCategory(BuiltInRuleCategory.financeAndCrypto);
     }
-    if (has(['binance', 'okx', 'coinbase', 'crypto'])) {
+    if (hasSub(['binance', 'coinbase']) || hasToken(['okx', 'crypto'])) {
       return const _BrandSpec(slug: 'binance', brandColor: Color(0xFFF0B90B));
     }
-    if (has(['amazon', 'aws'])) {
+    if (hasSub(['amazon']) || hasToken(['aws'])) {
       return _specForCategory(BuiltInRuleCategory.amazonAndSpeedtest);
     }
-    if (has(['speedtest', 'ookla'])) {
+    if (hasSub(['speedtest', 'ookla'])) {
       return const _BrandSpec(slug: 'speedtest', brandColor: Color(0xFF0EA5E9));
     }
-    if (has(['bilibili', 'bilivideo', 'hdslb'])) {
+    if (hasSub(['bilibili', 'bilivideo', 'hdslb'])) {
       return _specForCategory(BuiltInRuleCategory.domesticMedia);
     }
-    if (has(['wechat', 'weixin'])) {
+    if (hasSub(['wechat', 'weixin'])) {
       return const _BrandSpec(slug: 'wechat', brandColor: Color(0xFF07C160));
     }
-    if (has(['weibo', 'sina'])) {
+    if (hasSub(['weibo', 'sina'])) {
       return const _BrandSpec(slug: 'sinaweibo', brandColor: Color(0xFFE6162D));
     }
-    if (has(['netease', '163.com'])) {
-      return const _BrandSpec(slug: 'neteasecloudmusic', brandColor: Color(0xFFD43C33));
+    if (hasSub(['netease']) || domainIs(['163.com'])) {
+      return const _BrandSpec(
+        slug: 'neteasecloudmusic',
+        brandColor: Color(0xFFD43C33),
+      );
     }
-    if (has(['baidu'])) {
-      return const _BrandSpec(slug: 'baidu', brandColor: Color(0xFF2932E1), darkBrandColor: Color(0xFF60A5FA));
+    if (hasSub(['baidu'])) {
+      return const _BrandSpec(
+        slug: 'baidu',
+        brandColor: Color(0xFF2932E1),
+        darkBrandColor: Color(0xFF60A5FA),
+      );
     }
-    if (has(['bittorrent', 'tracker', 'pt'])) {
+    if (hasSub(['bittorrent', 'torrent', 'tracker']) || hasToken(['pt', 'bt'])) {
       return _specForCategory(BuiltInRuleCategory.btPtDirect);
     }
-    if (target.toUpperCase().contains('REJECT') || hasAny(['adblock', 'category-ads', 'ads'])) {
+    if (targetLower.contains('reject') ||
+        hasSub(['adblock', 'adguard', 'category-ads']) ||
+        hasToken(['ads', 'ad'])) {
       return _specForCategory(BuiltInRuleCategory.adBlock);
     }
-    if (has(['private', 'lan', '192.168.', '10.0.', '127.0.', 'local'])) {
+    if (hasToken(['private', 'lan', 'local']) ||
+        p.startsWith('192.168.') ||
+        p.startsWith('10.') ||
+        p.startsWith('127.')) {
       return _specForCategory(BuiltInRuleCategory.privateLan);
     }
     if (t == 'MATCH' || t == 'FINAL') {
