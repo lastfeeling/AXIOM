@@ -60,7 +60,7 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Universal Multi-Core Proxy Engine · v1.0.12',
+                            'Universal Multi-Core Proxy Engine · v1.0.13',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],

@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 class DropletNavDestination {
@@ -36,21 +35,21 @@ class _LiquidGlassShaderCache {
 
 /// 120Hz Ultra-Smooth Coolapk Floating Water-Droplet Navigation Bar:
 ///
-/// Key 120fps optimizations (eliminating tab-switch & shrink frame drops):
-/// 1. **Zero `didUpdateWidget` Double-Trigger**: Tracks `_lastEmittedIndex` so our own
-///    `onSelected` callback never re-inflates or restarts `_posController` mid-shrink.
-/// 2. **Frame-Decoupled Shrink (`addPostFrameCallback`)**: When tapping a new tab,
-///    `IndexedStack` rasterizes the new page's `RepaintBoundary` on frame 0 while the
-///    droplet holds steady, then shrinks over a bounded `145ms` `Curves.easeOutQuart`
-///    (zero unbounded spring asymptotic tail!) on frames 1..18 with 0.0ms page work.
-/// 3. **Localized `104dp × 82dp` GPU Lens + Pre-Cached Icon Textures**:
-///    - Cuts Dock `BackdropFilter` passes from 2 down to 1, isolating dynamic pill/icon
-///      draws inside `RepaintBoundary` so shrinking never re-blurs the dock.
-///    - Scopes the 3D Snell's Law + Cauchy Dispersion `BackdropFilter` strictly to the
-///      droplet's `104dp × 82dp` bounding box (4.2x fewer pixels than full bar!).
-///    - Pre-caches `inactiveIconRow` and `accentIconRow` in `RepaintBoundary` outside
-///      `AnimatedBuilder` (zero widget/text layout during 120Hz animation!) and replaces
-///      per-frame `MaskFilter.blur` allocation with zero-cost analytical feather strokes.
+/// Key 120fps & Coolapk-feel calibrations:
+/// 1. **1:1 Coolapk Geometry (calibrated on 1080×2400 @ 440dpi)**:
+///    - 62dp slim dock, 52dp resting pill, and a taut ~96dp × 70dp active water
+///      droplet protruding exactly +4.0dp above and below the dock with subtle
+///      1.11× optical icon magnification (matching the shader's `centerZoom`).
+/// 2. **Zero-Lag Parallel Glide & Snap-Back**:
+///    - Uses a deterministic 85–160ms `Curves.easeOutCubic` glide (no slow
+///      unbounded spring tail) and starts the brisk 95ms `Curves.easeInOutCubic`
+///      deflate in parallel on lift-off without interrupting an in-flight glide,
+///      so the droplet settles right as the tab switches (~120–155ms total).
+/// 3. **Localized GPU Lens + Pre-Cached Icon Textures**:
+///    - Isolates dynamic pill/icon draws in `RepaintBoundary` so animating the
+///      droplet never re-blurs the dock's single `BackdropFilter`.
+///    - Scopes the 3D Snell's Law + Cauchy Dispersion `BackdropFilter` strictly
+///      to the droplet bounding box, with zero-alloc outer feather strokes.
 class DropletLiquidGlassNavBar extends StatefulWidget {
   const DropletLiquidGlassNavBar({
     super.key,
@@ -83,31 +82,29 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
   int? _activePointerId;
   bool _isTouching = false;
   bool _isDragging = false;
-  bool _isTapGliding = false;
   int _lastEmittedIndex = 0;
+  int? _glideTargetTab;
   double _pointerDownX = 0.0;
   double _lastPointerX = 0.0;
   double _maxPointerMove = 0.0;
   double _dragFingerPos = 0.0;
   int _lastHapticTab = 0;
   int _deflateGeneration = 0;
+  Timer? _microPopTimer;
 
-  static const _dockHeight = 64.0;
-  static const _verticalBleed = 13.0;
+  // 1:1 calibrated against real Coolapk bottom dock on 1080x2400 @ 440dpi (density=2.75):
+  // Dock = 62dp, resting pill = 52dp, active droplet = ~96dp x 70dp (+4.0dp protrusion top/bottom)
+  static const _dockHeight = 62.0;
+  static const _verticalBleed = 9.0;
   static const _sideMargin = 14.0;
   static const _innerPad = 4.0;
   static const _touchSlop = 6.0;
 
-  static const _glideSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 560.0,
-    damping: 39.0, // crisp critically-damped glide, zero oscillation tail
-  );
   static const _glideTolerance = Tolerance(distance: 0.008, velocity: 0.04);
   static const _pullBackSpring = SpringDescription(
     mass: 1.0,
-    stiffness: 380.0,
-    damping: 30.0,
+    stiffness: 420.0,
+    damping: 32.0,
   );
 
   @override
@@ -119,11 +116,11 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     _lastHapticTab = widget.selectedIndex;
 
     _posController = AnimationController.unbounded(vsync: this, value: initial);
-    // Bounded 0..1 controller with crisp finite curves -> ZERO infinite spring tail!
+    // Crisp finite curves matching Coolapk: 75ms pop-in, 95ms brisk snap-back (zero slow tail!)
     _pressController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 105),
-      reverseDuration: const Duration(milliseconds: 145),
+      duration: const Duration(milliseconds: 75),
+      reverseDuration: const Duration(milliseconds: 95),
       value: 0.0,
     );
     _velController = AnimationController.unbounded(vsync: this, value: 0.0);
@@ -153,39 +150,49 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     if (widget.selectedIndex != _lastEmittedIndex) {
       _lastEmittedIndex = widget.selectedIndex;
       if (!_isDragging && !_isTouching) {
-        _glideToTab(widget.selectedIndex, switchedTab: false);
+        _glideToTab(widget.selectedIndex, releaseAfterTap: true);
       }
     }
   }
 
   void _inflateLens() {
     _deflateGeneration++;
+    _microPopTimer?.cancel();
+    _microPopTimer = null;
     if (_pressController.status != AnimationStatus.forward &&
         _pressController.value < 1.0) {
       _pressController.animateTo(
         1.0,
-        duration: const Duration(milliseconds: 105),
+        duration: const Duration(milliseconds: 75),
         curve: Curves.easeOutCubic,
       );
     }
   }
 
-  void _deflateLens({required bool deferOneFrameForTabSwitch}) {
+  /// Snaps droplet briskly back to resting pill right alongside tab landing (zero slow tail!).
+  void _deflateLens({bool allowBriefPop = false}) {
     final gen = ++_deflateGeneration;
+    _microPopTimer?.cancel();
+    _microPopTimer = null;
+
+    if (_pressController.value <= 0.001 && !_pressController.isAnimating) {
+      return;
+    }
+
     void runReverse() {
       if (!mounted || gen != _deflateGeneration) return;
-      if (_isTouching || _isDragging || _isTapGliding) return;
+      if (_isTouching || _isDragging) return;
       _pressController.animateBack(
         0.0,
-        duration: const Duration(milliseconds: 145),
-        curve: Curves.easeOutQuart,
+        duration: const Duration(milliseconds: 95),
+        curve: Curves.easeInOutCubic,
       );
     }
 
-    if (deferOneFrameForTabSwitch) {
-      // Let IndexedStack rasterize the newly revealed page into its RepaintBoundary
-      // on THIS frame so shrinking runs on clean 120Hz frames with 0ms page cost!
-      SchedulerBinding.instance.addPostFrameCallback((_) => runReverse());
+    // On an ultra-fast tap (<25ms), hold a tiny 25ms crest so the droplet pop reads cleanly
+    // while still finishing its entire shrink within ~120ms right as the glide lands!
+    if (allowBriefPop && _pressController.value < 0.62) {
+      _microPopTimer = Timer(const Duration(milliseconds: 25), runReverse);
     } else {
       runReverse();
     }
@@ -193,7 +200,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
 
   void _animateVelocityTo(double target) {
     final sim = SpringSimulation(
-      const SpringDescription(mass: 1.0, stiffness: 360.0, damping: 28.0),
+      const SpringDescription(mass: 1.0, stiffness: 460.0, damping: 34.0),
       _velController.value,
       target,
       0.0,
@@ -204,49 +211,61 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
 
   void _glideToTab(
     int tabIndex, {
-    bool keepPressed = false,
-    bool switchedTab = false,
+    required bool releaseAfterTap,
   }) {
     final lastIdx = math.max(0, widget.destinations.length - 1);
-    final target = tabIndex.toDouble().clamp(0.0, lastIdx.toDouble());
+    final clampedTab = tabIndex.clamp(0, lastIdx);
+    final target = clampedTab.toDouble();
     final dist = (target - _posController.value).abs();
 
     if (dist <= 0.015) {
+      _glideTargetTab = null;
       _posController.value = target;
-      if (!keepPressed) {
-        _isTapGliding = false;
-        _deflateLens(deferOneFrameForTabSwitch: switchedTab);
+      if (releaseAfterTap) {
+        _deflateLens(allowBriefPop: false);
       }
       return;
     }
 
-    if (!keepPressed) {
-      _isTapGliding = true;
+    // If pointer-down already launched an uninterrupted glide to this exact tab,
+    // keep its momentum intact and only trigger the parallel deflate on release!
+    if (releaseAfterTap &&
+        _posController.isAnimating &&
+        _glideTargetTab == clampedTab) {
+      _deflateLens(allowBriefPop: true);
+      return;
     }
-    _inflateLens();
 
-    final dir = (target - _posController.value).clamp(-1.4, 1.4);
-    _animateVelocityTo(dir * 0.65);
+    _glideTargetTab = clampedTab;
+    final dir = (target - _posController.value).clamp(-1.2, 1.2);
+    _animateVelocityTo(dir * 0.45);
 
-    final sim = SpringSimulation(
-      _glideSpring,
-      _posController.value,
-      target,
-      0.0,
-      tolerance: _glideTolerance,
-    );
-    _posController.animateWith(sim).whenComplete(() {
+    // Deterministic snappy Coolapk glide (85..160ms) — never waits for an unbounded spring tail!
+    final glideMs = (80 + dist * 30).round().clamp(85, 160);
+    _posController
+        .animateTo(
+          target,
+          duration: Duration(milliseconds: glideMs),
+          curve: Curves.easeOutCubic,
+        )
+        .whenComplete(() {
       if (!mounted) return;
-      _animateVelocityTo(0.0);
-      if (!_isTouching && !_isDragging) {
-        _isTapGliding = false;
-        _deflateLens(deferOneFrameForTabSwitch: false);
+      if (_glideTargetTab == clampedTab) {
+        _glideTargetTab = null;
       }
+      _animateVelocityTo(0.0);
     });
+
+    // CRITICAL Coolapk feel: deflate IN PARALLEL with the tap glide so the droplet snaps back
+    // to the resting pill right as it lands — never lingering bloated after the page switched!
+    if (releaseAfterTap) {
+      _deflateLens(allowBriefPop: true);
+    }
   }
 
   @override
   void dispose() {
+    _microPopTimer?.cancel();
     _backdropLensShader?.dispose();
     _posController.dispose();
     _pressController.dispose();
@@ -281,7 +300,6 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     _activePointerId = event.pointer;
     _isTouching = true;
     _isDragging = false;
-    _isTapGliding = false;
     _pointerDownX = event.localPosition.dx;
     _lastPointerX = _pointerDownX;
     _maxPointerMove = 0.0;
@@ -294,7 +312,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
     _inflateLens();
 
     if ((downTab - _posController.value).abs() > 0.02) {
-      _glideToTab(downTab, keepPressed: true);
+      _glideToTab(downTab, releaseAfterTap: false);
     }
   }
 
@@ -310,7 +328,7 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
 
     if (!_isDragging && _maxPointerMove >= _touchSlop) {
       _isDragging = true;
-      _isTapGliding = false;
+      _glideTargetTab = null;
       _posController.stop();
       _pullController.stop();
     }
@@ -357,19 +375,12 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
       widget.onSelected(targetTab);
     }
 
-    if ((_posController.value - targetTab).abs() > 0.10) {
-      _glideToTab(targetTab, keepPressed: false, switchedTab: didSwitchTab);
+    if ((_posController.value - targetTab).abs() > 0.015) {
+      _glideToTab(targetTab, releaseAfterTap: true);
     } else {
-      _isTapGliding = false;
-      final sim = SpringSimulation(
-        _glideSpring,
-        _posController.value,
-        targetTab.toDouble(),
-        0.0,
-        tolerance: _glideTolerance,
-      );
-      _posController.animateWith(sim);
-      _deflateLens(deferOneFrameForTabSwitch: didSwitchTab);
+      _glideTargetTab = null;
+      _posController.value = targetTab.toDouble();
+      _deflateLens(allowBriefPop: false);
     }
 
     if (_pullController.value.abs() > 0.2) {
@@ -397,8 +408,8 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
         isDark ? const Color(0xFFE8EEF9) : const Color(0xFF111827);
     final count = widget.destinations.length;
     final lastIdx = math.max(0, count - 1);
-    const totalHeight = _dockHeight + _verticalBleed * 2; // 90dp unclipped arena
-    final dockRadius = BorderRadius.circular(32);
+    const totalHeight = _dockHeight + _verticalBleed * 2; // 80dp unclipped arena
+    final dockRadius = BorderRadius.circular(31);
 
     return SafeArea(
       top: false,
@@ -511,240 +522,251 @@ class _DropletLiquidGlassNavBarState extends State<DropletLiquidGlassNavBar>
                 child: SizedBox(
                   width: outerWidth,
                   height: totalHeight,
-                  child: AnimatedBuilder(
-                    animation: _combinedAnim,
-                    builder: (context, _) {
-                      final dropletPos = _isDragging
-                          ? _dragFingerPos
-                          : _posController.value
-                              .clamp(-0.20, lastIdx.toDouble() + 0.20);
-                      final pressClamped = _pressController.value.clamp(0.0, 1.0);
-                      final smoothVel = _velController.value.clamp(-1.4, 1.4);
+                  child: RepaintBoundary(
+                    child: AnimatedBuilder(
+                      animation: _combinedAnim,
+                      builder: (context, _) {
+                        final dropletPos = _isDragging
+                            ? _dragFingerPos
+                            : _posController.value
+                                .clamp(-0.20, lastIdx.toDouble() + 0.20);
+                        final pressClamped =
+                            _pressController.value.clamp(0.0, 1.0);
+                        final smoothVel = _velController.value.clamp(-1.4, 1.4);
 
-                      final pullFrac =
-                          (_pullController.value / dockWidth).clamp(-1.0, 1.0);
-                      final panelOffset = 4.0 *
-                          pullFrac.sign *
-                          Curves.easeOut.transform(pullFrac.abs());
+                        final pullFrac =
+                            (_pullController.value / dockWidth).clamp(-1.0, 1.0);
+                        final panelOffset = 4.0 *
+                            pullFrac.sign *
+                            Curves.easeOut.transform(pullFrac.abs());
 
-                      // Resting Pill (54dp) <-> Protruding 80dp × 104dp Water-Droplet Lens
-                      final restW = math.max(tabWidth * 0.94, 52.0);
-                      const restH = 54.0;
-                      final activeW = math.min(
-                        math.max(tabWidth * 1.28, 96.0),
-                        dockWidth * 0.44,
-                      );
-                      const activeH = 80.0;
+                        // 1:1 Coolapk proportions:
+                        // Resting Pill (~80dp × 52dp) <-> Compact Water-Droplet (~96dp × 70dp, +4dp top/bottom)
+                        final restW = math.min(
+                          math.max(tabWidth * 0.90, 52.0),
+                          86.0,
+                        );
+                        const restH = 52.0;
+                        final activeW = math.min(
+                          math.max(tabWidth * 1.08, 86.0),
+                          math.min(dockWidth * 0.30, 100.0),
+                        );
+                        const activeH = 70.0;
 
-                      final velStretch = (smoothVel * 0.14).clamp(-0.16, 0.16);
-                      final curW = ui.lerpDouble(restW, activeW, pressClamped)! *
-                          (1.0 + velStretch.abs() * 0.62);
-                      final curH = ui.lerpDouble(restH, activeH, pressClamped)! *
-                          (1.0 - velStretch.abs() * 0.20);
+                        final velStretch =
+                            (smoothVel * 0.08).clamp(-0.09, 0.09);
+                        final curW =
+                            ui.lerpDouble(restW, activeW, pressClamped)! *
+                                (1.0 + velStretch.abs() * 0.42);
+                        final curH =
+                            ui.lerpDouble(restH, activeH, pressClamped)! *
+                                (1.0 - velStretch.abs() * 0.14);
 
-                      final dropHalfW = math.min(curW * 0.5, outerWidth * 0.46);
-                      final dropHalfH =
-                          math.min(curH * 0.5, totalHeight * 0.47);
+                        final dropHalfW =
+                            math.min(curW * 0.5, outerWidth * 0.46);
+                        final dropHalfH =
+                            math.min(curH * 0.5, totalHeight * 0.47);
 
-                      final minCx = dropHalfW + 2.0;
-                      final maxCx =
-                          math.max(minCx, outerWidth - dropHalfW - 2.0);
-                      final dropCenterX = (_sideMargin +
-                              _innerPad +
-                              (dropletPos + 0.5) * tabWidth +
-                              panelOffset)
-                          .clamp(minCx, maxCx);
-                      const dropCenterY = totalHeight * 0.5;
+                        final minCx = dropHalfW + 2.0;
+                        final maxCx =
+                            math.max(minCx, outerWidth - dropHalfW - 2.0);
+                        final dropCenterX = (_sideMargin +
+                                _innerPad +
+                                (dropletPos + 0.5) * tabWidth +
+                                panelOffset)
+                            .clamp(minCx, maxCx);
+                        const dropCenterY = totalHeight * 0.5;
 
-                      final dropLeft = dropCenterX - dropHalfW;
-                      final dropTop = dropCenterY - dropHalfH;
-                      final dropW = dropHalfW * 2;
-                      final dropH = dropHalfH * 2;
-                      final dropletRadius = Radius.circular(dropHalfH);
-                      final dropletRRect = RRect.fromRectAndRadius(
-                        Rect.fromLTWH(dropLeft, dropTop, dropW, dropH),
-                        dropletRadius,
-                      );
-
-                      // Cleanly cut off GPU lens below 0.04 so final pixels cost 0ms!
-                      final showActiveDroplet = pressClamped > 0.04;
-                      final backdropShader = _backdropLensShader;
-                      final useGpuDroplet = showActiveDroplet &&
-                          widget.liquidGlass &&
-                          ui.ImageFilter.isShaderFilterSupported &&
-                          backdropShader != null;
-
-                      if (useGpuDroplet) {
-                        backdropShader
-                          ..setFloat(0, 1.0)
-                          ..setFloat(1, 1.0)
-                          ..setFloat(2, pressClamped)
-                          ..setFloat(3, isDark ? 1.0 : 0.0)
-                          ..setFloat(4, smoothVel.clamp(-1.0, 1.0));
-                      }
-
-                      final restPillOpacity =
-                          (1.0 - pressClamped * 3.0).clamp(0.0, 1.0);
-                      final restPillCenterX = _innerPad +
-                          (dropletPos.clamp(0.0, lastIdx.toDouble()) + 0.5) *
-                              tabWidth;
-
-                      Widget dockForeground;
-                      if (showActiveDroplet) {
-                        final dockLocalHole = RRect.fromRectAndRadius(
-                          Rect.fromLTWH(
-                            dropLeft - (_sideMargin + panelOffset),
-                            dropTop - _verticalBleed,
-                            dropW,
-                            dropH,
-                          ),
+                        final dropLeft = dropCenterX - dropHalfW;
+                        final dropTop = dropCenterY - dropHalfH;
+                        final dropW = dropHalfW * 2;
+                        final dropH = dropHalfH * 2;
+                        final dropletRadius = Radius.circular(dropHalfH);
+                        final dropletRRect = RRect.fromRectAndRadius(
+                          Rect.fromLTWH(dropLeft, dropTop, dropW, dropH),
                           dropletRadius,
                         );
-                        dockForeground = ClipPath(
-                          clipper: _OutsideDropletHoleClipper(dockLocalHole),
-                          child: cachedAllInactiveRow,
-                        );
-                      } else {
-                        dockForeground = cachedRestingRow;
-                      }
 
-                      // Layer 1: Centered 64dp Floating Dock (1 single BackdropFilter!)
-                      final dockWidget = Positioned(
-                        left: _sideMargin + panelOffset,
-                        top: _verticalBleed,
-                        width: dockWidth,
-                        height: _dockHeight,
-                        child: ClipRRect(
-                          borderRadius: dockRadius,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              staticDockSurface,
-                              // Isolate dynamic pill + icons inside RepaintBoundary so
-                              // shrinking NEVER invalidates staticDockSurface's blur!
-                              RepaintBoundary(
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (restPillOpacity > 0.01)
-                                      CustomPaint(
-                                        painter: _RestingCoolapkPillPainter(
-                                          centerX: restPillCenterX,
-                                          centerY: _dockHeight * 0.5,
-                                          width: restW,
-                                          height: restH,
-                                          opacity: restPillOpacity,
-                                          isDark: isDark,
-                                          accentColor: accentColor,
-                                          liquidGlass: widget.liquidGlass,
+                        // Cleanly cut off GPU lens below 0.04 so final pixels cost 0ms!
+                        final showActiveDroplet = pressClamped > 0.04;
+                        final backdropShader = _backdropLensShader;
+                        final useGpuDroplet = showActiveDroplet &&
+                            widget.liquidGlass &&
+                            ui.ImageFilter.isShaderFilterSupported &&
+                            backdropShader != null;
+
+                        if (useGpuDroplet) {
+                          backdropShader
+                            ..setFloat(0, 1.0)
+                            ..setFloat(1, 1.0)
+                            ..setFloat(2, pressClamped)
+                            ..setFloat(3, isDark ? 1.0 : 0.0)
+                            ..setFloat(4, smoothVel.clamp(-1.0, 1.0));
+                        }
+
+                        final restPillOpacity =
+                            (1.0 - pressClamped * 3.0).clamp(0.0, 1.0);
+                        final restPillCenterX = _innerPad +
+                            (dropletPos.clamp(0.0, lastIdx.toDouble()) + 0.5) *
+                                tabWidth;
+
+                        Widget dockForeground;
+                        if (showActiveDroplet) {
+                          final dockLocalHole = RRect.fromRectAndRadius(
+                            Rect.fromLTWH(
+                              dropLeft - (_sideMargin + panelOffset),
+                              dropTop - _verticalBleed,
+                              dropW,
+                              dropH,
+                            ),
+                            dropletRadius,
+                          );
+                          dockForeground = ClipPath(
+                            clipper: _OutsideDropletHoleClipper(dockLocalHole),
+                            child: cachedAllInactiveRow,
+                          );
+                        } else {
+                          dockForeground = cachedRestingRow;
+                        }
+
+                        // Layer 1: Centered 62dp Floating Dock (1 single BackdropFilter!)
+                        final dockWidget = Positioned(
+                          left: _sideMargin + panelOffset,
+                          top: _verticalBleed,
+                          width: dockWidth,
+                          height: _dockHeight,
+                          child: ClipRRect(
+                            borderRadius: dockRadius,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                staticDockSurface,
+                                // Isolate dynamic pill + icons inside RepaintBoundary so
+                                // shrinking NEVER invalidates staticDockSurface's blur!
+                                RepaintBoundary(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (restPillOpacity > 0.01)
+                                        CustomPaint(
+                                          painter: _RestingCoolapkPillPainter(
+                                            centerX: restPillCenterX,
+                                            centerY: _dockHeight * 0.5,
+                                            width: restW,
+                                            height: restH,
+                                            opacity: restPillOpacity,
+                                            isDark: isDark,
+                                            accentColor: accentColor,
+                                            liquidGlass: widget.liquidGlass,
+                                          ),
                                         ),
-                                      ),
-                                    dockForeground,
-                                  ],
+                                      dockForeground,
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+
+                        // Layer 2: Localized ~96dp × 70dp Protruding Water-Droplet Lens
+                        Widget? activeDropletWidget;
+                        if (showActiveDroplet) {
+                          // Subtle 1.11× Coolapk optical magnification matching shader centerZoom
+                          final zoomScale = 1.0 + 0.11 * pressClamped;
+                          final dockOffsetX =
+                              (_sideMargin + panelOffset) - dropLeft;
+                          final dockOffsetY = _verticalBleed - dropTop;
+                          final centerInDockX = dropHalfW - dockOffsetX;
+                          final centerInDockY = dropHalfH - dockOffsetY;
+
+                          final magnifiedAccentIcons = Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                left: dockOffsetX,
+                                top: dockOffsetY,
+                                width: dockWidth,
+                                height: _dockHeight,
+                                child: Transform.scale(
+                                  scale: zoomScale,
+                                  alignment: Alignment.topLeft,
+                                  origin: Offset(centerInDockX, centerInDockY),
+                                  child: cachedAllAccentRow,
                                 ),
                               ),
                             ],
-                          ),
-                        ),
-                      );
+                          );
 
-                      // Layer 2: Localized ~104dp × 80dp Protruding Water-Droplet Lens
-                      Widget? activeDropletWidget;
-                      if (showActiveDroplet) {
-                        final zoomScale = 1.0 + 0.21 * pressClamped;
-                        // Align cachedAllAccentRow inside droplet-local coordinates
-                        // and magnify 1.21x around the droplet's center!
-                        final dockOffsetX =
-                            (_sideMargin + panelOffset) - dropLeft;
-                        final dockOffsetY = _verticalBleed - dropTop;
-                        final centerInDockX = dropHalfW - dockOffsetX;
-                        final centerInDockY = dropHalfH - dockOffsetY;
-
-                        final magnifiedAccentIcons = Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Positioned(
-                              left: dockOffsetX,
-                              top: dockOffsetY,
-                              width: dockWidth,
-                              height: _dockHeight,
-                              child: Transform.scale(
-                                scale: zoomScale,
-                                alignment: Alignment.topLeft,
-                                origin: Offset(centerInDockX, centerInDockY),
-                                child: cachedAllAccentRow,
-                              ),
-                            ),
-                          ],
-                        );
-
-                        activeDropletWidget = Positioned(
-                          left: dropLeft,
-                          top: dropTop,
-                          width: dropW,
-                          height: dropH,
-                          child: IgnorePointer(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(dropHalfH),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (useGpuDroplet)
-                                    BackdropFilter(
-                                      filter: ui.ImageFilter.shader(
-                                        backdropShader,
-                                      ),
-                                      child: const SizedBox.expand(),
-                                    )
-                                  else
-                                    DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: !widget.liquidGlass
-                                            ? (isDark
-                                                ? const Color(0xFF1E293B)
-                                                : Colors.white)
-                                            : (isDark
-                                                ? Colors.white
-                                                    .withValues(alpha: 0.18)
-                                                : Colors.white
-                                                    .withValues(alpha: 0.84)),
-                                        borderRadius:
-                                            BorderRadius.circular(dropHalfH),
-                                        border: Border.all(
-                                          color: Colors.white.withValues(
-                                            alpha: isDark ? 0.45 : 0.94,
+                          activeDropletWidget = Positioned(
+                            left: dropLeft,
+                            top: dropTop,
+                            width: dropW,
+                            height: dropH,
+                            child: IgnorePointer(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(dropHalfH),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (useGpuDroplet)
+                                      BackdropFilter(
+                                        filter: ui.ImageFilter.shader(
+                                          backdropShader,
+                                        ),
+                                        child: const SizedBox.expand(),
+                                      )
+                                    else
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: !widget.liquidGlass
+                                              ? (isDark
+                                                  ? const Color(0xFF1E293B)
+                                                  : Colors.white)
+                                              : (isDark
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.18)
+                                                  : Colors.white
+                                                      .withValues(alpha: 0.84)),
+                                          borderRadius:
+                                              BorderRadius.circular(dropHalfH),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: isDark ? 0.45 : 0.94,
+                                            ),
+                                            width: 1.2,
                                           ),
-                                          width: 1.2,
                                         ),
                                       ),
-                                    ),
-                                  magnifiedAccentIcons,
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-
-                      return Stack(
-                        clipBehavior: Clip.none,
-                        fit: StackFit.expand,
-                        children: [
-                          dockWidget,
-                          if (showActiveDroplet)
-                            IgnorePointer(
-                              child: CustomPaint(
-                                painter: _ZeroAllocFeatherHaloPainter(
-                                  rrect: dropletRRect,
-                                  press: pressClamped,
-                                  isDark: isDark,
+                                    magnifiedAccentIcons,
+                                  ],
                                 ),
                               ),
                             ),
-                          if (activeDropletWidget != null) activeDropletWidget,
-                        ],
-                      );
-                    },
+                          );
+                        }
+
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          fit: StackFit.expand,
+                          children: [
+                            dockWidget,
+                            if (showActiveDroplet)
+                              IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _ZeroAllocFeatherHaloPainter(
+                                    rrect: dropletRRect,
+                                    press: pressClamped,
+                                    isDark: isDark,
+                                  ),
+                                ),
+                              ),
+                            if (activeDropletWidget != null)
+                              activeDropletWidget,
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -823,7 +845,7 @@ class _DockCrystalSurfacePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(32));
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(31));
 
     final bgPaint = Paint()
       ..shader = LinearGradient(
@@ -910,6 +932,8 @@ class _RestingCoolapkPillPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RestingCoolapkPillPainter oldDelegate) =>
       oldDelegate.centerX != centerX ||
+      oldDelegate.width != width ||
+      oldDelegate.height != height ||
       oldDelegate.opacity != opacity ||
       oldDelegate.isDark != isDark ||
       oldDelegate.liquidGlass != liquidGlass;
@@ -931,17 +955,17 @@ class _ZeroAllocFeatherHaloPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (press <= 0.02) return;
-    final baseAlpha = (isDark ? 0.16 : 0.042) * press;
+    final baseAlpha = (isDark ? 0.14 : 0.038) * press;
     final p1 = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
+      ..strokeWidth = 2.0
       ..color = Colors.black.withValues(alpha: baseAlpha);
     final p2 = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5.5
-      ..color = Colors.black.withValues(alpha: baseAlpha * 0.45);
-    canvas.drawRRect(rrect.inflate(1.25), p1);
-    canvas.drawRRect(rrect.inflate(4.0), p2);
+      ..strokeWidth = 4.0
+      ..color = Colors.black.withValues(alpha: baseAlpha * 0.42);
+    canvas.drawRRect(rrect.inflate(1.0), p1);
+    canvas.drawRRect(rrect.inflate(3.0), p2);
   }
 
   @override
