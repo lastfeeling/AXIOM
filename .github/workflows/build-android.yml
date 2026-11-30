@@ -68,12 +68,13 @@ jobs:
         run: |
           mkdir -p assets/rulesets
           BASE="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
-          for name in category-ads-all category-ai-!cn openai anthropic telegram youtube netflix disney spotify tiktok github google microsoft apple steam bilibili cn geolocation-!cn; do
-            curl -fL -o "assets/rulesets/geosite-${name}.srs" "${BASE}/geosite/${name}.srs"
-          done
-          for name in cn telegram; do
-            curl -fL -o "assets/rulesets/geoip-${name}.srs" "${BASE}/geoip/${name}.srs"
-          done
+          grep -v '^[[:space:]]*#' scripts/rulesets_manifest.txt | grep -v '^[[:space:]]*$' | tr -d '\r' | xargs -P 8 -I {} sh -c '
+            entry="$1"
+            type="${entry%%/*}"
+            name="${entry#*/}"
+            curl -fLsS --retry 3 -o "assets/rulesets/${type}-${name}.srs" "'"$BASE"'/${type}/${name}.srs"
+          ' _ {}
+          ls -1 assets/rulesets/*.srs | wc -l
 
       - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2

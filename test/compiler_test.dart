@@ -481,5 +481,138 @@ rules:
 
       await verifyWithRealSingBox(compiled.toPrettyJson());
     });
+
+    test('Compiles 32 ultra-granular categories, QUIC block, BT guard, port/regex rules, remote .srs, and Full Profile custom overlay', () async {
+      // 1. Batch parser test
+      final batch = CustomRouteRule.parseBatchLines(
+        '''
+        # comment
+        DOMAIN-SUFFIX,emby.example.com,PROXY
+        PROCESS-NAME,qbittorrent.exe,DIRECT
+        DOMAIN-REGEX,^ad\\..*,REJECT
+        DST-PORT,8000:8080,PROXY
+        1.1.1.1
+        ''',
+        idGenerator: (i) => 'b_$i',
+      );
+      expect(batch.length, 5);
+      expect(batch[0].matchType, RuleMatchType.domainSuffix);
+      expect(batch[1].matchType, RuleMatchType.processName);
+      expect(batch[1].action, RuleActionType.direct);
+      expect(batch[2].matchType, RuleMatchType.domainRegex);
+      expect(batch[2].action, RuleActionType.reject);
+      expect(batch[3].matchType, RuleMatchType.port);
+      expect(batch[4].matchType, RuleMatchType.ipCidr);
+      expect(batch[4].value, '1.1.1.1/32');
+
+      // 2. Node Mode with all 32 categories + QUIC block + BT guard + remote .srs
+      final compiledNode = SingBoxConfigCompiler.compileNodeMode(
+        activeNode: hy2,
+        allNodes: const [relay, landing, hy2],
+        groupNodes: const [hy2],
+        routing: RoutingAndDnsConfig(
+          blockQuic: true,
+          builtInPolicies: BuiltInRulePolicy.defaults(),
+          customRules: batch,
+          customRemoteRuleSets: const [
+            CustomRemoteRuleSet(
+              id: 'emby_rs',
+              tag: 'Emby',
+              url: 'https://example.com/emby.srs',
+              action: RuleActionType.specificNode,
+              targetNodeId: 'land1',
+            ),
+          ],
+        ),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'granular_sec',
+        includeTun: true,
+        isAndroid: false,
+      );
+
+      final nodeRoute = compiledNode.configMap['route'] as Map<String, dynamic>;
+      final nodeRules = (nodeRoute['rules'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final nodeRuleSets = (nodeRoute['rule_set'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(nodeRules.any((r) => r['protocol'] == 'quic' && r['action'] == 'reject'), isTrue);
+      expect(nodeRules.any((r) => r['protocol'] == 'bittorrent' && r['outbound'] == 'direct'), isTrue);
+      expect(nodeRuleSets.any((rs) => rs['tag'] == 'remote_emby_rs' && rs['type'] == 'remote'), isTrue);
+      // Verify gameDownloads (steam@cn) comes BEFORE steamAndGames (steam)!
+      final steamCnIdx = nodeRules.indexWhere(
+        (r) => (r['rule_set'] as List?)?.contains('geosite-steam@cn') == true,
+      );
+      final steamGlobalIdx = nodeRules.indexWhere(
+        (r) => (r['rule_set'] as List?)?.contains('geosite-steam') == true,
+      );
+      if (steamCnIdx >= 0 && steamGlobalIdx >= 0) {
+        expect(steamCnIdx, lessThan(steamGlobalIdx));
+      }
+      await verifyWithRealSingBox(compiledNode.toPrettyJson());
+
+      // 3. Full Clash Profile overlay (custom process rule + QUIC block + Clash .srs rule-provider)
+      const clashYamlWithProviders = '''
+proxies:
+  - name: "Node-A"
+    type: trojan
+    server: a.example.com
+    port: 443
+    password: secret
+    sni: a.example.com
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies: [Node-A, DIRECT]
+rule-providers:
+  MyCustomSrs:
+    type: http
+    behavior: domain
+    url: "https://example.com/custom.srs"
+rules:
+  - RULE-SET,MyCustomSrs,Proxy
+  - RULE-SET,SteamCN,DIRECT
+  - RULE-SET,Claude,Proxy
+  - MATCH,Proxy
+''';
+      final compiledFull = FullClashProfileCompiler.compile(
+        yamlText: clashYamlWithProviders,
+        routing: RoutingAndDnsConfig(
+          blockQuic: true,
+          applyCustomRulesToFullProfile: true,
+          customRules: const [
+            CustomRouteRule(
+              id: 'proc_qb',
+              matchType: RuleMatchType.processName,
+              value: 'qbittorrent.exe',
+              action: RuleActionType.direct,
+            ),
+          ],
+        ),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'full_overlay_sec',
+        includeTun: true,
+        isAndroid: false,
+      );
+      final fullRoute = compiledFull.configMap['route'] as Map<String, dynamic>;
+      final fullRules = (fullRoute['rules'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final fullRuleSets = (fullRoute['rule_set'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(
+        fullRules.any((r) =>
+            (r['process_name'] as List?)?.contains('qbittorrent.exe') == true &&
+            r['outbound'] == 'direct'),
+        isTrue,
+      );
+      expect(
+        fullRuleSets.any(
+          (rs) => rs['tag'] == 'clash_rs_mycustomsrs' && rs['type'] == 'remote',
+        ),
+        isTrue,
+      );
+      await verifyWithRealSingBox(compiledFull.toPrettyJson());
+    });
   });
 }

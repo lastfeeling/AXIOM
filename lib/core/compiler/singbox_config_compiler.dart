@@ -161,6 +161,14 @@ class SingBoxConfigCompiler {
         neededIds.add(r.targetNodeId!);
       }
     }
+    for (final rs in routing.customRemoteRuleSets) {
+      if (rs.enabled &&
+          rs.action == RuleActionType.specificNode &&
+          rs.targetNodeId != null &&
+          byId.containsKey(rs.targetNodeId)) {
+        neededIds.add(rs.targetNodeId!);
+      }
+    }
 
     final queue = neededIds.toList();
     while (queue.isNotEmpty) {
@@ -253,14 +261,33 @@ class SingBoxConfigCompiler {
 
     // Ensure every rule_set referenced by DNS or Route is declared in route.rule_set
     final ruleSetDefs = <Map<String, dynamic>>[];
+    final declaredTags = <String>{};
     for (final tag in usedRuleSetTags) {
       final p = rulesetPaths.pathFor(tag);
-      if (p != null) {
+      if (p != null && declaredTags.add(tag)) {
         ruleSetDefs.add({
           'tag': tag,
           'type': 'local',
           'format': 'binary',
           'path': p,
+        });
+      }
+    }
+    for (final rs in routing.customRemoteRuleSets) {
+      final url = rs.url.trim();
+      if (!rs.enabled ||
+          (!url.startsWith('http://') && !url.startsWith('https://'))) {
+        continue;
+      }
+      final tag = _remoteRuleSetTag(rs);
+      if (declaredTags.add(tag)) {
+        ruleSetDefs.add({
+          'tag': tag,
+          'type': 'remote',
+          'format': rs.format,
+          'url': url,
+          'download_detour': rs.downloadViaProxy ? 'proxy' : 'direct',
+          'update_interval': '1d',
         });
       }
     }
@@ -990,6 +1017,13 @@ class SingBoxConfigCompiler {
     return map;
   }
 
+  static String _remoteRuleSetTag(CustomRemoteRuleSet rs) {
+    final base = rs.id.isNotEmpty
+        ? rs.id
+        : rs.tag.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return 'remote_$base';
+  }
+
   static Map<String, dynamic> _buildRoute({
     required RoutingAndDnsConfig routing,
     required List<BuiltInRulePolicy> builtIns,
@@ -1002,25 +1036,58 @@ class SingBoxConfigCompiler {
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
+      if (routing.blockQuic) ...[
+        {'protocol': 'quic', 'action': 'reject'},
+        {'network': 'udp', 'port': [443], 'action': 'reject'},
+      ],
     ];
 
     // 1. User custom rules (highest priority)
     for (final rule in routing.customRules) {
       if (!rule.enabled || rule.value.trim().isEmpty) continue;
-      final compiled = _compileCustomRouteRule(rule, byId, usedRuleSetTags);
+      final compiled =
+          _compileCustomRouteRule(rule, byId, rulesetPaths, usedRuleSetTags);
       if (compiled != null) {
         rules.add(compiled);
       }
     }
 
-    // 2. Built-in curated rule categories (AdBlock, AI, Telegram, Streaming, TikTok, Dev, Apple/MS, Steam, Bilibili)
+    // 1b. User custom external remote `.srs`/`.json` rule-sets
+    for (final rs in routing.customRemoteRuleSets) {
+      final url = rs.url.trim();
+      if (!rs.enabled ||
+          (!url.startsWith('http://') && !url.startsWith('https://'))) {
+        continue;
+      }
+      final tag = _remoteRuleSetTag(rs);
+      final map = <String, dynamic>{
+        'rule_set': [tag],
+      };
+      switch (rs.action) {
+        case RuleActionType.reject:
+          map['action'] = 'reject';
+        case RuleActionType.direct:
+          map['outbound'] = 'direct';
+        case RuleActionType.proxy:
+          map['outbound'] = 'proxy';
+        case RuleActionType.specificNode:
+          final target =
+              rs.targetNodeId != null ? byId[rs.targetNodeId] : null;
+          map['outbound'] = target?.tag ?? 'proxy';
+      }
+      rules.add(map);
+    }
+
+    // 2. Built-in 32 ultra-granular rule categories
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
-      final isAd = policy.category == BuiltInRuleCategory.adBlock;
+      final isAlwaysHonored = policy.category == BuiltInRuleCategory.adBlock ||
+          policy.category == BuiltInRuleCategory.privateLan ||
+          policy.category == BuiltInRuleCategory.btPtDirect;
       final hasSpecificNode = policy.action == RuleActionType.specificNode &&
           policy.targetNodeId != null &&
           byId.containsKey(policy.targetNodeId);
-      if (!isAd &&
+      if (!isAlwaysHonored &&
           !hasSpecificNode &&
           (routing.preset == RoutingPreset.globalProxy ||
               routing.preset == RoutingPreset.directAll)) {
@@ -1042,9 +1109,14 @@ class SingBoxConfigCompiler {
         }
       }
 
+      // Protocol-level BitTorrent / PT guard (catches raw BT/uTP peers beyond tracker domains!)
+      if (policy.category == BuiltInRuleCategory.btPtDirect) {
+        rules.add(attachAction({'protocol': 'bittorrent'}));
+      }
+
       // Guarantee Telegram raw DC IPv4/IPv6 CIDRs, domains & Android client packages match
       // immediately even before .srs lookup or in GFW-only mode!
-      if (policy.category == BuiltInRuleCategory.messaging) {
+      if (policy.category == BuiltInRuleCategory.telegram) {
         rules.add(attachAction({'ip_cidr': telegramCidrs}));
         rules.add(attachAction({'domain_suffix': telegramDomains}));
         if (isAndroid) {
@@ -1105,13 +1177,14 @@ class SingBoxConfigCompiler {
       RuleMatchType.domainSuffix => {'domain_suffix': [val]},
       RuleMatchType.domainKeyword => {'domain_keyword': [val]},
       RuleMatchType.domainFull => {'domain': [val]},
+      RuleMatchType.domainRegex => {'domain_regex': [val]},
       _ => null,
     };
   }
 
-  static Map<String, dynamic>? _compileCustomRouteRule(
+  static Map<String, dynamic>? _buildCustomMatchFields(
     CustomRouteRule rule,
-    Map<String, ProxyNode> byId,
+    RulesetPaths rulesetPaths,
     Set<String> usedRuleSetTags,
   ) {
     final val = rule.value.trim();
@@ -1125,19 +1198,55 @@ class SingBoxConfigCompiler {
         map['domain_keyword'] = [val];
       case RuleMatchType.domainFull:
         map['domain'] = [val];
+      case RuleMatchType.domainRegex:
+        map['domain_regex'] = [val];
       case RuleMatchType.ipCidr:
-        map['ip_cidr'] = [val];
+        final cidr = val.contains('/')
+            ? val
+            : (val.contains(':') ? '$val/128' : '$val/32');
+        map['ip_cidr'] = [cidr];
+      case RuleMatchType.port:
+        final single = int.tryParse(val);
+        if (single != null && single > 0 && single <= 65535) {
+          map['port'] = [single];
+        } else if (val.contains(':') || val.contains('-')) {
+          map['port_range'] = [val.replaceAll('-', ':')];
+        } else {
+          final ports = val
+              .split(',')
+              .map((s) => int.tryParse(s.trim()))
+              .whereType<int>()
+              .where((p) => p > 0 && p <= 65535)
+              .toList();
+          if (ports.isEmpty) return null;
+          map['port'] = ports;
+        }
       case RuleMatchType.packageName:
         map['package_name'] = [val];
       case RuleMatchType.processName:
         map['process_name'] = [val];
       case RuleMatchType.geoSite:
-        usedRuleSetTags.add(val);
-        map['rule_set'] = [val];
+        final tag = val.startsWith('geosite-') ? val : 'geosite-$val';
+        if (!rulesetPaths.has(tag)) return null;
+        usedRuleSetTags.add(tag);
+        map['rule_set'] = [tag];
       case RuleMatchType.geoIp:
-        usedRuleSetTags.add(val);
-        map['rule_set'] = [val];
+        final tag = val.startsWith('geoip-') ? val : 'geoip-$val';
+        if (!rulesetPaths.has(tag)) return null;
+        usedRuleSetTags.add(tag);
+        map['rule_set'] = [tag];
     }
+    return map;
+  }
+
+  static Map<String, dynamic>? _compileCustomRouteRule(
+    CustomRouteRule rule,
+    Map<String, ProxyNode> byId,
+    RulesetPaths rulesetPaths,
+    Set<String> usedRuleSetTags,
+  ) {
+    final map = _buildCustomMatchFields(rule, rulesetPaths, usedRuleSetTags);
+    if (map == null) return null;
 
     switch (rule.action) {
       case RuleActionType.reject:
@@ -1150,6 +1259,37 @@ class SingBoxConfigCompiler {
         final target =
             rule.targetNodeId != null ? byId[rule.targetNodeId] : null;
         map['outbound'] = target?.tag ?? 'proxy';
+    }
+    return map;
+  }
+
+  /// Compiles a user custom rule for top-priority overlay inside Full Clash Profile mode.
+  static Map<String, dynamic>? compileCustomRuleForFullProfile({
+    required CustomRouteRule rule,
+    required String primaryTag,
+    required Set<String> validOutboundTags,
+    required Map<String, ProxyNode> allNodesById,
+    required RulesetPaths rulesetPaths,
+    required Set<String> usedRuleSetTags,
+  }) {
+    final map = _buildCustomMatchFields(rule, rulesetPaths, usedRuleSetTags);
+    if (map == null) return null;
+
+    switch (rule.action) {
+      case RuleActionType.reject:
+        map['action'] = 'reject';
+      case RuleActionType.direct:
+        map['outbound'] = 'direct';
+      case RuleActionType.proxy:
+        map['outbound'] = primaryTag;
+      case RuleActionType.specificNode:
+        final target =
+            rule.targetNodeId != null ? allNodesById[rule.targetNodeId] : null;
+        final targetTag =
+            target != null && validOutboundTags.contains(target.name)
+                ? target.name
+                : primaryTag;
+        map['outbound'] = targetTag;
     }
     return map;
   }

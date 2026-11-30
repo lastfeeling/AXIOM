@@ -67,6 +67,8 @@ class AppUiState {
     this.isUpdatingSubscription = false,
     this.batchUpdateProgress,
     this.refreshErrorsByGroupId = const {},
+    this.rulesetStatus,
+    this.rulesetUpdateProgress,
     this.lastError,
     this.lastCompiledConfigJson,
     this.androidLibboxAvailable = false,
@@ -86,6 +88,8 @@ class AppUiState {
   final bool isUpdatingSubscription;
   final BatchUpdateProgress? batchUpdateProgress;
   final Map<String, String> refreshErrorsByGroupId;
+  final RulesetStatusInfo? rulesetStatus;
+  final RulesetUpdateProgress? rulesetUpdateProgress;
   final String? lastError;
   final String? lastCompiledConfigJson;
   final bool androidLibboxAvailable;
@@ -299,6 +303,9 @@ class AppUiState {
     BatchUpdateProgress? batchUpdateProgress,
     bool clearBatchUpdateProgress = false,
     Map<String, String>? refreshErrorsByGroupId,
+    RulesetStatusInfo? rulesetStatus,
+    RulesetUpdateProgress? rulesetUpdateProgress,
+    bool clearRulesetUpdateProgress = false,
     String? lastError,
     bool clearError = false,
     String? lastCompiledConfigJson,
@@ -323,6 +330,10 @@ class AppUiState {
           : (batchUpdateProgress ?? this.batchUpdateProgress),
       refreshErrorsByGroupId:
           refreshErrorsByGroupId ?? this.refreshErrorsByGroupId,
+      rulesetStatus: rulesetStatus ?? this.rulesetStatus,
+      rulesetUpdateProgress: clearRulesetUpdateProgress
+          ? null
+          : (rulesetUpdateProgress ?? this.rulesetUpdateProgress),
       lastError: clearError ? null : (lastError ?? this.lastError),
       lastCompiledConfigJson:
           lastCompiledConfigJson ?? this.lastCompiledConfigJson,
@@ -360,6 +371,8 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.isUpdatingSubscription,
         s.batchUpdateProgress,
         s.refreshErrorsByGroupId,
+        s.rulesetStatus,
+        s.rulesetUpdateProgress,
         s.lastError,
         s.lastCompiledConfigJson,
         s.androidLibboxAvailable,
@@ -378,11 +391,13 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     isUpdatingSubscription: core.$7,
     batchUpdateProgress: core.$8,
     refreshErrorsByGroupId: core.$9,
-    lastError: core.$10,
-    lastCompiledConfigJson: core.$11,
-    androidLibboxAvailable: core.$12,
-    windowsIsAdmin: core.$13,
-    windowsAutoStart: core.$14,
+    rulesetStatus: core.$10,
+    rulesetUpdateProgress: core.$11,
+    lastError: core.$12,
+    lastCompiledConfigJson: core.$13,
+    androidLibboxAvailable: core.$14,
+    windowsIsAdmin: core.$15,
+    windowsAutoStart: core.$16,
   );
 });
 
@@ -482,6 +497,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _repository = AppRepository(storageDir: supportDir);
     final loaded = await _repository!.load();
     _rulesetPaths = await RulesetManager.ensureExtracted();
+    final rsStatus = await RulesetManager.loadStatus();
 
     _coreAdapter = _createCoreAdapter(loaded.settings.activeCore);
     _attachCoreStreams();
@@ -537,6 +553,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       data: effectiveLoaded,
       initialized: true,
       connectionState: initialVpnState,
+      rulesetStatus: rsStatus,
       androidLibboxAvailable: libboxOk,
       windowsIsAdmin: winAdmin,
       windowsAutoStart: winAutoStart,
@@ -1155,6 +1172,45 @@ class AppStateNotifier extends Notifier<AppUiState> {
         adBlockEnabled: adEnabled,
       ),
     );
+  }
+
+  Future<void> resetBuiltInRulePolicies() async {
+    await updateRouting(
+      state.data.routing.copyWith(
+        builtInPolicies: BuiltInRulePolicy.defaults(),
+        adBlockEnabled: true,
+      ),
+    );
+  }
+
+  Future<({int succeeded, int failed})> updateRulesetsOnline() async {
+    if (state.rulesetUpdateProgress != null) {
+      return (succeeded: 0, failed: 0);
+    }
+    final total = RulesetManager.allRuleSetTags.length;
+    state = state.copyWith(
+      rulesetUpdateProgress: RulesetUpdateProgress(
+        total: total,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+      ),
+    );
+    try {
+      final isConnected = state.connectionState == VpnConnectionState.connected;
+      final res = await RulesetManager.updateAllOnline(
+        localProxyPort: isConnected ? state.data.settings.mixedPort : null,
+        onProgress: (p) {
+          state = state.copyWith(rulesetUpdateProgress: p);
+        },
+      );
+      _rulesetPaths = res.paths;
+      final status = await RulesetManager.loadStatus();
+      state = state.copyWith(rulesetStatus: status);
+      return (succeeded: res.succeeded, failed: res.failed);
+    } finally {
+      state = state.copyWith(clearRulesetUpdateProgress: true);
+    }
   }
 
   Future<void> setLiquidGlassEnabled(bool enabled) async {

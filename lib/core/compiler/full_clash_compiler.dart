@@ -206,9 +206,91 @@ class FullClashProfileCompiler {
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
+      if (routing.blockQuic) ...[
+        {'protocol': 'quic', 'action': 'reject'},
+        {'network': 'udp', 'port': [443], 'action': 'reject'},
+      ],
     ];
 
     final neededRuleSets = <String>{};
+    final remoteRuleSetDefs = <Map<String, dynamic>>[];
+    final registeredRemoteTags = <String>{};
+
+    // Optional overlay: inject user's custom rules (incl. Windows .exe process rules
+    // and Android package rules) + custom remote .srs rule-sets at the top of Full Profile!
+    if (routing.applyCustomRulesToFullProfile) {
+      for (final rule in routing.customRules) {
+        if (!rule.enabled || rule.value.trim().isEmpty) continue;
+        final compiled = SingBoxConfigCompiler.compileCustomRuleForFullProfile(
+          rule: rule,
+          primaryTag: primaryTag,
+          validOutboundTags: validOutboundTags,
+          allNodesById: allNodesById,
+          rulesetPaths: rulesetPaths,
+          usedRuleSetTags: neededRuleSets,
+        );
+        if (compiled != null) {
+          routeRules.add(compiled);
+        }
+      }
+      for (final rs in routing.customRemoteRuleSets) {
+        final url = rs.url.trim();
+        if (!rs.enabled ||
+            (!url.startsWith('http://') && !url.startsWith('https://'))) {
+          continue;
+        }
+        final tag =
+            'remote_${rs.id.isNotEmpty ? rs.id : rs.tag.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}';
+        if (registeredRemoteTags.add(tag)) {
+          remoteRuleSetDefs.add({
+            'tag': tag,
+            'type': 'remote',
+            'format': rs.format,
+            'url': url,
+            'download_detour': rs.downloadViaProxy ? primaryTag : 'direct',
+            'update_interval': '1d',
+          });
+        }
+        final ruleMap = <String, dynamic>{
+          'rule_set': [tag],
+        };
+        switch (rs.action) {
+          case RuleActionType.reject:
+            ruleMap['action'] = 'reject';
+          case RuleActionType.direct:
+            ruleMap['outbound'] = 'direct';
+          case RuleActionType.proxy:
+            ruleMap['outbound'] = primaryTag;
+          case RuleActionType.specificNode:
+            final targetNode =
+                rs.targetNodeId != null ? allNodesById[rs.targetNodeId] : null;
+            final targetTag =
+                targetNode != null && validOutboundTags.contains(targetNode.name)
+                    ? targetNode.name
+                    : primaryTag;
+            ruleMap['outbound'] = targetTag;
+        }
+        routeRules.add(ruleMap);
+      }
+    }
+
+    // Parse native Clash YAML `rule-providers` that already expose direct `.srs` binary URLs
+    final clashSrsProviderUrls = <String, String>{};
+    final rawProviders = doc['rule-providers'];
+    if (rawProviders is YamlMap) {
+      for (final entry in rawProviders.entries) {
+        final name = entry.key.toString().trim().toLowerCase();
+        final val = entry.value;
+        if (val is YamlMap) {
+          final url = val['url']?.toString().trim() ?? '';
+          if ((url.startsWith('http://') || url.startsWith('https://')) &&
+              url.toLowerCase().endsWith('.srs')) {
+            clashSrsProviderUrls[name] = url;
+          }
+        }
+      }
+    }
+
     bool hasExplicitTelegramRule = false;
     String finalOutbound = primaryTag;
     final rawRules = doc['rules'];
@@ -275,6 +357,12 @@ class FullClashProfileCompiler {
               isReject: isReject,
               resolvedOut: resolvedOut,
             );
+          case 'DOMAIN-REGEX':
+            addResolvedRule(
+              {'domain_regex': [payload]},
+              isReject: isReject,
+              resolvedOut: resolvedOut,
+            );
           case 'IP-CIDR':
           case 'IP-CIDR6':
             if (payload.startsWith('91.108.') ||
@@ -294,6 +382,12 @@ class FullClashProfileCompiler {
                 isReject: isReject,
                 resolvedOut: resolvedOut,
               );
+            } else if (payload.contains('-') || payload.contains(':')) {
+              addResolvedRule(
+                {'port_range': [payload.replaceAll('-', ':')]},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
             }
           case 'PROCESS-NAME':
             addResolvedRule(
@@ -301,6 +395,14 @@ class FullClashProfileCompiler {
               isReject: isReject,
               resolvedOut: resolvedOut,
             );
+          case 'PACKAGE-NAME':
+            if (isAndroid) {
+              addResolvedRule(
+                {'package_name': [payload]},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+            }
           case 'GEOIP':
             final geoKey = payload.toLowerCase();
             if (geoKey == 'telegram') {
@@ -372,6 +474,28 @@ class FullClashProfileCompiler {
               );
               continue;
             }
+            // Prefer exact native remote `.srs` URL if declared in Clash YAML `rule-providers`
+            final directSrsUrl = clashSrsProviderUrls[low];
+            if (directSrsUrl != null) {
+              final tag =
+                  'clash_rs_${low.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}';
+              if (registeredRemoteTags.add(tag)) {
+                remoteRuleSetDefs.add({
+                  'tag': tag,
+                  'type': 'remote',
+                  'format': 'binary',
+                  'url': directSrsUrl,
+                  'download_detour': primaryTag,
+                  'update_interval': '1d',
+                });
+              }
+              addResolvedRule(
+                {'rule_set': [tag]},
+                isReject: isReject,
+                resolvedOut: resolvedOut,
+              );
+              continue;
+            }
             final mappedTags = _mapRuleProviderToBundledSrs(low)
                 .where(rulesetPaths.has)
                 .toList();
@@ -436,6 +560,7 @@ class FullClashProfileCompiler {
             'format': 'binary',
             'path': rulesetPaths.pathFor(tag)!,
           },
+      ...remoteRuleSetDefs,
     ];
 
     final effectiveMtu = isAndroid
@@ -560,17 +685,58 @@ class FullClashProfileCompiler {
     if (low.contains('telegram') || low == 'tg' || low.contains('tgcidr')) {
       return const ['geosite-telegram', 'geoip-telegram'];
     }
-    if (low.contains('openai') ||
-        low.contains('chatgpt') ||
-        low.contains('claude') ||
-        low.contains('anthropic') ||
-        low == 'ai' ||
-        low.contains('ai_') ||
-        low.contains('ai-')) {
-      return const ['geosite-openai', 'geosite-anthropic'];
+    if (low.contains('discord')) {
+      return const ['geosite-discord'];
+    }
+    if (low.contains('whatsapp')) {
+      return const ['geosite-whatsapp'];
+    }
+    if (low == 'line' || low.contains('line_')) {
+      return const ['geosite-line'];
+    }
+    if (low.contains('twitter') || low == 'x') {
+      return const ['geosite-twitter', 'geoip-twitter'];
+    }
+    if (low.contains('reddit')) {
+      return const ['geosite-reddit'];
+    }
+    if (low.contains('instagram')) {
+      return const ['geosite-instagram'];
+    }
+    if (low.contains('facebook') || low.contains('meta')) {
+      return const ['geosite-facebook', 'geoip-facebook'];
+    }
+    if (low.contains('openai') || low.contains('chatgpt')) {
+      return const ['geosite-openai'];
+    }
+    if (low.contains('claude') || low.contains('anthropic')) {
+      return const ['geosite-anthropic'];
     }
     if (low.contains('gemini')) {
       return const ['geosite-google-gemini'];
+    }
+    if (low.contains('grok') || low == 'xai') {
+      return const ['geosite-xai'];
+    }
+    if (low.contains('perplexity')) {
+      return const ['geosite-perplexity'];
+    }
+    if (low.contains('cursor')) {
+      return const ['geosite-cursor'];
+    }
+    if (low == 'ai' ||
+        low.contains('ai_') ||
+        low.contains('ai-') ||
+        low.contains('aigc') ||
+        low.contains('copilot')) {
+      return const [
+        'geosite-category-ai-!cn',
+        'geosite-openai',
+        'geosite-anthropic',
+        'geosite-google-gemini',
+        'geosite-xai',
+        'geosite-perplexity',
+      ];
     }
     if (low.contains('youtube')) {
       return const ['geosite-youtube'];
@@ -581,29 +747,160 @@ class FullClashProfileCompiler {
     if (low.contains('disney')) {
       return const ['geosite-disney'];
     }
+    if (low.contains('hbo') || low == 'max') {
+      return const ['geosite-hbo'];
+    }
+    if (low.contains('primevideo') || low.contains('prime_video')) {
+      return const ['geosite-primevideo'];
+    }
     if (low.contains('spotify')) {
       return const ['geosite-spotify'];
     }
-    if (low.contains('tiktok') || low.contains('bytedance')) {
+    if (low.contains('twitch')) {
+      return const ['geosite-twitch'];
+    }
+    if (low.contains('tiktok')) {
       return const ['geosite-tiktok'];
+    }
+    if (low.contains('bahamut') || low.contains('baha')) {
+      return const ['geosite-bahamut'];
+    }
+    if (low.contains('pixiv')) {
+      return const ['geosite-pixiv'];
+    }
+    if (low.contains('niconico')) {
+      return const ['geosite-niconico'];
     }
     if (low.contains('bilibili') || low.contains('bili')) {
       return const ['geosite-bilibili'];
     }
-    if (low.contains('github') || low.contains('git')) {
+    if (low.contains('douyin')) {
+      return const ['geosite-douyin'];
+    }
+    if (low.contains('iqiyi')) {
+      return const ['geosite-iqiyi'];
+    }
+    if (low.contains('youku')) {
+      return const ['geosite-youku'];
+    }
+    if (low.contains('tencent')) {
+      return const ['geosite-tencent'];
+    }
+    if (low.contains('alibaba') || low.contains('aliyun')) {
+      return const ['geosite-alibaba'];
+    }
+    if (low.contains('netease')) {
+      return const ['geosite-netease'];
+    }
+    if (low.contains('bytedance')) {
+      return const ['geosite-bytedance'];
+    }
+    if (low.contains('github')) {
       return const ['geosite-github'];
+    }
+    if (low.contains('gitlab')) {
+      return const ['geosite-gitlab'];
+    }
+    if (low.contains('docker')) {
+      return const ['geosite-docker'];
+    }
+    if (low.contains('jetbrains')) {
+      return const ['geosite-jetbrains'];
+    }
+    if (low.contains('cloudflare')) {
+      return const ['geosite-cloudflare', 'geoip-cloudflare'];
+    }
+    if (low.contains('scholar')) {
+      return low.contains('cn') && !low.contains('!cn')
+          ? const ['geosite-category-scholar-cn']
+          : const ['geosite-category-scholar-!cn'];
+    }
+    if (low.contains('google') && low.contains('cn')) {
+      return const ['geosite-google@cn'];
     }
     if (low.contains('google')) {
       return const ['geosite-google', 'geoip-google'];
     }
-    if (low.contains('apple') || low.contains('icloud')) {
-      return const ['geosite-apple'];
+    if (low.contains('apple') && low.contains('cn')) {
+      return const ['geosite-apple-cn', 'geosite-apple@cn'];
     }
-    if (low.contains('microsoft') || low.contains('onedrive')) {
-      return const ['geosite-microsoft'];
+    if (low.contains('icloud')) {
+      return const ['geosite-icloud'];
     }
-    if (low.contains('steam') || low.contains('game')) {
+    if (low.contains('apple')) {
+      return const ['geosite-apple', 'geosite-icloud'];
+    }
+    if (low.contains('onedrive')) {
+      return const ['geosite-onedrive'];
+    }
+    if (low.contains('bing')) {
+      return const ['geosite-bing'];
+    }
+    if (low.contains('microsoft') && low.contains('cn')) {
+      return const ['geosite-microsoft@cn'];
+    }
+    if (low.contains('microsoft')) {
+      return const ['geosite-microsoft', 'geosite-onedrive', 'geosite-bing'];
+    }
+    if (low.contains('steamcn') || (low.contains('steam') && low.contains('cn'))) {
+      return const ['geosite-steam@cn'];
+    }
+    if (low.contains('gamedownload') || low.contains('game-download')) {
+      return const ['geosite-category-game-platforms-download'];
+    }
+    if (low.contains('steam')) {
       return const ['geosite-steam'];
+    }
+    if (low.contains('epic')) {
+      return const ['geosite-epicgames'];
+    }
+    if (low.contains('playstation') || low.contains('psn')) {
+      return const ['geosite-playstation'];
+    }
+    if (low.contains('nintendo')) {
+      return const ['geosite-nintendo'];
+    }
+    if (low.contains('xbox')) {
+      return const ['geosite-xbox'];
+    }
+    if (low.contains('blizzard')) {
+      return const ['geosite-blizzard'];
+    }
+    if (low.contains('ubisoft')) {
+      return const ['geosite-ubisoft'];
+    }
+    if (low.contains('riot')) {
+      return const ['geosite-riot'];
+    }
+    if (low.contains('game')) {
+      return const ['geosite-steam', 'geosite-category-games-!cn'];
+    }
+    if (low.contains('paypal')) {
+      return const ['geosite-paypal'];
+    }
+    if (low.contains('stripe')) {
+      return const ['geosite-stripe'];
+    }
+    if (low.contains('wise')) {
+      return const ['geosite-wise'];
+    }
+    if (low.contains('binance')) {
+      return const ['geosite-binance'];
+    }
+    if (low.contains('okx') || low.contains('okex')) {
+      return const ['geosite-okx'];
+    }
+    if (low.contains('crypto')) {
+      return const ['geosite-category-cryptocurrency'];
+    }
+    if (low.contains('amazon')) {
+      return const ['geosite-amazon'];
+    }
+    if (low.contains('speedtest')) {
+      return const ['geosite-speedtest'];
+    }
+    if (low == 'pt' || low.contains('tracker') || low.contains('torrent')) {
+      return const ['geosite-category-pt', 'geosite-category-public-tracker'];
     }
     if (low.contains('reject') ||
         low.contains('advertising') ||
@@ -623,10 +920,10 @@ class FullClashProfileCompiler {
         low == 'applications') {
       return const ['geosite-cn', 'geoip-cn'];
     }
-    if (low == 'proxy' ||
-        low == 'gfw' ||
-        low.contains('greatfire') ||
-        low.contains('tld-not-cn')) {
+    if (low == 'gfw' || low.contains('greatfire')) {
+      return const ['geosite-gfw', 'geosite-geolocation-!cn'];
+    }
+    if (low == 'proxy' || low.contains('tld-not-cn')) {
       return const ['geosite-geolocation-!cn'];
     }
     return const [];

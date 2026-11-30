@@ -1,0 +1,113 @@
+# Curated MetaCubeX/meta-rules-dat (sing branch) binary .srs manifest
+# Single source of truth for scripts/fetch_assets.ps1 and GitHub Actions workflows.
+# Format: <geo_type>/<name>  (maps to assets/rulesets/<geo_type>-<name>.srs)
+
+# 1. Core CN / Non-CN / Private / GFW
+geosite/cn
+geoip/cn
+geosite/geolocation-!cn
+geosite/gfw
+geosite/private
+geoip/private
+
+# 2. Ads & PT / BitTorrent Trackers
+geosite/category-ads-all
+geosite/category-pt
+geosite/category-public-tracker
+
+# 3. AI Services (Granular)
+geosite/openai
+geosite/anthropic
+geosite/google-gemini
+geosite/xai
+geosite/perplexity
+geosite/cursor
+geosite/apple-intelligence
+geosite/category-ai-!cn
+
+# 4. Messaging & Global Social Media
+geosite/telegram
+geoip/telegram
+geosite/discord
+geosite/twitter
+geoip/twitter
+geosite/reddit
+geosite/instagram
+geosite/facebook
+geoip/facebook
+geosite/whatsapp
+geosite/line
+geosite/category-social-media-!cn
+
+# 5. Global Streaming & ACG
+geosite/youtube
+geosite/netflix
+geoip/netflix
+geosite/disney
+geosite/hbo
+geosite/primevideo
+geosite/spotify
+geosite/twitch
+geosite/tiktok
+geosite/bahamut
+geosite/pixiv
+geosite/niconico
+
+# 6. Developer, Cloud & Scholar
+geosite/github
+geosite/gitlab
+geosite/docker
+geosite/jetbrains
+geosite/category-dev
+geosite/google@cn
+geosite/google
+geoip/google
+geosite/cloudflare
+geoip/cloudflare
+geosite/category-scholar-!cn
+geosite/category-scholar-cn
+
+# 7. Apple & Microsoft (CN vs Global Split)
+geosite/apple-cn
+geosite/apple@cn
+geosite/apple
+geosite/icloud
+geosite/microsoft@cn
+geosite/bing
+geosite/onedrive
+geosite/microsoft
+
+# 8. Gaming Platforms (Download CDN vs Community/Store Split)
+geosite/steam@cn
+geosite/category-game-platforms-download
+geosite/category-games@cn
+geosite/steam
+geosite/epicgames
+geosite/playstation
+geosite/nintendo
+geosite/xbox
+geosite/ea
+geosite/ubisoft
+geosite/blizzard
+geosite/riot
+geosite/category-games-!cn
+
+# 9. Finance, Crypto, E-Commerce & Speedtest
+geosite/paypal
+geosite/stripe
+geosite/wise
+geosite/category-cryptocurrency
+geosite/binance
+geosite/okx
+geosite/amazon
+geosite/speedtest
+
+# 10. Domestic Media & Tech Giants
+geosite/bilibili
+geosite/douyin
+geosite/tencent
+geosite/alibaba
+geosite/netease
+geosite/bytedance
+geosite/iqiyi
+geosite/youku

@@ -8,6 +8,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ToolsDir = Join-Path $RepoRoot "tools\sing-box"
 $RulesetDir = Join-Path $RepoRoot "assets\rulesets"
 $AndroidLibsDir = Join-Path $RepoRoot "android\app\libs"
+$ManifestPath = Join-Path $PSScriptRoot "rulesets_manifest.txt"
 
 New-Item -ItemType Directory -Force -Path $ToolsDir, $RulesetDir, $AndroidLibsDir | Out-Null
 
@@ -22,7 +23,7 @@ if ($proxyReg -and $proxyReg.ProxyEnable -eq 1 -and $proxyReg.ProxyServer) {
 
 function Download-File([string]$Url, [string]$Dest) {
   Write-Output "Downloading $Url -> $Dest"
-  & curl.exe -fL --retry 3 @proxyArgs -o $Dest $Url
+  & curl.exe -fL --retry 3 --connect-timeout 15 @proxyArgs -o $Dest $Url
   if ($LASTEXITCODE -ne 0) {
     throw "Download failed: $Url"
   }
@@ -45,39 +46,28 @@ if (-not (Test-Path $winExe)) {
 }
 & $winExe version
 
-Write-Output "=== 2. Fetching comprehensive curated MetaCubeX/meta-rules-dat (sing) binary .srs rule-sets ==="
+Write-Output "=== 2. Fetching comprehensive MetaCubeX/meta-rules-dat (sing) binary .srs rule-sets ==="
 $base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
-$rulesets = @{
-  "geosite-category-ads-all.srs" = "$base/geosite/category-ads-all.srs"
-  "geosite-category-ai-!cn.srs"  = "$base/geosite/category-ai-!cn.srs"
-  "geosite-openai.srs"           = "$base/geosite/openai.srs"
-  "geosite-anthropic.srs"        = "$base/geosite/anthropic.srs"
-  "geosite-telegram.srs"         = "$base/geosite/telegram.srs"
-  "geoip-telegram.srs"           = "$base/geoip/telegram.srs"
-  "geosite-youtube.srs"          = "$base/geosite/youtube.srs"
-  "geosite-netflix.srs"          = "$base/geosite/netflix.srs"
-  "geosite-disney.srs"           = "$base/geosite/disney.srs"
-  "geosite-spotify.srs"          = "$base/geosite/spotify.srs"
-  "geosite-tiktok.srs"           = "$base/geosite/tiktok.srs"
-  "geosite-github.srs"           = "$base/geosite/github.srs"
-  "geosite-google.srs"           = "$base/geosite/google.srs"
-  "geosite-microsoft.srs"        = "$base/geosite/microsoft.srs"
-  "geosite-apple.srs"            = "$base/geosite/apple.srs"
-  "geosite-steam.srs"            = "$base/geosite/steam.srs"
-  "geosite-bilibili.srs"         = "$base/geosite/bilibili.srs"
-  "geosite-cn.srs"               = "$base/geosite/cn.srs"
-  "geoip-cn.srs"                 = "$base/geoip/cn.srs"
-  "geosite-geolocation-!cn.srs"  = "$base/geosite/geolocation-!cn.srs"
-}
+$entries = Get-Content $ManifestPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") }
+Write-Output "Manifest entries: $($entries.Count)"
 
-foreach ($kv in $rulesets.GetEnumerator()) {
-  $dest = Join-Path $RulesetDir $kv.Key
-  if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 64) {
-    Download-File $kv.Value $dest
+$downloaded = 0
+$cached = 0
+foreach ($entry in $entries) {
+  $parts = $entry -split '/', 2
+  $geoType = $parts[0]
+  $name = $parts[1]
+  $fileName = "$geoType-$name.srs"
+  $url = "$base/$geoType/$name.srs"
+  $dest = Join-Path $RulesetDir $fileName
+  if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 32) {
+    Download-File $url $dest
+    $downloaded++
   } else {
-    Write-Output "Cached: $($kv.Key) ($([math]::Round((Get-Item $dest).Length/1KB, 1)) KB)"
+    $cached++
   }
 }
+Write-Output "Rulesets ready: $downloaded downloaded, $cached cached ($($entries.Count) total)"
 
 Write-Output "=== 3. Checking Android libbox.aar ==="
 $aarPath = Join-Path $AndroidLibsDir "libbox.aar"

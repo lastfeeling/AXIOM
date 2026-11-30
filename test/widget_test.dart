@@ -9,6 +9,7 @@ import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
+import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
 import 'package:mifan/main.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
@@ -131,9 +132,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(find.text('AI 大模型服务'), findsOneWidget);
-    expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
     expect(find.text('DNS 与嗅探'), findsOneWidget);
+    expect(find.text('在线更新规则库'), findsOneWidget);
+    final routingScroll = find
+        .descendant(
+          of: find.byType(RoutingDnsScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('广告与隐私追踪拦截'),
+      220,
+      scrollable: routingScroll,
+    );
+    expect(find.text('广告与隐私追踪拦截'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('AI 大模型服务'),
+      220,
+      scrollable: routingScroll,
+    );
+    expect(find.text('AI 大模型服务'), findsOneWidget);
 
     // 3. Return to 节点 -> open compact GroupPickerSheet -> switch to Full Profile ('机场完整配置')
     await tester.tap(find.text('节点'));
