@@ -1224,6 +1224,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       state.data.routing.copyWith(
         builtInPolicies: BuiltInRulePolicy.defaults(),
         adBlockEnabled: true,
+        clearFinalActionOverride: true,
+        clearFinalTargetNode: true,
       ),
     );
   }

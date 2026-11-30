@@ -304,6 +304,16 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     }
 
     final filteredPolicies = builtIns.where(matches).toList();
+    final showFinalFallback = routing.preset == RoutingPreset.bypassLanAndCn ||
+        routing.preset == RoutingPreset.gfwOnly;
+    final finalMatchesFilter = showFinalFallback &&
+        (_builtInActionFilter == null ||
+            routing.effectiveFinalAction == _builtInActionFilter) &&
+        (q.isEmpty ||
+            '漏网之鱼'.contains(q) ||
+            '兜底'.contains(q) ||
+            'final'.contains(q) ||
+            'match'.contains(q));
 
     return [
       Padding(
@@ -341,11 +351,6 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           },
         ),
       ),
-      if (routing.preset == RoutingPreset.bypassLanAndCn ||
-          routing.preset == RoutingPreset.gfwOnly) ...[
-        const SizedBox(height: 12),
-        _buildFinalFallbackCard(context, routing, nodesById),
-      ],
       const SizedBox(height: 18),
 
       // Built-in rules header + compact reset
@@ -416,7 +421,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       const SizedBox(height: 10),
 
       if (isFiltering) ...[
-        if (filteredPolicies.isEmpty)
+        if (filteredPolicies.isEmpty && !finalMatchesFilter)
           Material(
             color: MifanSurfaceLevel.card.colorOf(scheme),
             borderRadius: BorderRadius.circular(20),
@@ -430,24 +435,30 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
               ),
             ),
           )
-        else
-          SettingsSection(
-            children: [
-              for (final policy in filteredPolicies)
-                _BuiltInPolicyRow(
-                  policy: policy,
-                  targetNodeName: policy.targetNodeId != null
-                      ? nodesById[policy.targetNodeId]?.name
-                      : null,
-                  onToggle: (v) => notifier.updateBuiltInRulePolicy(
-                    policy.category,
-                    enabled: v,
+        else ...[
+          if (filteredPolicies.isNotEmpty)
+            SettingsSection(
+              children: [
+                for (final policy in filteredPolicies)
+                  _BuiltInPolicyRow(
+                    policy: policy,
+                    targetNodeName: policy.targetNodeId != null
+                        ? nodesById[policy.targetNodeId]?.name
+                        : null,
+                    onToggle: (v) => notifier.updateBuiltInRulePolicy(
+                      policy.category,
+                      enabled: v,
+                    ),
+                    onConfigureAction: () =>
+                        _showPolicyActionSheet(context, ref, policy),
                   ),
-                  onConfigureAction: () =>
-                      _showPolicyActionSheet(context, ref, policy),
-                ),
-            ],
-          ),
+              ],
+            ),
+          if (finalMatchesFilter) ...[
+            if (filteredPolicies.isNotEmpty) const SizedBox(height: 10),
+            _buildFinalFallbackCard(context, routing, nodesById),
+          ],
+        ],
       ] else ...[
         for (int gIdx = 0; gIdx < RuleCategoryGroup.values.length; gIdx++) ...[
           _RuleCategoryGroupCard(
@@ -465,6 +476,10 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           ),
           if (gIdx < RuleCategoryGroup.values.length - 1)
             const SizedBox(height: 10),
+        ],
+        if (showFinalFallback) ...[
+          const SizedBox(height: 10),
+          _buildFinalFallbackCard(context, routing, nodesById),
         ],
       ],
     ];
@@ -498,14 +513,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 52),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
                   SizedBox(
                     width: 24,
                     child: Icon(
                       Icons.alt_route_rounded,
-                      size: 21,
+                      size: 20,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
@@ -546,7 +561,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   Icon(
                     Icons.chevron_right_rounded,
                     size: 20,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
                   ),
                 ],
               ),

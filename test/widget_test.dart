@@ -1342,4 +1342,48 @@ rules:
     final allNodesAfter = container.read(appStateProvider).data.nodes;
     expect(allNodesAfter.map((n) => n.name), containsAll(['香港 A 原名', 'HK B 原名']));
   });
+
+  testWidgets('RoutingDnsScreen renders 漏网之鱼 at the bottom of 内置规则 and supports search filtering', (tester) async {
+    tester.view.physicalSize = const Size(430, 920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final snap = AppDataSnapshot.initial();
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(() => _TestAppStateNotifier(snap)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const RoutingDnsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // `漏网之鱼` is NOT sitting between `分流模式` and `内置规则`; it sits after the built-in groups.
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('漏网之鱼'), 300, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    final lastGroupY = tester.getTopLeft(find.text('金融与国内服务')).dy;
+    final finalCardY = tester.getTopLeft(find.text('漏网之鱼')).dy;
+    expect(finalCardY, greaterThan(lastGroupY));
+
+    // Searching `漏网` inside `搜索规则` surfaces `漏网之鱼` directly.
+    await tester.scrollUntilVisible(find.text('分流模式'), -400, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '漏网');
+    await tester.pumpAndSettle();
+    expect(find.text('漏网之鱼'), findsOneWidget);
+    expect(find.text('无匹配规则'), findsNothing);
+  });
 }
