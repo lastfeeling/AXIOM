@@ -12,6 +12,7 @@ import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/compact_search_field.dart';
 import '../../ui/icons/service_brand_icons.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
@@ -211,7 +212,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           ),
         ),
       ),
-      _CompactSearchField(
+      CompactSearchField(
         hintText: '搜索规则',
         value: _ruleSearchQuery,
         onChanged: (v) => setState(() => _ruleSearchQuery = v),
@@ -223,14 +224,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            _FilterPill(
+            CompactFilterPill(
               label: '全部 (${structure.rules.length})',
               selected: _ruleTargetFilter == 'ALL',
               onTap: () => setState(() => _ruleTargetFilter = 'ALL'),
             ),
             const SizedBox(width: 6),
             for (final entry in topTargets.take(10)) ...[
-              _FilterPill(
+              CompactFilterPill(
                 label: '${entry.key} (${entry.value})',
                 selected: _ruleTargetFilter == entry.key,
                 onTap: () => setState(() => _ruleTargetFilter = entry.key),
@@ -341,13 +342,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           selected: {routing.preset},
           onSelectionChanged: (s) {
             HapticFeedback.selectionClick();
-            notifier.updateRouting(
-              routing.copyWith(
-                preset: s.first,
-                clearFinalActionOverride: true,
-                clearFinalTargetNode: true,
-              ),
-            );
+            notifier.setRoutingPreset(s.first);
           },
         ),
       ),
@@ -386,7 +381,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           ],
         ),
       ),
-      _CompactSearchField(
+      CompactSearchField(
         hintText: '搜索规则',
         value: _builtInSearchQuery,
         onChanged: (v) => setState(() => _builtInSearchQuery = v),
@@ -398,14 +393,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            _FilterPill(
+            CompactFilterPill(
               label: '全部',
               selected: _builtInActionFilter == null,
               onTap: () => setState(() => _builtInActionFilter = null),
             ),
             const SizedBox(width: 6),
             for (final action in RuleActionType.values) ...[
-              _FilterPill(
+              CompactFilterPill(
                 label: action.displayName,
                 selected: _builtInActionFilter == action,
                 onTap: () => setState(() {
@@ -676,20 +671,23 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: () {
-                        notifier.updateRouting(
-                          routing.copyWith(
-                            finalActionOverride: selectedAction,
-                            finalTargetNodeId:
-                                selectedAction == RuleActionType.specificNode
-                                    ? targetNodeId
-                                    : null,
-                            clearFinalTargetNode:
-                                selectedAction != RuleActionType.specificNode,
-                          ),
-                        );
-                        Navigator.pop(ctx);
-                      },
+                      onPressed: selectedAction == RuleActionType.specificNode &&
+                              targetNodeId == null
+                          ? null
+                          : () {
+                              notifier.updateRouting(
+                                routing.copyWith(
+                                  finalActionOverride: selectedAction,
+                                  finalTargetNodeId: selectedAction ==
+                                          RuleActionType.specificNode
+                                      ? targetNodeId
+                                      : null,
+                                  clearFinalTargetNode: selectedAction !=
+                                      RuleActionType.specificNode,
+                                ),
+                              );
+                              Navigator.pop(ctx);
+                            },
                       child: const Text('应用'),
                     ),
                   ),
@@ -861,19 +859,22 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: () {
-                        notifier.updateBuiltInRulePolicy(
-                          policy.category,
-                          action: selectedAction,
-                          targetNodeId:
-                              selectedAction == RuleActionType.specificNode
-                                  ? targetNodeId
-                                  : null,
-                          clearTargetNode:
-                              selectedAction != RuleActionType.specificNode,
-                        );
-                        Navigator.pop(ctx);
-                      },
+                      onPressed: selectedAction == RuleActionType.specificNode &&
+                              targetNodeId == null
+                          ? null
+                          : () {
+                              notifier.updateBuiltInRulePolicy(
+                                policy.category,
+                                action: selectedAction,
+                                targetNodeId: selectedAction ==
+                                        RuleActionType.specificNode
+                                    ? targetNodeId
+                                    : null,
+                                clearTargetNode: selectedAction !=
+                                    RuleActionType.specificNode,
+                              );
+                              Navigator.pop(ctx);
+                            },
                       child: const Text('应用'),
                     ),
                   ),
@@ -1180,7 +1181,10 @@ class CustomRulesScreen extends ConsumerWidget {
                     decoration: const InputDecoration(labelText: '类型'),
                     items: [
                       for (final t in RuleMatchType.values)
-                        DropdownMenuItem(value: t, child: Text(t.displayName)),
+                        if (Platform.isAndroid
+                            ? t != RuleMatchType.processName
+                            : t != RuleMatchType.packageName)
+                          DropdownMenuItem(value: t, child: Text(t.displayName)),
                     ],
                     onChanged: (v) {
                       if (v != null) setLocal(() => matchType = v);
@@ -1248,7 +1252,10 @@ class CustomRulesScreen extends ConsumerWidget {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: action == RuleActionType.specificNode &&
+                      targetNodeId == null
+                  ? null
+                  : () => Navigator.pop(ctx, true),
               child: const Text('添加'),
             ),
           ],
@@ -1447,7 +1454,10 @@ class CustomRulesScreen extends ConsumerWidget {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: action == RuleActionType.specificNode &&
+                      targetNodeId == null
+                  ? null
+                  : () => Navigator.pop(ctx, true),
               child: const Text('添加'),
             ),
           ],
@@ -1626,130 +1636,9 @@ class DnsAdvancedScreen extends ConsumerWidget {
 }
 
 // =============================================================================
-// Unified Minimalist Primitives & Rows
+// FlClash-unified collapsible group card matching [SettingsSection] exact metrics.
 // =============================================================================
 
-class _CompactSearchField extends StatefulWidget {
-  const _CompactSearchField({
-    required this.hintText,
-    required this.value,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final String hintText;
-  final String value;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  @override
-  State<_CompactSearchField> createState() => _CompactSearchFieldState();
-}
-
-class _CompactSearchFieldState extends State<_CompactSearchField> {
-  late final TextEditingController _ctrl =
-      TextEditingController(text: widget.value);
-
-  @override
-  void didUpdateWidget(covariant _CompactSearchField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.value != _ctrl.text) {
-      _ctrl.text = widget.value;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: MifanSurfaceLevel.card.colorOf(scheme),
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: TextField(
-        controller: _ctrl,
-        onChanged: widget.onChanged,
-        style: const TextStyle(fontSize: 14),
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          filled: false,
-          isDense: true,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          prefixIcon: Icon(
-            Icons.search_rounded,
-            size: 19,
-            color: scheme.onSurfaceVariant,
-          ),
-          prefixIconConstraints:
-              const BoxConstraints(minWidth: 42, minHeight: 38),
-          hintText: widget.hintText,
-          hintStyle: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
-          suffixIcon: widget.value.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.close_rounded, size: 17),
-                  onPressed: () {
-                    _ctrl.clear();
-                    widget.onClear();
-                  },
-                )
-              : null,
-        ),
-      ),
-    );
-  }
-}
-
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final bg = selected
-        ? scheme.primary
-        : MifanSurfaceLevel.card.colorOf(scheme);
-    final fg = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: fg,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// FlClash-unified collapsible group card matching [SettingsSection] exact metrics.
 class _RuleCategoryGroupCard extends StatefulWidget {
   const _RuleCategoryGroupCard({
     required this.group,

@@ -57,6 +57,9 @@ class MainActivity : FlutterActivity() {
         private const val EVENT_CHANNEL = "app.mifan.client/vpn_status"
         private const val VPN_PERMISSION_REQUEST_CODE = 2401
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 2402
+        private const val EXPORT_BACKUP_REQUEST_CODE = 2403
+        private const val IMPORT_BACKUP_REQUEST_CODE = 2404
+        private val SUPPORTED_DEEP_LINK_SCHEMES = setOf("clash", "clashmeta", "sing-box", "axiom")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -65,13 +68,41 @@ class MainActivity : FlutterActivity() {
     private var eventSink: EventChannel.EventSink? = null
     private var pendingStartArgs: Map<String, Any?>? = null
     private var pendingStartResult: MethodChannel.Result? = null
+    private var pendingDeepLink: String? = null
+    private var pendingExportContent: String? = null
+    private var pendingExportResult: MethodChannel.Result? = null
+    private var pendingImportResult: MethodChannel.Result? = null
 
     @Volatile
     private var ephemeralTestServer: CommandServer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractSupportedDeepLink(intent)?.let { pendingDeepLink = it }
         ensureNotificationPermission()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSupportedDeepLink(intent)?.let { link ->
+            val sink = eventSink
+            if (sink != null) {
+                mainHandler.post {
+                    sink.success(mapOf("state" to "deep_link", "message" to link))
+                }
+            } else {
+                pendingDeepLink = link
+            }
+        }
+    }
+
+    private fun extractSupportedDeepLink(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val uri = intent.data ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (!SUPPORTED_DEEP_LINK_SCHEMES.contains(scheme)) return null
+        return intent.dataString
     }
 
     private fun ensureNotificationPermission() {
@@ -147,6 +178,37 @@ class MainActivity : FlutterActivity() {
                     "getInstalledApps" -> {
                         val includeSystem = call.argument<Boolean>("includeSystemApps") ?: true
                         queryInstalledAppsAsync(includeSystem, result)
+                    }
+                    "consumeInitialDeepLink" -> {
+                        val link = pendingDeepLink
+                        pendingDeepLink = null
+                        result.success(link)
+                    }
+                    "exportBackupFile" -> {
+                        val suggestedName = call.argument<String>("suggestedName") ?: "axiom_backup.json"
+                        val content = call.argument<String>("content") ?: ""
+                        pendingExportContent = content
+                        pendingExportResult = result
+                        val createIntent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, suggestedName)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(createIntent, EXPORT_BACKUP_REQUEST_CODE)
+                    }
+                    "importBackupFile" -> {
+                        pendingImportResult = result
+                        val openIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("application/json", "text/plain", "application/octet-stream")
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(openIntent, IMPORT_BACKUP_REQUEST_CODE)
                     }
                     else -> result.notImplemented()
                 }
@@ -418,6 +480,51 @@ class MainActivity : FlutterActivity() {
                 launchVpnService(args, res)
             } else {
                 res.success(mapOf("ok" to false, "message" to "用户取消了 Android VPN 授权"))
+            }
+            return
+        }
+        if (requestCode == EXPORT_BACKUP_REQUEST_CODE) {
+            val content = pendingExportContent
+            val res = pendingExportResult
+            pendingExportContent = null
+            pendingExportResult = null
+            if (res == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null || content == null) {
+                res.success(false)
+                return
+            }
+            ioExecutor.execute {
+                val ok = try {
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } != null
+                } catch (_: Throwable) {
+                    false
+                }
+                mainHandler.post { res.success(ok) }
+            }
+            return
+        }
+        if (requestCode == IMPORT_BACKUP_REQUEST_CODE) {
+            val res = pendingImportResult
+            pendingImportResult = null
+            if (res == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                res.success(null)
+                return
+            }
+            ioExecutor.execute {
+                val text = try {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        input.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+                mainHandler.post { res.success(text) }
             }
         }
     }

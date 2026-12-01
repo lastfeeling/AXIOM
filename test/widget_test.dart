@@ -7,11 +7,13 @@ import 'package:mifan/app/providers.dart';
 import 'package:mifan/app/theme.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
+import 'package:mifan/core/parser/deep_link_parser.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/features/dashboard/dashboard_screen.dart';
 import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
+import 'package:mifan/features/settings/settings_subscreens.dart';
 import 'package:mifan/features/subscriptions/subscriptions_screen.dart';
 import 'package:mifan/main.dart';
 import 'package:mifan/models/app_settings.dart';
@@ -1451,6 +1453,171 @@ rules:
       Theme.of(ctx).colorScheme.primary,
       isNot(const Color(kDefaultPrimaryColorValue)),
     );
+  });
+
+  test('Cross-group finalTargetNodeId compiles target outbound & detour, and DeepLinkParser parses & redacts tokens', () {
+    const activeHk = ProxyNode(
+      id: 'hk_main',
+      groupId: 'grp_a',
+      name: '香港主力',
+      protocol: ProxyProtocol.vless,
+      server: 'hk.example.com',
+      port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+    );
+    const otherGroupRelay = ProxyNode(
+      id: 'sg_relay',
+      groupId: 'grp_b',
+      name: '新加坡中转',
+      protocol: ProxyProtocol.trojan,
+      server: 'sg.example.com',
+      port: 443,
+      password: 'pw',
+    );
+    const otherGroupFinal = ProxyNode(
+      id: 'us_home',
+      groupId: 'grp_b',
+      name: '美国家宽',
+      protocol: ProxyProtocol.shadowsocks,
+      server: 'us.example.com',
+      port: 8388,
+      method: 'aes-256-gcm',
+      password: 'pw',
+      detourNodeId: 'sg_relay',
+    );
+
+    final compiled = SingBoxConfigCompiler.compileNodeMode(
+      activeNode: activeHk,
+      allNodes: const [activeHk, otherGroupRelay, otherGroupFinal],
+      groupNodes: const [activeHk], // only grp_a in current group!
+      routing: const RoutingAndDnsConfig(
+        preset: RoutingPreset.bypassLanAndCn,
+        finalActionOverride: RuleActionType.specificNode,
+        finalTargetNodeId: 'us_home',
+      ),
+      settings: const AppSettings(),
+      rulesetPaths: const RulesetPaths(
+        pathsByTag: <String, String>{},
+        cacheDbPath: 'cache.db',
+      ),
+      clashSecret: 'sec',
+      includeTun: false,
+      isAndroid: false,
+    );
+
+    final finalTag = (compiled.configMap['route'] as Map)['final'] as String;
+    final outboundTags = (compiled.configMap['outbounds'] as List)
+        .map((o) => (o as Map)['tag'] as String)
+        .toSet();
+    expect(finalTag, contains('us_home'));
+    expect(outboundTags, contains(finalTag));
+    expect(outboundTags.any((t) => t.contains('sg_relay')), isTrue);
+
+    // Deep-link parsing (clash://, double-encoded URL, sing-box://#fragment) & URL token redaction
+    final clashLink = SubscriptionDeepLinkParser.parse(
+      'clash://install-config?url=https%253A%252F%252Fsub.example.com%252Fapi%253Ftoken%253Dsecret123&name=%E4%B8%BB%E5%8A%9B%E6%9C%BA%E5%9C%BA',
+    );
+    expect(clashLink, isNotNull);
+    expect(clashLink!.subscriptionUrl, 'https://sub.example.com/api?token=secret123');
+    expect(clashLink.name, '主力机场');
+
+    final sbLink = SubscriptionDeepLinkParser.parse(
+      'sing-box://import-remote-profile?url=https%3A%2F%2Fsb.example.org%2Fprofile#%E5%A4%87%E7%94%A8',
+    );
+    expect(sbLink, isNotNull);
+    expect(sbLink!.subscriptionUrl, 'https://sb.example.org/profile');
+    expect(sbLink.name, '备用');
+
+    final redacted = SubscriptionDeepLinkParser.sanitizeErrorText(
+      'HttpException: 失败, uri = https://sub.example.com/v1/subscribe?token=SUPER_SECRET_TOKEN',
+    );
+    expect(redacted, isNot(contains('SUPER_SECRET_TOKEN')));
+    expect(redacted, contains('https://sub.example.com/***'));
+  });
+
+  testWidgets('DesktopSettingsScreen toggles hotkey & updates trigger key, BackupRestoreScreen exposes JSON file backup, and CoreSettingsScreen hides Xray/Mihomo', (tester) async {
+    tester.view.physicalSize = const Size(960, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(_TestAppStateNotifier.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 1. CoreSettingsScreen shows sing-box & 日志等级, hides broken Xray / Mihomo
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const CoreSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('sing-box'), findsOneWidget);
+    expect(find.text('日志等级'), findsOneWidget);
+    expect(find.text('Xray-core'), findsNothing);
+    expect(find.text('Mihomo'), findsNothing);
+
+    // 2. BackupRestoreScreen exposes `.json` file export/import + clipboard
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const BackupRestoreScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('导出备份文件'), findsOneWidget);
+    expect(find.text('从文件恢复'), findsOneWidget);
+    expect(find.text('导出到剪贴板'), findsOneWidget);
+
+    // 3. DesktopSettingsScreen allows disabling or changing Ctrl+Alt+A shortcut
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const DesktopSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('全局快捷键'), findsOneWidget);
+    expect(find.text('触发按键'), findsOneWidget);
+    expect(find.text('Ctrl+Alt+A'), findsOneWidget);
+
+    await tester.tap(find.text('触发按键'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ctrl+Shift+A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final updated = container.read(appStateProvider).data.settings;
+    expect(updated.hotkeyLabel, 'Ctrl+Shift+A');
+    expect(updated.hotkeyModifiers, kWinModCtrl | kWinModShift);
+    expect(updated.hotkeyVk, 0x41);
+
+    // Roundtrip JSON persistence for hotkey fields
+    final roundtrip = AppSettings.fromJson(updated.toJson());
+    expect(roundtrip.hotkeyLabel, 'Ctrl+Shift+A');
+    expect(roundtrip.hotkeyModifiers, kWinModCtrl | kWinModShift);
+
+    // Toggle hotkey off -> hides `触发按键`
+    await tester.tap(find.text('全局快捷键'));
+    await tester.pumpAndSettle();
+    expect(container.read(appStateProvider).data.settings.hotkeyEnabled, isFalse);
+    expect(find.text('触发按键'), findsNothing);
   });
 }
 

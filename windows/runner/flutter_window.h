@@ -5,6 +5,7 @@
 #include <flutter/flutter_view_controller.h>
 
 #include <memory>
+#include <string>
 
 #include "desktop_bridge.h"
 #include "win32_window.h"
@@ -12,7 +13,8 @@
 class FlutterWindow : public Win32Window {
  public:
   FlutterWindow(const flutter::DartProject& project,
-                bool auto_connect_requested);
+                bool auto_connect_requested,
+                const std::string& initial_deep_link);
   virtual ~FlutterWindow();
 
  protected:
@@ -24,6 +26,7 @@ class FlutterWindow : public Win32Window {
  private:
   flutter::DartProject project_;
   bool auto_connect_requested_ = false;
+  std::string initial_deep_link_;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<DesktopBridge> desktop_bridge_;
 };

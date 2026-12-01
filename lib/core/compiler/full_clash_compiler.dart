@@ -155,13 +155,17 @@ class FullClashProfileCompiler {
         if (members.isEmpty) continue;
 
         if (type == 'url-test' || type == 'fallback' || type == 'load-balance') {
+          final parsedInterval =
+              num.tryParse('${g['interval'] ?? ''}')?.toInt() ?? 300;
+          final parsedTolerance =
+              num.tryParse('${g['tolerance'] ?? ''}')?.toInt() ?? 50;
           groupOutbounds.add({
             'type': 'urltest',
             'tag': name,
             'outbounds': members,
             'url': g['url']?.toString() ?? settings.urlTestUrl,
-            'interval': '${(g['interval'] as num?)?.toInt() ?? 300}s',
-            'tolerance': (g['tolerance'] as num?)?.toInt() ?? 50,
+            'interval': '${parsedInterval.clamp(60, 86400)}s',
+            'tolerance': parsedTolerance.clamp(1, 5000),
           });
         } else {
           final rawOverride = selectedGroupOverrides[name];
@@ -273,6 +277,7 @@ class FullClashProfileCompiler {
         routeRules.add(ruleMap);
       }
     }
+    final preProfileRuleCount = routeRules.length;
 
     // Parse native Clash YAML `rule-providers` that already expose direct `.srs` binary URLs
     final clashSrsProviderUrls = <String, String>{};
@@ -512,31 +517,25 @@ class FullClashProfileCompiler {
     }
 
     // Guarantee Telegram connectivity even if the Clash profile used custom unmapped RULE-SETs
-    // or omitted Telegram IPv6 CIDRs!
+    // or omitted Telegram IPv6 CIDRs (placed right after user override rules so user rules win)!
     if (!hasExplicitTelegramRule) {
-      routeRules.insert(
-        routeRules.length > 3 ? 3 : routeRules.length,
+      final insertBase = preProfileRuleCount.clamp(0, routeRules.length);
+      final tgFallback = <Map<String, dynamic>>[
         {
           'ip_cidr': SingBoxConfigCompiler.telegramCidrs,
           'outbound': telegramGroupTag,
         },
-      );
-      routeRules.insert(
-        routeRules.length > 4 ? 4 : routeRules.length,
         {
           'domain_suffix': SingBoxConfigCompiler.telegramDomains,
           'outbound': telegramGroupTag,
         },
-      );
-      if (isAndroid) {
-        routeRules.insert(
-          routeRules.length > 5 ? 5 : routeRules.length,
+        if (isAndroid)
           {
             'package_name': SingBoxConfigCompiler.telegramAndroidPackages,
             'outbound': telegramGroupTag,
           },
-        );
-      }
+      ];
+      routeRules.insertAll(insertBase, tgFallback);
     } else if (isAndroid) {
       // Even when IPv4 CIDRs were present in the Clash YAML, many older Clash YAMLs omit
       // Telegram IPv6 CIDRs (`2001:b28:f23f::/48`, `2001:67c:4e8::/48`); ensure they never hit DIRECT!
@@ -612,20 +611,17 @@ class FullClashProfileCompiler {
           if (useAndroidLocalDirect)
             {'tag': 'dns_direct', 'type': 'local'}
           else
-            {
-              'tag': 'dns_direct',
-              'type': 'udp',
-              'server': routing.directDnsServer,
-              'server_port': 53,
-            },
-          {
-            'tag': 'dns_remote',
-            'type': 'https',
-            'server': routing.remoteDnsServer.startsWith('https://')
-                ? (Uri.tryParse(routing.remoteDnsServer)?.host ?? '1.1.1.1')
-                : routing.remoteDnsServer,
-            'detour': primaryTag,
-          },
+            SingBoxConfigCompiler.buildDnsServerEntry(
+              tag: 'dns_direct',
+              endpoint: routing.directDnsServer,
+              detour: null,
+            ),
+          SingBoxConfigCompiler.buildDnsServerEntry(
+            tag: 'dns_remote',
+            endpoint: routing.remoteDnsServer,
+            detour: primaryTag,
+            preferHttps: true,
+          ),
           if (routing.dnsMode == DnsMode.fakeIp)
             {
               'tag': 'dns_fakeip',

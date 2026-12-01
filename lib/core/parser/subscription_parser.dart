@@ -150,7 +150,7 @@ class SubscriptionParser {
       req.headers.set(HttpHeaders.acceptHeader, '*/*');
       final res = await req.close().timeout(timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('订阅拉取失败：HTTP ${res.statusCode}', uri: uri);
+        throw HttpException('订阅拉取失败：HTTP ${res.statusCode} (${uri.host})');
       }
 
       const int maxBytes = 25 * 1024 * 1024; // 25 MB safety cap

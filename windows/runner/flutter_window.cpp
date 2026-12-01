@@ -5,8 +5,11 @@
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
-                             bool auto_connect_requested)
-    : project_(project), auto_connect_requested_(auto_connect_requested) {}
+                             bool auto_connect_requested,
+                             const std::string& initial_deep_link)
+    : project_(project),
+      auto_connect_requested_(auto_connect_requested),
+      initial_deep_link_(initial_deep_link) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -26,7 +29,7 @@ bool FlutterWindow::OnCreate() {
 
   desktop_bridge_ = std::make_unique<DesktopBridge>(
       GetHandle(), flutter_controller_->engine()->messenger(),
-      auto_connect_requested_);
+      auto_connect_requested_, initial_deep_link_);
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

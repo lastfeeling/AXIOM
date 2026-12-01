@@ -1,12 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
+import '../../ui/compact_search_field.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
 class PerAppProxyScreen extends ConsumerStatefulWidget {
@@ -51,15 +51,18 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final scheme = Theme.of(context).colorScheme;
     final perApp = ui.data.routing.perAppConfig;
     final selectedSet = perApp.packages.toSet();
 
     final filtered = _apps.where((app) {
-      if (!_showSystemApps && app.isSystemApp && !selectedSet.contains(app.packageName)) {
+      if (!_showSystemApps &&
+          app.isSystemApp &&
+          !selectedSet.contains(app.packageName)) {
         return false;
       }
       if (_query.trim().isEmpty) return true;
-      final q = _query.toLowerCase();
+      final q = _query.trim().toLowerCase();
       return app.label.toLowerCase().contains(q) ||
           app.packageName.toLowerCase().contains(q);
     }).toList()
@@ -70,124 +73,231 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
         return a.label.toLowerCase().compareTo(b.label.toLowerCase());
       });
 
-    final liquidGlass = ui.data.settings.liquidGlassEnabled;
+    void togglePackage(String pkg, bool enabled) {
+      final next = {...selectedSet};
+      if (enabled) {
+        next.add(pkg);
+      } else {
+        next.remove(pkg);
+      }
+      notifier.updateRouting(
+        ui.data.routing.copyWith(
+          perAppConfig: perApp.copyWith(packages: next.toList()),
+        ),
+      );
+    }
 
     return LiquidGlassBackdrop(
-      enabled: liquidGlass,
+      enabled: ui.data.settings.liquidGlassEnabled,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-        title: const Text('分应用代理 (Per-App)'),
-        actions: [
-          if (selectedSet.isNotEmpty)
-            TextButton(
-              onPressed: () => notifier.updateRouting(
-                ui.data.routing.copyWith(
-                  perAppConfig: perApp.copyWith(packages: const []),
-                ),
-              ),
-              child: const Text('清空已选'),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-            child: Column(
-              children: [
-                SegmentedButton<PerAppProxyMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: PerAppProxyMode.off,
-                      label: Text('关闭'),
-                    ),
-                    ButtonSegment(
-                      value: PerAppProxyMode.allowSelected,
-                      label: Text('白名单代理'),
-                    ),
-                    ButtonSegment(
-                      value: PerAppProxyMode.bypassSelected,
-                      label: Text('黑名单绕过'),
-                    ),
-                  ],
-                  selected: {perApp.mode},
-                  onSelectionChanged: (s) => notifier.updateRouting(
-                    ui.data.routing.copyWith(
-                      perAppConfig: perApp.copyWith(mode: s.first),
-                    ),
+          title: const Text('分应用代理'),
+          actions: [
+            if (selectedSet.isNotEmpty)
+              TextButton(
+                onPressed: () => notifier.updateRouting(
+                  ui.data.routing.copyWith(
+                    perAppConfig: perApp.copyWith(packages: const []),
                   ),
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.search_rounded),
-                          hintText: '搜索应用名或包名...',
-                          isDense: true,
+                child: const Text('清空'),
+              ),
+          ],
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<PerAppProxyMode>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: PerAppProxyMode.off,
+                              label: Text('关闭'),
+                            ),
+                            ButtonSegment(
+                              value: PerAppProxyMode.allowSelected,
+                              label: Text('仅代理'),
+                            ),
+                            ButtonSegment(
+                              value: PerAppProxyMode.bypassSelected,
+                              label: Text('绕过'),
+                            ),
+                          ],
+                          selected: {perApp.mode},
+                          onSelectionChanged: (s) => notifier.updateRouting(
+                            ui.data.routing.copyWith(
+                              perAppConfig: perApp.copyWith(mode: s.first),
+                            ),
+                          ),
                         ),
-                        onChanged: (v) => setState(() => _query = v),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilterChip(
-                      label: const Text('系统应用'),
-                      selected: _showSystemApps,
-                      onSelected: (v) => setState(() => _showSystemApps = v),
-                    ),
-                  ],
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CompactSearchField(
+                              hintText: '搜索应用',
+                              value: _query,
+                              onChanged: (v) => setState(() => _query = v),
+                              onClear: () => setState(() => _query = ''),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 36,
+                            child: CompactFilterPill(
+                              label: '系统应用',
+                              selected: _showSystemApps,
+                              onTap: () => setState(
+                                () => _showSystemApps = !_showSystemApps,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                '无匹配应用',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                              child: Material(
+                                color: MifanSurfaceLevel.card.colorOf(scheme),
+                                borderRadius: BorderRadius.circular(20),
+                                clipBehavior: Clip.antiAlias,
+                                child: ListView.separated(
+                                  itemCount: filtered.length,
+                                  separatorBuilder: (_, _) => Divider(
+                                    height: 0.6,
+                                    thickness: 0.6,
+                                    indent: 58,
+                                    endIndent: 16,
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.08),
+                                  ),
+                                  itemBuilder: (context, idx) {
+                                    final app = filtered[idx];
+                                    final checked =
+                                        selectedSet.contains(app.packageName);
+                                    return InkWell(
+                                      onTap: () => togglePackage(
+                                        app.packageName,
+                                        !checked,
+                                      ),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 54,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            16,
+                                            8,
+                                            10,
+                                            8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: app.iconBytes != null
+                                                    ? Image.memory(
+                                                        app.iconBytes!,
+                                                        width: 30,
+                                                        height: 30,
+                                                      )
+                                                    : Container(
+                                                        width: 30,
+                                                        height: 30,
+                                                        color: MifanSurfaceLevel
+                                                            .block
+                                                            .colorOf(scheme),
+                                                        child: Icon(
+                                                          Icons.apps_rounded,
+                                                          size: 18,
+                                                          color: scheme
+                                                              .onSurfaceVariant,
+                                                        ),
+                                                      ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      app.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 14.5,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      app.packageName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: scheme
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Transform.scale(
+                                                scale: 0.82,
+                                                child: Switch(
+                                                  value: checked,
+                                                  onChanged: (v) =>
+                                                      togglePackage(
+                                                    app.packageName,
+                                                    v,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: !Platform.isAndroid
-                ? const Center(
-                    child: Text('分应用代理列表仅在 Android 手机端读取已安装应用；桌面端请使用分流页面的“桌面进程名 (.exe)”规则'),
-                  )
-                : _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : ListView.builder(
-                        itemCount: filtered.length,
-                        itemBuilder: (context, idx) {
-                          final app = filtered[idx];
-                          final checked = selectedSet.contains(app.packageName);
-                          return CheckboxListTile(
-                            value: checked,
-                            secondary: app.iconBytes != null
-                                ? Image.memory(
-                                    app.iconBytes!,
-                                    width: 36,
-                                    height: 36,
-                                  )
-                                : const Icon(Icons.android_rounded),
-                            title: Text(app.label),
-                            subtitle: Text(
-                              app.packageName,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            onChanged: (v) {
-                              final next = {...selectedSet};
-                              if (v == true) {
-                                next.add(app.packageName);
-                              } else {
-                                next.remove(app.packageName);
-                              }
-                              notifier.updateRouting(
-                                ui.data.routing.copyWith(
-                                  perAppConfig:
-                                      perApp.copyWith(packages: next.toList()),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-          ),
-        ],
-      ),
+        ),
       ),
     );
   }

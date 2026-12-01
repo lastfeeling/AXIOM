@@ -142,6 +142,12 @@ enum LiquidGlassMode {
 /// Curated iOS / FlClash default accent swatches.
 const int kDefaultPrimaryColorValue = 0xFF007AFF;
 const int kDefaultMixedPort = 10808;
+const int kWinModAlt = 0x0001;
+const int kWinModCtrl = 0x0002;
+const int kWinModShift = 0x0004;
+const int kDefaultHotkeyModifiers = kWinModCtrl | kWinModAlt;
+const int kDefaultHotkeyVk = 0x41; // 'A'
+const String kDefaultHotkeyLabel = 'Ctrl+Alt+A';
 const List<int> kDefaultPrimaryColors = <int>[
   0xFF007AFF, // Classic Blue
   0xFFCB30E0, // Orchid Purple
@@ -179,6 +185,10 @@ class AppSettings {
     this.textScaleFactor = 1.0,
     bool? liquidGlassEnabled,
     this.closeToTray = true,
+    this.hotkeyEnabled = true,
+    this.hotkeyModifiers = kDefaultHotkeyModifiers,
+    this.hotkeyVk = kDefaultHotkeyVk,
+    this.hotkeyLabel = kDefaultHotkeyLabel,
     this.updateSubOnlyWhenConnected = false,
     this.autoUpdateSubscriptions = false,
     this.autoUpdateIntervalHours = 24,
@@ -211,6 +221,10 @@ class AppSettings {
   final double textScaleFactor;
   final bool? _legacyLiquidGlassOverride;
   final bool closeToTray;
+  final bool hotkeyEnabled;
+  final int hotkeyModifiers;
+  final int hotkeyVk;
+  final String hotkeyLabel;
   final bool updateSubOnlyWhenConnected;
   final bool autoUpdateSubscriptions;
   final int autoUpdateIntervalHours;
@@ -260,6 +274,10 @@ class AppSettings {
     double? textScaleFactor,
     bool? liquidGlassEnabled,
     bool? closeToTray,
+    bool? hotkeyEnabled,
+    int? hotkeyModifiers,
+    int? hotkeyVk,
+    String? hotkeyLabel,
     bool? updateSubOnlyWhenConnected,
     bool? autoUpdateSubscriptions,
     int? autoUpdateIntervalHours,
@@ -308,6 +326,10 @@ class AppSettings {
           .clamp(0.8, 1.4)
           .toDouble(),
       closeToTray: closeToTray ?? this.closeToTray,
+      hotkeyEnabled: hotkeyEnabled ?? this.hotkeyEnabled,
+      hotkeyModifiers: hotkeyModifiers ?? this.hotkeyModifiers,
+      hotkeyVk: hotkeyVk ?? this.hotkeyVk,
+      hotkeyLabel: hotkeyLabel ?? this.hotkeyLabel,
       updateSubOnlyWhenConnected:
           updateSubOnlyWhenConnected ?? this.updateSubOnlyWhenConnected,
       autoUpdateSubscriptions:
@@ -346,6 +368,10 @@ class AppSettings {
         'customTextScaleEnabled': customTextScaleEnabled,
         'textScaleFactor': textScaleFactor,
         'closeToTray': closeToTray,
+        'hotkeyEnabled': hotkeyEnabled,
+        'hotkeyModifiers': hotkeyModifiers,
+        'hotkeyVk': hotkeyVk,
+        'hotkeyLabel': hotkeyLabel,
         'updateSubOnlyWhenConnected': updateSubOnlyWhenConnected,
         'autoUpdateSubscriptions': autoUpdateSubscriptions,
         'autoUpdateIntervalHours': autoUpdateIntervalHours,
@@ -404,6 +430,14 @@ class AppSettings {
           .clamp(0.8, 1.4)
           .toDouble(),
       closeToTray: json['closeToTray'] != false,
+      hotkeyEnabled: json['hotkeyEnabled'] != false,
+      hotkeyModifiers:
+          (json['hotkeyModifiers'] as num?)?.toInt() ?? kDefaultHotkeyModifiers,
+      hotkeyVk: (json['hotkeyVk'] as num?)?.toInt() ?? kDefaultHotkeyVk,
+      hotkeyLabel:
+          (json['hotkeyLabel']?.toString().trim().isNotEmpty == true)
+              ? json['hotkeyLabel']!.toString().trim()
+              : kDefaultHotkeyLabel,
       updateSubOnlyWhenConnected: json['updateSubOnlyWhenConnected'] == true,
       autoUpdateSubscriptions: json['autoUpdateSubscriptions'] == true,
       autoUpdateIntervalHours:

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,9 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app/adaptive_shell.dart';
 import 'app/providers.dart';
 import 'app/theme.dart';
-import 'core/adapter/windows_desktop_bridge.dart';
 import 'core/storage/app_repository.dart';
-import 'models/app_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,18 +19,6 @@ Future<void> main() async {
       repository: repository,
       snapshot: snapshot,
     );
-    if (Platform.isWindows) {
-      final settings = snapshot.settings;
-      final darkMode = switch (settings.themePreference) {
-        ThemePreference.system => -1,
-        ThemePreference.light => 0,
-        ThemePreference.dark => 1,
-      };
-      await WindowsDesktopBridge.setWindowAcrylic(
-        enabled: settings.liquidGlassEnabled,
-        darkMode: darkMode,
-      );
-    }
   } catch (_) {
     // Graceful fallback: AppStateNotifier.initialize() handles loading normally.
   }

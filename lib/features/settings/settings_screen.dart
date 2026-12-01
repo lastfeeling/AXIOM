@@ -29,12 +29,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   _SettingsPane _selectedPane = _SettingsPane.theme;
 
-  String _coreShortName(CoreEngineType core) => switch (core) {
-        CoreEngineType.singBox => 'sing-box',
-        CoreEngineType.xray => 'Xray',
-        CoreEngineType.mihomo => 'Mihomo',
-      };
-
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
@@ -43,7 +37,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final width = MediaQuery.sizeOf(context).width;
 
     // Wide desktop: native Master-Detail two-pane settings
-    if (width >= 820) {
+    if (width >= 720) {
       return _buildDesktopMasterDetail(context, ui, settings);
     }
 
@@ -61,7 +55,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       appBar: AppBar(title: const Text('设置')),
       body: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: isWide ? 920 : 760),
+          constraints: BoxConstraints(maxWidth: isWide ? 960 : 760),
           child: ListView(
             padding: EdgeInsets.fromLTRB(hPad, 8, hPad, isWide ? 28 : 112),
             children: [
@@ -129,7 +123,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   SettingsNavRow(
                     icon: Icons.memory_rounded,
                     title: '内核',
-                    trailingValue: _coreShortName(settings.activeCore),
+                    trailingValue: 'sing-box',
                     onTap: () => pushPage(const CoreSettingsScreen()),
                   ),
                   if (Platform.isWindows)
@@ -177,14 +171,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsPane pane,
       IconData icon,
       String title,
-      String? subtitle,
       Widget? trailing,
     })>[
       (
         pane: _SettingsPane.theme,
         icon: Icons.palette_outlined,
         title: '主题',
-        subtitle: settings.themePreference.displayName,
         trailing: Container(
           width: 12,
           height: 12,
@@ -198,14 +190,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         pane: _SettingsPane.network,
         icon: Icons.lan_outlined,
         title: '网络',
-        subtitle: 'mixed:${settings.mixedPort}',
         trailing: null,
       ),
       (
         pane: _SettingsPane.core,
         icon: Icons.memory_rounded,
         title: '内核',
-        subtitle: _coreShortName(settings.activeCore),
         trailing: null,
       ),
       if (Platform.isWindows)
@@ -213,21 +203,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           pane: _SettingsPane.desktop,
           icon: Icons.desktop_windows_outlined,
           title: '桌面',
-          subtitle: ui.windowsIsAdmin ? '管理员权限' : '托盘与自启',
           trailing: null,
         ),
       (
         pane: _SettingsPane.backup,
         icon: Icons.backup_outlined,
         title: '备份与恢复',
-        subtitle: 'JSON 导入导出',
         trailing: null,
       ),
       (
         pane: _SettingsPane.about,
         icon: Icons.info_outline_rounded,
         title: '关于',
-        subtitle: 'v$kAxiomVersion',
         trailing: null,
       ),
     ];
@@ -308,35 +295,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        item.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: selected
-                                              ? FontWeight.w700
-                                              : FontWeight.w400,
-                                          color: selected
-                                              ? scheme.primary
-                                              : scheme.onSurface,
-                                        ),
-                                      ),
-                                      if (item.subtitle != null)
-                                        Text(
-                                          item.subtitle!,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                    ],
+                                  child: Text(
+                                    item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                      color: selected
+                                          ? scheme.primary
+                                          : scheme.onSurface,
+                                    ),
                                   ),
                                 ),
                                 if (item.trailing != null) ...[

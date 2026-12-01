@@ -161,10 +161,38 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                           );
                         }
                       },
-                      onDelete: () => notifier.deleteAggregatedSource(
-                        group.id,
-                        group.sources[i].id,
-                      ),
+                      onDelete: () async {
+                        final src = group.sources[i];
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('删除子订阅'),
+                            content: Text('确认删除「${src.name}」及其节点？'),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('取消'),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor:
+                                      Theme.of(ctx).colorScheme.error,
+                                  foregroundColor:
+                                      Theme.of(ctx).colorScheme.onError,
+                                ),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('删除'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          await notifier.deleteAggregatedSource(
+                            group.id,
+                            src.id,
+                          );
+                        }
+                      },
                     ),
                   SettingsNavRow(
                     icon: Icons.add_link_rounded,

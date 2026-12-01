@@ -126,9 +126,7 @@ class HeroConnectionCard extends ConsumerWidget {
                           final next = values[
                               (values.indexOf(ui.data.routing.preset) + 1) %
                                   values.length];
-                          notifier.updateRouting(
-                            ui.data.routing.copyWith(preset: next),
-                          );
+                          notifier.setRoutingPreset(next);
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -262,12 +260,10 @@ class HeroConnectionCard extends ConsumerWidget {
               height: 58,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isConnected ? const Color(0xFFEF4444) : scheme.primary,
+                color: isConnected ? scheme.error : scheme.primary,
                 boxShadow: [
                   BoxShadow(
-                    color: (isConnected
-                            ? const Color(0xFFEF4444)
-                            : scheme.primary)
+                    color: (isConnected ? scheme.error : scheme.primary)
                         .withValues(alpha: 0.30),
                     blurRadius: 14,
                     offset: const Offset(0, 5),
@@ -281,14 +277,14 @@ class HeroConnectionCard extends ConsumerWidget {
                         height: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.4,
-                          color: isConnected ? Colors.white : scheme.onPrimary,
+                          color: isConnected ? scheme.onError : scheme.onPrimary,
                         ),
                       )
                     : Icon(
                         isConnected
                             ? Icons.power_settings_new_rounded
                             : Icons.play_arrow_rounded,
-                        color: isConnected ? Colors.white : scheme.onPrimary,
+                        color: isConnected ? scheme.onError : scheme.onPrimary,
                         size: 28,
                       ),
               ),
@@ -417,9 +413,7 @@ class HeroConnectionCard extends ConsumerWidget {
                   for (final preset in RoutingPreset.values)
                     InkWell(
                       borderRadius: BorderRadius.circular(8),
-                      onTap: () => notifier.updateRouting(
-                        ui.data.routing.copyWith(preset: preset),
-                      ),
+                      onTap: () => notifier.setRoutingPreset(preset),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
                         padding: const EdgeInsets.symmetric(
@@ -469,9 +463,8 @@ class HeroConnectionCard extends ConsumerWidget {
           const SizedBox(width: 12),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor:
-                  isConnected ? const Color(0xFFEF4444) : scheme.primary,
-              foregroundColor: isConnected ? Colors.white : scheme.onPrimary,
+              backgroundColor: isConnected ? scheme.error : scheme.primary,
+              foregroundColor: isConnected ? scheme.onError : scheme.onPrimary,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -484,7 +477,7 @@ class HeroConnectionCard extends ConsumerWidget {
                     height: 15,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: isConnected ? Colors.white : scheme.onPrimary,
+                      color: isConnected ? scheme.onError : scheme.onPrimary,
                     ),
                   )
                 : Icon(

@@ -11,6 +11,7 @@ import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/compact_search_field.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../node_editor/node_editor_screen.dart';
@@ -93,42 +94,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         actions: [
           if (isWide && MediaQuery.sizeOf(context).width >= 900)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: SizedBox(
-                width: 210,
-                child: TextField(
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    hintText: '搜索节点...',
-                    hintStyle: const TextStyle(fontSize: 12.5),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 17),
-                    prefixIconConstraints: const BoxConstraints(
-                      minWidth: 34,
-                      minHeight: 34,
-                    ),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 15),
-                            padding: EdgeInsets.zero,
-                            onPressed: () => setState(() {
-                              _searchQuery = '';
-                              _searching = false;
-                            }),
-                          )
-                        : null,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
+                width: 214,
+                child: CompactSearchField(
+                  hintText: '搜索节点',
+                  value: _searchQuery,
                   onChanged: (v) => setState(() {
                     _searchQuery = v;
                     _searching = v.trim().isNotEmpty;
+                  }),
+                  onClear: () => setState(() {
+                    _searchQuery = '';
+                    _searching = false;
                   }),
                 ),
               ),
@@ -757,13 +735,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             title: Text('编辑节点'),
           ),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'delete',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.delete_outline, size: 19, color: Colors.red),
-            title: Text('删除节点', style: TextStyle(color: Colors.red)),
+          child: Builder(
+            builder: (ctx) {
+              final errColor = Theme.of(ctx).colorScheme.error;
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.delete_outline, size: 19, color: errColor),
+                title: Text('删除节点', style: TextStyle(color: errColor)),
+              );
+            },
           ),
         ),
       ],
@@ -854,7 +837,35 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       case 'edit':
         await _openNodeEditor(context, node);
       case 'delete':
-        await notifier.deleteNode(node.id);
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('删除节点'),
+            content: Text('确认删除「${node.name}」？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await notifier.deleteNode(node.id);
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('已删除节点')),
+            );
+          }
+        }
     }
   }
 

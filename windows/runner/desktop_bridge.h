@@ -18,6 +18,8 @@ class DesktopBridge {
   static constexpr UINT kWmWakeExistingWindow = WM_APP + 102;
   static constexpr UINT kWmCoreProcessExited = WM_APP + 103;
   static constexpr UINT kWmCoreLogLine = WM_APP + 104;
+  static constexpr UINT kWmAsyncDestroyWindow = WM_APP + 105;
+  static constexpr ULONG_PTR kCopyDataDeepLinkId = 0x4158494D;
   static constexpr int kHotkeyToggleProxyId = 9001;
 
   struct SharedLogQueue {
@@ -29,7 +31,8 @@ class DesktopBridge {
 
   DesktopBridge(HWND hwnd,
                 flutter::BinaryMessenger* messenger,
-                bool auto_connect_requested);
+                bool auto_connect_requested,
+                const std::string& initial_deep_link);
   ~DesktopBridge();
 
   void ShutdownCleanup();
@@ -75,6 +78,10 @@ class DesktopBridge {
   static void ApplyWindowBackdropNative(HWND hwnd,
                                         bool acrylic_enabled,
                                         int dark_mode_override);
+  static void RegisterUrlProtocolsNative();
+  bool ExportBackupFileNative(const std::wstring& suggested_name,
+                              const std::string& utf8_content);
+  bool ImportBackupFileNative(std::string* out_utf8_content);
 
   // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
   bool StartHiddenProcess(const std::wstring& exe_path,
@@ -90,6 +97,7 @@ class DesktopBridge {
 
   UINT wm_taskbar_created_ = 0;
   bool auto_connect_requested_ = false;
+  std::string initial_deep_link_;
   bool close_to_tray_ = true;
   bool is_connected_ = false;
   std::string current_mode_ = "systemProxy";
@@ -97,6 +105,7 @@ class DesktopBridge {
   bool allow_lan_ = false;
   bool tray_added_ = false;
   bool hotkey_registered_ = false;
+  std::wstring hotkey_label_;
   NOTIFYICONDATAW nid_{};
   std::wstring last_tooltip_ = L"AXIOM \u00B7 \u672A\u8FDE\u63A5";
 

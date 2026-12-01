@@ -325,7 +325,32 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                     },
                     onDelete: () async {
                       HapticFeedback.selectionClick();
-                      await notifier.deleteNode(chained.id);
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('删除链式节点'),
+                          content: Text('确认删除「${chained.name}」？'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor:
+                                    Theme.of(ctx).colorScheme.error,
+                                foregroundColor:
+                                    Theme.of(ctx).colorScheme.onError,
+                              ),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('删除'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        await notifier.deleteNode(chained.id);
+                      }
                     },
                   ),
             ],

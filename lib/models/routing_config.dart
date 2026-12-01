@@ -59,10 +59,10 @@ enum RuleMatchType {
         RuleMatchType.domainRegex => '域名正则',
         RuleMatchType.ipCidr => 'IP / CIDR',
         RuleMatchType.port => '目标端口',
-        RuleMatchType.packageName => 'Android 应用包名',
-        RuleMatchType.processName => '桌面进程名 (.exe)',
-        RuleMatchType.geoSite => 'GeoSite 规则集',
-        RuleMatchType.geoIp => 'GeoIP 规则集',
+        RuleMatchType.packageName => '应用包名',
+        RuleMatchType.processName => '进程名',
+        RuleMatchType.geoSite => 'GeoSite',
+        RuleMatchType.geoIp => 'GeoIP',
       };
 
   static RuleMatchType fromString(String? value) {
@@ -114,17 +114,6 @@ enum RuleCategoryGroup {
         RuleCategoryGroup.appleAndMicrosoft => 'Apple 与 Microsoft',
         RuleCategoryGroup.gaming => '游戏平台',
         RuleCategoryGroup.financeAndDomestic => '金融与国内服务',
-      };
-
-  String get emoji => switch (this) {
-        RuleCategoryGroup.securityAndNetwork => '🛡️',
-        RuleCategoryGroup.ai => '🤖',
-        RuleCategoryGroup.socialAndMessaging => '💬',
-        RuleCategoryGroup.streamingAndAcg => '🎬',
-        RuleCategoryGroup.devAndScholar => '💻',
-        RuleCategoryGroup.appleAndMicrosoft => '🍎',
-        RuleCategoryGroup.gaming => '🎮',
-        RuleCategoryGroup.financeAndDomestic => '💳',
       };
 
   List<BuiltInRuleCategory> get categories => BuiltInRuleCategory.values
@@ -299,41 +288,6 @@ enum BuiltInRuleCategory {
         BuiltInRuleCategory.financeAndCrypto => 'PayPal / Stripe / Wise / Binance / OKX 等风控敏感金融服务',
         BuiltInRuleCategory.amazonAndSpeedtest => 'Amazon 跨境购物与 Ookla Speedtest 测速',
         BuiltInRuleCategory.domesticMedia => 'B站、抖音、爱奇艺、优酷、腾讯、阿里、网易、字节与国内学术直连',
-      };
-
-  String get emoji => switch (this) {
-        BuiltInRuleCategory.adBlock => '🛡️',
-        BuiltInRuleCategory.privateLan => '🏠',
-        BuiltInRuleCategory.btPtDirect => '🧲',
-        BuiltInRuleCategory.openai => '✨',
-        BuiltInRuleCategory.anthropic => '🧠',
-        BuiltInRuleCategory.gemini => '💎',
-        BuiltInRuleCategory.xaiPerplexityCursor => '⚡',
-        BuiltInRuleCategory.aiServices => '🤖',
-        BuiltInRuleCategory.telegram => '✈️',
-        BuiltInRuleCategory.discord => '🎧',
-        BuiltInRuleCategory.twitterSocial => '🐦',
-        BuiltInRuleCategory.metaSocial => '📸',
-        BuiltInRuleCategory.lineAndOtherSocial => '💬',
-        BuiltInRuleCategory.youtube => '▶️',
-        BuiltInRuleCategory.netflix => '🍿',
-        BuiltInRuleCategory.disneyAndHbo => '🏰',
-        BuiltInRuleCategory.spotifyAndTwitch => '🎵',
-        BuiltInRuleCategory.tiktok => '🎶',
-        BuiltInRuleCategory.acgAndBahamut => '🎨',
-        BuiltInRuleCategory.githubDev => '💻',
-        BuiltInRuleCategory.googleCn => '🌐',
-        BuiltInRuleCategory.google => '🔍',
-        BuiltInRuleCategory.cloudflareAndScholar => '🎓',
-        BuiltInRuleCategory.appleCn => '🍏',
-        BuiltInRuleCategory.appleGlobal => '🍎',
-        BuiltInRuleCategory.microsoftCn => '🪟',
-        BuiltInRuleCategory.microsoftGlobal => '☁️',
-        BuiltInRuleCategory.gameDownloads => '⬇️',
-        BuiltInRuleCategory.steamAndGames => '🎮',
-        BuiltInRuleCategory.financeAndCrypto => '💳',
-        BuiltInRuleCategory.amazonAndSpeedtest => '📦',
-        BuiltInRuleCategory.domesticMedia => '📺',
       };
 
   /// Binary `.srs` rule-set tags (matching [RulesetManager] keys) bound to this category.

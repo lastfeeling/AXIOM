@@ -1,5 +1,6 @@
 #include "desktop_bridge.h"
 
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
@@ -183,26 +184,26 @@ void DesktopBridge::CleanupResidualSystemProxyOnStartup() {
 
 DesktopBridge::DesktopBridge(HWND hwnd,
                              flutter::BinaryMessenger* messenger,
-                             bool auto_connect_requested)
+                             bool auto_connect_requested,
+                             const std::string& initial_deep_link)
     : hwnd_(hwnd),
       messenger_(messenger),
       auto_connect_requested_(auto_connect_requested),
+      initial_deep_link_(initial_deep_link),
       log_state_(std::make_shared<SharedLogQueue>()) {
   wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
   if (hwnd_ != nullptr) {
     ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
                                 nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     if (wm_taskbar_created_ != 0) {
       ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
                                   nullptr);
     }
   }
+  RegisterUrlProtocolsNative();
   RegisterMethodChannel();
   SetupTrayIcon();
-  if (RegisterHotKey(hwnd_, kHotkeyToggleProxyId,
-                     MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'A')) {
-    hotkey_registered_ = true;
-  }
 }
 
 DesktopBridge::~DesktopBridge() {
@@ -248,7 +249,10 @@ void DesktopBridge::RegisterMethodChannel() {
               flutter::EncodableValue(IsAutoStartEnabledNative());
           res[flutter::EncodableValue("autoConnect")] =
               flutter::EncodableValue(auto_connect_requested_);
+          res[flutter::EncodableValue("initialDeepLink")] =
+              flutter::EncodableValue(initial_deep_link_);
           auto_connect_requested_ = false;
+          initial_deep_link_.clear();
           result->Success(flutter::EncodableValue(res));
           return;
         }
@@ -292,6 +296,13 @@ void DesktopBridge::RegisterMethodChannel() {
           }
           bool launched = RelaunchAsAdminNative(extra);
           result->Success(flutter::EncodableValue(launched));
+          if (launched) {
+            if (hwnd_ != nullptr) {
+              PostMessageW(hwnd_, kWmAsyncDestroyWindow, 0, 0);
+            } else {
+              PostQuitMessage(0);
+            }
+          }
           return;
         }
 
@@ -402,15 +413,78 @@ void DesktopBridge::RegisterMethodChannel() {
           return;
         }
 
+        if (method == "setGlobalHotkey") {
+          bool enabled = false;
+          int32_t modifiers = 0;
+          int32_t vk_code = 0;
+          std::string label;
+          if (args != nullptr) {
+            if (const auto* e = GetBoolArg(*args, "enabled")) enabled = *e;
+            if (const auto* m = GetIntArg(*args, "modifiers")) modifiers = *m;
+            if (const auto* k = GetIntArg(*args, "vkCode")) vk_code = *k;
+            if (const auto* l = GetStringArg(*args, "label")) label = *l;
+          }
+          if (hotkey_registered_ && hwnd_ != nullptr) {
+            UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
+            hotkey_registered_ = false;
+          }
+          bool ok = true;
+          bool conflict = false;
+          if (!enabled || vk_code <= 0 || hwnd_ == nullptr) {
+            hotkey_label_.clear();
+          } else {
+            BOOL reg_ok = RegisterHotKey(
+                hwnd_, kHotkeyToggleProxyId,
+                static_cast<UINT>(modifiers) | MOD_NOREPEAT,
+                static_cast<UINT>(vk_code));
+            hotkey_registered_ = (reg_ok != FALSE);
+            ok = hotkey_registered_;
+            conflict = !hotkey_registered_;
+            hotkey_label_ = hotkey_registered_ ? WideFromUtf8(label) : L"";
+          }
+          flutter::EncodableMap res;
+          res[flutter::EncodableValue("ok")] = flutter::EncodableValue(ok);
+          res[flutter::EncodableValue("conflict")] =
+              flutter::EncodableValue(conflict);
+          result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "exportBackupFile") {
+          std::string suggested = "axiom_backup.json";
+          std::string content;
+          if (args != nullptr) {
+            if (const auto* s = GetStringArg(*args, "suggestedName")) {
+              suggested = *s;
+            }
+            if (const auto* c = GetStringArg(*args, "content")) {
+              content = *c;
+            }
+          }
+          bool ok = ExportBackupFileNative(WideFromUtf8(suggested), content);
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+
+        if (method == "importBackupFile") {
+          std::string content;
+          if (ImportBackupFileNative(&content)) {
+            result->Success(flutter::EncodableValue(content));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
+          return;
+        }
+
         if (method == "exitApp") {
           close_to_tray_ = false;
-          ShutdownCleanup();
+          result->Success(flutter::EncodableValue(true));
           if (hwnd_ != nullptr) {
-            DestroyWindow(hwnd_);
+            PostMessageW(hwnd_, kWmAsyncDestroyWindow, 0, 0);
           } else {
+            ShutdownCleanup();
             PostQuitMessage(0);
           }
-          result->Success(flutter::EncodableValue(true));
           return;
         }
 
@@ -477,11 +551,13 @@ void DesktopBridge::ShowTrayContextMenu() {
               L"\u663E\u793A AXIOM \u4E3B\u7A97\u53E3");
   AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, local_info.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(
-      menu, MF_STRING, kCmdTrayToggleConnect,
-      is_connected_
-          ? L"\u65AD\u5F00\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)"
-          : L"\u542F\u52A8\u4EE3\u7406\u8FDE\u63A5 (Ctrl+Alt+A)");
+  std::wstring toggle_label =
+      is_connected_ ? L"\u65AD\u5F00\u4EE3\u7406\u8FDE\u63A5"
+                    : L"\u542F\u52A8\u4EE3\u7406\u8FDE\u63A5";
+  if (!hotkey_label_.empty()) {
+    toggle_label += L" (" + hotkey_label_ + L")";
+  }
+  AppendMenuW(menu, MF_STRING, kCmdTrayToggleConnect, toggle_label.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(
       menu,
@@ -571,6 +647,27 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
 
     case kWmWakeExistingWindow:
       RestoreMainWindow();
+      *out_result = 0;
+      return true;
+
+    case WM_COPYDATA: {
+      const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+      if (cds != nullptr && cds->dwData == kCopyDataDeepLinkId &&
+          cds->lpData != nullptr && cds->cbData > 0 && cds->cbData < 16384) {
+        std::string link(static_cast<const char*>(cds->lpData),
+                         static_cast<size_t>(cds->cbData));
+        RestoreMainWindow();
+        NotifyDartEvent("deepLink", link);
+        *out_result = TRUE;
+        return true;
+      }
+      break;
+    }
+
+    case kWmAsyncDestroyWindow:
+      close_to_tray_ = false;
+      ShutdownCleanup();
+      DestroyWindow(hwnd);
       *out_result = 0;
       return true;
 
@@ -682,10 +779,13 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
                  RRF_RT_REG_DWORD, nullptr, &prev_enable, &sz);
     bool has_prev_server = false;
     bool has_prev_override = false;
+    bool has_prev_pac = false;
     std::wstring prev_server = ReadRegString(
         HKEY_CURRENT_USER, kInternetSettingsKey, L"ProxyServer", &has_prev_server);
     std::wstring prev_override = ReadRegString(
         HKEY_CURRENT_USER, kInternetSettingsKey, L"ProxyOverride", &has_prev_override);
+    std::wstring prev_pac = ReadRegString(
+        HKEY_CURRENT_USER, kInternetSettingsKey, L"AutoConfigURL", &has_prev_pac);
 
     HKEY guard_save = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kAxiomGuardKey, 0, nullptr, 0,
@@ -696,10 +796,13 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
                      sizeof(prev_enable));
       DWORD flag_srv = has_prev_server ? 1 : 0;
       DWORD flag_ovr = has_prev_override ? 1 : 0;
+      DWORD flag_pac = has_prev_pac ? 1 : 0;
       RegSetValueExW(guard_save, L"HasPrevServer", 0, REG_DWORD,
                      reinterpret_cast<const BYTE*>(&flag_srv), sizeof(flag_srv));
       RegSetValueExW(guard_save, L"HasPrevOverride", 0, REG_DWORD,
                      reinterpret_cast<const BYTE*>(&flag_ovr), sizeof(flag_ovr));
+      RegSetValueExW(guard_save, L"HasPrevAutoConfig", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&flag_pac), sizeof(flag_pac));
       if (has_prev_server) {
         RegSetValueExW(
             guard_save, L"PrevProxyServer", 0, REG_SZ,
@@ -711,6 +814,12 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
             guard_save, L"PrevProxyOverride", 0, REG_SZ,
             reinterpret_cast<const BYTE*>(prev_override.c_str()),
             static_cast<DWORD>((prev_override.size() + 1) * sizeof(wchar_t)));
+      }
+      if (has_prev_pac) {
+        RegSetValueExW(
+            guard_save, L"PrevAutoConfigUrl", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(prev_pac.c_str()),
+            static_cast<DWORD>((prev_pac.size() + 1) * sizeof(wchar_t)));
       }
       RegCloseKey(guard_save);
     }
@@ -734,6 +843,7 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
       key, L"ProxyOverride", 0, REG_SZ,
       reinterpret_cast<const BYTE*>(bypass.c_str()),
       static_cast<DWORD>((bypass.size() + 1) * sizeof(wchar_t)));
+  RegDeleteValueW(key, L"AutoConfigURL");
   RegCloseKey(key);
 
   HKEY guard_key = nullptr;
@@ -768,9 +878,14 @@ bool DesktopBridge::EnableSystemProxyNative(const std::wstring& server,
 }
 
 bool DesktopBridge::DisableSystemProxyNative() {
+  if (!IsSystemProxyManagedByAxiom()) {
+    return true;
+  }
+
   DWORD prev_enable = 0;
   DWORD has_prev_srv = 0;
   DWORD has_prev_ovr = 0;
+  DWORD has_prev_pac = 0;
   DWORD sz = sizeof(DWORD);
   RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyEnable",
                RRF_RT_REG_DWORD, nullptr, &prev_enable, &sz);
@@ -780,11 +895,16 @@ bool DesktopBridge::DisableSystemProxyNative() {
   sz = sizeof(DWORD);
   RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"HasPrevOverride",
                RRF_RT_REG_DWORD, nullptr, &has_prev_ovr, &sz);
+  sz = sizeof(DWORD);
+  RegGetValueW(HKEY_CURRENT_USER, kAxiomGuardKey, L"HasPrevAutoConfig",
+               RRF_RT_REG_DWORD, nullptr, &has_prev_pac, &sz);
 
   std::wstring prev_server = ReadRegString(
       HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyServer", nullptr);
   std::wstring prev_override = ReadRegString(
       HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevProxyOverride", nullptr);
+  std::wstring prev_pac = ReadRegString(
+      HKEY_CURRENT_USER, kAxiomGuardKey, L"PrevAutoConfigUrl", nullptr);
 
   HKEY key = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, kInternetSettingsKey, 0, KEY_SET_VALUE,
@@ -799,12 +919,24 @@ bool DesktopBridge::DisableSystemProxyNative() {
         key, L"ProxyServer", 0, REG_SZ,
         reinterpret_cast<const BYTE*>(prev_server.c_str()),
         static_cast<DWORD>((prev_server.size() + 1) * sizeof(wchar_t)));
+  } else {
+    RegDeleteValueW(key, L"ProxyServer");
   }
   if (has_prev_ovr == 1) {
     RegSetValueExW(
         key, L"ProxyOverride", 0, REG_SZ,
         reinterpret_cast<const BYTE*>(prev_override.c_str()),
         static_cast<DWORD>((prev_override.size() + 1) * sizeof(wchar_t)));
+  } else {
+    RegDeleteValueW(key, L"ProxyOverride");
+  }
+  if (has_prev_pac == 1) {
+    RegSetValueExW(
+        key, L"AutoConfigURL", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(prev_pac.c_str()),
+        static_cast<DWORD>((prev_pac.size() + 1) * sizeof(wchar_t)));
+  } else {
+    RegDeleteValueW(key, L"AutoConfigURL");
   }
   RegCloseKey(key);
 
@@ -878,11 +1010,123 @@ bool DesktopBridge::RelaunchAsAdminNative(const std::wstring& extra_args) {
 
   close_to_tray_ = false;
   ShutdownCleanup();
-  if (hwnd_ != nullptr) {
-    DestroyWindow(hwnd_);
-  } else {
-    PostQuitMessage(0);
+  return true;
+}
+
+void DesktopBridge::RegisterUrlProtocolsNative() {
+  wchar_t exe_path[MAX_PATH] = {0};
+  if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) return;
+
+  const std::wstring cmd =
+      std::wstring(L"\"") + exe_path + L"\" \"%1\"";
+  const wchar_t* schemes[] = {L"clash", L"clashmeta", L"sing-box", L"axiom"};
+  const wchar_t proto_desc[] = L"URL:AXIOM Protocol";
+  const wchar_t empty_val[] = L"";
+
+  for (const wchar_t* scheme : schemes) {
+    std::wstring base_key = std::wstring(L"Software\\Classes\\") + scheme;
+    HKEY hk = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, base_key.c_str(), 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+      RegSetValueExW(hk, nullptr, 0, REG_SZ,
+                     reinterpret_cast<const BYTE*>(proto_desc),
+                     static_cast<DWORD>(sizeof(proto_desc)));
+      RegSetValueExW(hk, L"URL Protocol", 0, REG_SZ,
+                     reinterpret_cast<const BYTE*>(empty_val),
+                     static_cast<DWORD>(sizeof(empty_val)));
+      RegCloseKey(hk);
+    }
+
+    std::wstring cmd_key = base_key + L"\\shell\\open\\command";
+    HKEY hk_cmd = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, cmd_key.c_str(), 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &hk_cmd,
+                        nullptr) == ERROR_SUCCESS) {
+      RegSetValueExW(
+          hk_cmd, nullptr, 0, REG_SZ,
+          reinterpret_cast<const BYTE*>(cmd.c_str()),
+          static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+      RegCloseKey(hk_cmd);
+    }
   }
+}
+
+bool DesktopBridge::ExportBackupFileNative(const std::wstring& suggested_name,
+                                           const std::string& utf8_content) {
+  wchar_t file_buf[MAX_PATH] = {0};
+  wcsncpy_s(file_buf, suggested_name.c_str(), _TRUNCATE);
+
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = hwnd_;
+  ofn.lpstrFilter = L"JSON \u5907\u4EFD\u6587\u4EF6 (*.json)\0*.json\0\0";
+  ofn.lpstrFile = file_buf;
+  ofn.nMaxFile = MAX_PATH;
+  ofn.lpstrDefExt = L"json";
+  ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+  if (!GetSaveFileNameW(&ofn)) {
+    return false;
+  }
+
+  HANDLE h = CreateFileW(file_buf, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  DWORD written = 0;
+  const DWORD total = static_cast<DWORD>(utf8_content.size());
+  BOOL ok = total == 0
+                ? TRUE
+                : WriteFile(h, utf8_content.data(), total, &written, nullptr);
+  CloseHandle(h);
+  return ok != FALSE && written == total;
+}
+
+bool DesktopBridge::ImportBackupFileNative(std::string* out_utf8_content) {
+  if (out_utf8_content == nullptr) return false;
+  wchar_t file_buf[MAX_PATH] = {0};
+
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = hwnd_;
+  ofn.lpstrFilter =
+      L"JSON \u5907\u4EFD\u6587\u4EF6 (*.json)\0*.json\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0\0";
+  ofn.lpstrFile = file_buf;
+  ofn.nMaxFile = MAX_PATH;
+  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+  if (!GetOpenFileNameW(&ofn)) {
+    return false;
+  }
+
+  HANDLE h = CreateFileW(file_buf, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 ||
+      size.QuadPart > 64LL * 1024 * 1024) {
+    CloseHandle(h);
+    return false;
+  }
+
+  std::string buf(static_cast<size_t>(size.QuadPart), '\0');
+  DWORD bytes_read = 0;
+  BOOL ok = buf.empty() ? TRUE
+                        : ReadFile(h, &buf[0], static_cast<DWORD>(buf.size()),
+                                   &bytes_read, nullptr);
+  CloseHandle(h);
+  if (!ok || bytes_read != buf.size()) {
+    return false;
+  }
+  if (buf.size() >= 3 && static_cast<unsigned char>(buf[0]) == 0xEF &&
+      static_cast<unsigned char>(buf[1]) == 0xBB &&
+      static_cast<unsigned char>(buf[2]) == 0xBF) {
+    buf.erase(0, 3);
+  }
+  *out_utf8_content = std::move(buf);
   return true;
 }
 

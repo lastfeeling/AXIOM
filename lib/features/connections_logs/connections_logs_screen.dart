@@ -10,6 +10,7 @@ import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/compact_search_field.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../settings/settings_subscreens.dart';
 
@@ -83,11 +84,11 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     final scaffold = Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: Text(widget.embedded ? '连接与日志' : '实时监控与内核日志'),
+        title: const Text('连接与日志'),
         actions: [
           if (ui.lastCompiledConfigJson != null)
             IconButton(
-              tooltip: '查看编译生成的 sing-box JSON',
+              tooltip: '配置预览',
               icon: const Icon(Icons.code_rounded),
               onPressed: () =>
                   _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
@@ -168,8 +169,8 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
           child: LiquidGlassCard(
             liquidGlass: liquidGlass,
-            borderRadius: 18,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            borderRadius: 20,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
                 Expanded(
@@ -212,13 +213,11 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         ),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search_rounded),
-              hintText: '过滤域名、IP、应用包名或规则...',
-              isDense: true,
-            ),
+          child: CompactSearchField(
+            hintText: '搜索连接',
+            value: _connQuery,
             onChanged: (v) => setState(() => _connQuery = v),
+            onClear: () => setState(() => _connQuery = ''),
           ),
         ),
         Expanded(
@@ -227,9 +226,11 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                   child: Padding(
                     padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
                     child: Text(
-                      ui.connectionState == VpnConnectionState.connected
-                          ? '当前暂无活跃连接'
-                          : '连接代理后将实时展示活跃连接与分流链路',
+                      '暂无连接',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 )
@@ -241,7 +242,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                     final conn = filtered[idx];
                     return LiquidGlassCard(
                       liquidGlass: liquidGlass,
-                      borderRadius: 16,
+                      borderRadius: 20,
                       onTap: () =>
                           _showConnectionRuleSheet(context, conn, notifier),
                       child: ListTile(
@@ -507,16 +508,27 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           child: Row(
             children: [
               Expanded(
-                child: Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final lv in const ['all', 'info', 'warn', 'error'])
-                      ChoiceChip(
-                        label: Text(lv.toUpperCase()),
-                        selected: _logLevelFilter == lv,
-                        onSelected: (_) => setState(() => _logLevelFilter = lv),
-                      ),
-                  ],
+                child: SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final item in const [
+                        ('all', '全部'),
+                        ('info', '信息'),
+                        ('warn', '警告'),
+                        ('error', '错误'),
+                      ]) ...[
+                        CompactFilterPill(
+                          label: item.$2,
+                          selected: _logLevelFilter == item.$1,
+                          onTap: () =>
+                              setState(() => _logLevelFilter = item.$1),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
                 ),
               ),
               IconButton(
@@ -548,7 +560,13 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
               ? Center(
                   child: Padding(
                     padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
-                    child: const Text('暂无运行日志'),
+                    child: Text(
+                      '暂无日志',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 )
               : SelectionArea(
@@ -621,60 +639,62 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
       desktopMaxWidth: 720,
       desktopMaxHeightFactor: 0.86,
       builder: (ctx) {
-        final content = Column(
-          children: [
-            ListTile(
-              title: const Text(
-                '当前编译的 sing-box 配置 JSON',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: '复制 JSON',
-                    icon: const Icon(Icons.copy_rounded),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: displayJson));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已复制 JSON 配置')),
-                      );
-                    },
+        Widget buildContent(ScrollController? scrollController) => Column(
+              children: [
+                ListTile(
+                  title: const Text(
+                    '配置预览',
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  if (isWide)
-                    IconButton(
-                      tooltip: '关闭',
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(14),
-                child: SelectableText(
-                  displayJson,
-                  style: TextStyle(
-                    fontFamily:
-                        Platform.isWindows ? 'Cascadia Mono' : 'monospace',
-                    fontFamilyFallback: Platform.isWindows
-                        ? const ['Consolas', 'Microsoft YaHei UI']
-                        : null,
-                    fontSize: 11.5,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: '复制',
+                        icon: const Icon(Icons.copy_rounded),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: displayJson));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('已复制配置')),
+                          );
+                        },
+                      ),
+                      if (isWide)
+                        IconButton(
+                          tooltip: '关闭',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                    ],
                   ),
                 ),
-              ),
-            ),
-          ],
-        );
+                const Divider(height: 1),
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.all(14),
+                    child: SelectableText(
+                      displayJson,
+                      style: TextStyle(
+                        fontFamily: Platform.isWindows
+                            ? 'Cascadia Mono'
+                            : 'monospace',
+                        fontFamilyFallback: Platform.isWindows
+                            ? const ['Consolas', 'Microsoft YaHei UI']
+                            : null,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
 
-        if (isWide) return SizedBox(height: 580, child: content);
+        if (isWide) return SizedBox(height: 580, child: buildContent(null));
         return DraggableScrollableSheet(
           expand: false,
           initialChildSize: 0.8,
-          builder: (_, _) => content,
+          builder: (_, scrollController) => buildContent(scrollController),
         );
       },
     );

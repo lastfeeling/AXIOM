@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cctype>
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
@@ -5,6 +7,20 @@
 #include "desktop_bridge.h"
 #include "flutter_window.h"
 #include "utils.h"
+
+namespace {
+
+bool IsSupportedDeepLinkArg(const std::string& arg) {
+  std::string lower = arg;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return lower.rfind("clash://", 0) == 0 ||
+         lower.rfind("clashmeta://", 0) == 0 ||
+         lower.rfind("sing-box://", 0) == 0 ||
+         lower.rfind("axiom://", 0) == 0;
+}
+
+}  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -15,6 +31,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   bool is_elevated_relaunch = false;
   bool auto_connect_requested = false;
+  std::string initial_deep_link;
   for (const auto& arg : command_line_arguments) {
     if (arg == "--cleanup-proxy") {
       DesktopBridge::CleanupResidualSystemProxyOnStartup();
@@ -22,6 +39,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
     if (arg == "--elevated-relaunch") is_elevated_relaunch = true;
     if (arg == "--auto-connect") auto_connect_requested = true;
+    if (initial_deep_link.empty() && IsSupportedDeepLinkArg(arg)) {
+      initial_deep_link = arg;
+    }
   }
 
   // Single-instance guard (with retry window during UAC elevation handoff)
@@ -45,6 +65,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (mutex == nullptr) {
     HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"AXIOM");
     if (existing != nullptr) {
+      if (!initial_deep_link.empty()) {
+        COPYDATASTRUCT cds{};
+        cds.dwData = DesktopBridge::kCopyDataDeepLinkId;
+        cds.cbData = static_cast<DWORD>(initial_deep_link.size());
+        cds.lpData = const_cast<char*>(initial_deep_link.data());
+        DWORD_PTR send_res = 0;
+        ::SendMessageTimeoutW(existing, WM_COPYDATA, 0,
+                              reinterpret_cast<LPARAM>(&cds),
+                              SMTO_ABORTIFHUNG, 1500, &send_res);
+      }
       ::PostMessageW(existing, DesktopBridge::kWmWakeExistingWindow, 0, 0);
     }
     return EXIT_SUCCESS;
@@ -58,7 +88,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project, auto_connect_requested);
+  FlutterWindow window(project, auto_connect_requested, initial_deep_link);
   Win32Window::Point origin(80, 60);
   Win32Window::Size size(1180, 760);
   if (!window.Create(L"AXIOM", origin, size)) {

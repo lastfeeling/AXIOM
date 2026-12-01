@@ -379,30 +379,48 @@ Future<void> _editIntDialog(
   required Future<void> Function(int) onSave,
 }) async {
   final ctrl = TextEditingController(text: initial.toString());
+  String? errorText;
+  int? validated;
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: ctrl,
-        keyboardType: TextInputType.number,
-        autofocus: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: '1 - 65535',
+            errorText: errorText,
+          ),
+          onChanged: (_) {
+            if (errorText != null) setLocal(() => errorText = null);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final p = int.tryParse(ctrl.text.trim());
+              if (p == null || p < 1 || p > 65535) {
+                setLocal(() => errorText = '请输入 1-65535 端口');
+                return;
+              }
+              validated = p;
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('保存'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('保存'),
-        ),
-      ],
     ),
   );
-  final parsed = int.tryParse(ctrl.text.trim());
-  if (ok == true && parsed != null && parsed > 0 && parsed <= 65535) {
-    await onSave(parsed);
+  if (ok == true && validated != null) {
+    await onSave(validated!);
   }
 }
 
@@ -413,21 +431,38 @@ Future<void> _editStringDialog(
   required Future<void> Function(String) onSave,
 }) async {
   final ctrl = TextEditingController(text: initial);
+  String? errorText;
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(controller: ctrl, autofocus: true),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('取消'),
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(errorText: errorText),
+          onChanged: (_) {
+            if (errorText != null) setLocal(() => errorText = null);
+          },
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('保存'),
-        ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = ctrl.text.trim();
+              if (v.isEmpty) {
+                setLocal(() => errorText = '内容不能为空');
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
     ),
   );
   if (ok == true && ctrl.text.trim().isNotEmpty) {
@@ -495,7 +530,7 @@ class NetworkSettingsScreen extends ConsumerWidget {
               trailingValue: '${settings.clashApiPort}',
               onTap: () => _editIntDialog(
                 context,
-                title: 'Clash API 端口',
+                title: '控制端口',
                 initial: settings.clashApiPort,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(clashApiPort: v),
@@ -557,7 +592,7 @@ class NetworkSettingsScreen extends ConsumerWidget {
                   .replaceFirst(RegExp(r'^https?://'), ''),
               onTap: () => _editStringDialog(
                 context,
-                title: '测速 URL',
+                title: '测速地址',
                 initial: settings.urlTestUrl,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(urlTestUrl: v),
@@ -580,10 +615,11 @@ class CoreSettingsScreen extends ConsumerWidget {
 
   final bool embedded;
 
-  String _coreShortName(CoreEngineType core) => switch (core) {
-        CoreEngineType.singBox => 'sing-box',
-        CoreEngineType.xray => 'Xray-core',
-        CoreEngineType.mihomo => 'Mihomo',
+  String _logLevelLabel(String level) => switch (level.toLowerCase()) {
+        'debug' => '调试',
+        'warn' => '警告',
+        'error' => '错误',
+        _ => '信息',
       };
 
   @override
@@ -591,6 +627,11 @@ class CoreSettingsScreen extends ConsumerWidget {
     final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
+    final statusTag = Platform.isAndroid
+        ? (ui.androidLibboxAvailable ? 'v$kSingBoxVersion' : '未就绪')
+        : (SingBoxCoreAdapter.resolveDesktopBinary('sing-box') != null
+            ? 'v$kSingBoxVersion'
+            : '未检测到');
 
     return _SubscreenShell(
       title: '内核',
@@ -599,35 +640,34 @@ class CoreSettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: '代理内核',
           children: [
-            for (final core in CoreEngineType.values)
-              Builder(
-                builder: (context) {
-                  final canUse = core == CoreEngineType.singBox ||
-                      (Platform.isWindows &&
-                          SingBoxCoreAdapter.resolveDesktopBinary(
-                                core == CoreEngineType.mihomo
-                                    ? 'mihomo'
-                                    : 'xray',
-                              ) !=
-                              null);
-                  final tag = core == CoreEngineType.singBox &&
-                          Platform.isAndroid
-                      ? (ui.androidLibboxAvailable
-                          ? 'v$kSingBoxVersion'
-                          : '未就绪')
-                      : (canUse ? null : '未安装');
-                  return SettingsCheckRow(
-                    icon: Icons.memory_rounded,
-                    title: _coreShortName(core),
-                    trailingValue: tag,
-                    selected: settings.activeCore == core,
-                    enabled: canUse,
-                    onTap: () => notifier.updateSettings(
-                      settings.copyWith(activeCore: core),
-                    ),
+            SettingsNavRow(
+              icon: Icons.memory_rounded,
+              title: 'sing-box',
+              trailingValue: statusTag,
+              showChevron: false,
+            ),
+            SettingsNavRow(
+              icon: Icons.article_outlined,
+              title: '日志等级',
+              trailingValue: _logLevelLabel(settings.logLevel),
+              onTap: () async {
+                final picked = await _showOptionSheet<String>(
+                  context,
+                  title: '日志等级',
+                  current: settings.logLevel,
+                  options: const [
+                    ('info', '信息'),
+                    ('warn', '警告'),
+                    ('error', '错误'),
+                  ],
+                );
+                if (picked != null) {
+                  await notifier.updateSettings(
+                    settings.copyWith(logLevel: picked),
                   );
-                },
-              ),
+                }
+              },
+            ),
           ],
         ),
       ],
@@ -652,18 +692,59 @@ class BackupRestoreScreen extends ConsumerWidget {
       embedded: embedded,
       children: [
         SettingsSection(
+          title: '备份文件',
+          children: [
+            SettingsNavRow(
+              icon: Icons.save_alt_rounded,
+              title: '导出备份文件',
+              trailingValue: 'JSON',
+              showChevron: false,
+              onTap: () async {
+                final ok = await notifier.exportBackupToFile();
+                if (ok && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('备份文件已保存')),
+                  );
+                }
+              },
+            ),
+            SettingsNavRow(
+              icon: Icons.folder_open_rounded,
+              title: '从文件恢复',
+              trailingValue: 'JSON',
+              showChevron: false,
+              onTap: () async {
+                try {
+                  final ok = await notifier.importBackupFromFile();
+                  if (ok == true && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('备份恢复成功')),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('恢复失败：$e')),
+                    );
+                  }
+                }
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
           title: '剪贴板',
           children: [
             SettingsNavRow(
               icon: Icons.upload_outlined,
-              title: '导出配置备份',
-              trailingValue: 'JSON',
+              title: '导出到剪贴板',
               showChevron: false,
               onTap: () {
                 final json = notifier.exportBackupJson();
                 Clipboard.setData(ClipboardData(text: json));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制配置备份到剪贴板')),
+                  const SnackBar(content: Text('已复制备份到剪贴板')),
                 );
               },
             ),
@@ -674,7 +755,14 @@ class BackupRestoreScreen extends ConsumerWidget {
               onTap: () async {
                 final clip = await Clipboard.getData(Clipboard.kTextPlain);
                 final raw = clip?.text ?? '';
-                if (raw.trim().isEmpty) return;
+                if (raw.trim().isEmpty) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('剪贴板为空')),
+                    );
+                  }
+                  return;
+                }
                 try {
                   await notifier.importBackupJson(raw);
                   if (context.mounted) {
@@ -685,7 +773,7 @@ class BackupRestoreScreen extends ConsumerWidget {
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('恢复失败: $e')),
+                      SnackBar(content: Text('恢复失败：$e')),
                     );
                   }
                 }
@@ -707,11 +795,196 @@ class DesktopSettingsScreen extends ConsumerWidget {
 
   final bool embedded;
 
+  static const _hotkeyPresets = <({String label, int mods, int vk})>[
+    (label: 'Ctrl+Alt+S', mods: kWinModCtrl | kWinModAlt, vk: 0x53),
+    (label: 'Ctrl+Shift+A', mods: kWinModCtrl | kWinModShift, vk: 0x41),
+    (label: 'Ctrl+Alt+P', mods: kWinModCtrl | kWinModAlt, vk: 0x50),
+    (label: 'Ctrl+Alt+A', mods: kWinModCtrl | kWinModAlt, vk: 0x41),
+  ];
+
+  static ({int vk, String name})? _resolveWinVk(LogicalKeyboardKey key) {
+    final label = key.keyLabel.toUpperCase();
+    if (label.length == 1) {
+      final code = label.codeUnitAt(0);
+      if (code >= 0x41 && code <= 0x5A) {
+        return (vk: code, name: label);
+      }
+      if (code >= 0x30 && code <= 0x39) {
+        return (vk: code, name: label);
+      }
+    }
+    final fKeys = <LogicalKeyboardKey, (int, String)>{
+      LogicalKeyboardKey.f1: (0x70, 'F1'),
+      LogicalKeyboardKey.f2: (0x71, 'F2'),
+      LogicalKeyboardKey.f3: (0x72, 'F3'),
+      LogicalKeyboardKey.f4: (0x73, 'F4'),
+      LogicalKeyboardKey.f5: (0x74, 'F5'),
+      LogicalKeyboardKey.f6: (0x75, 'F6'),
+      LogicalKeyboardKey.f7: (0x76, 'F7'),
+      LogicalKeyboardKey.f8: (0x77, 'F8'),
+      LogicalKeyboardKey.f9: (0x78, 'F9'),
+      LogicalKeyboardKey.f10: (0x79, 'F10'),
+      LogicalKeyboardKey.f11: (0x7A, 'F11'),
+      LogicalKeyboardKey.f12: (0x7B, 'F12'),
+      LogicalKeyboardKey.space: (0x20, 'Space'),
+      LogicalKeyboardKey.backquote: (0xC0, '`'),
+    };
+    final hit = fKeys[key];
+    return hit != null ? (vk: hit.$1, name: hit.$2) : null;
+  }
+
+  Future<void> _showHotkeyRecorderModal(
+    BuildContext context,
+    AppSettings settings,
+    AppStateNotifier notifier,
+  ) async {
+    int draftMods = settings.hotkeyModifiers;
+    int draftVk = settings.hotkeyVk;
+    String draftLabel = settings.hotkeyLabel;
+
+    await showAdaptiveModal<void>(
+      context: context,
+      desktopMaxWidth: 420,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final scheme = Theme.of(ctx).colorScheme;
+          return Focus(
+            autofocus: true,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              final resolved = _resolveWinVk(event.logicalKey);
+              if (resolved == null) return KeyEventResult.ignored;
+              final hw = HardwareKeyboard.instance;
+              int mods = 0;
+              final parts = <String>[];
+              if (hw.isControlPressed) {
+                mods |= kWinModCtrl;
+                parts.add('Ctrl');
+              }
+              if (hw.isAltPressed) {
+                mods |= kWinModAlt;
+                parts.add('Alt');
+              }
+              if (hw.isShiftPressed) {
+                mods |= kWinModShift;
+                parts.add('Shift');
+              }
+              if ((mods & (kWinModCtrl | kWinModAlt)) == 0) {
+                return KeyEventResult.ignored;
+              }
+              parts.add(resolved.name);
+              setLocal(() {
+                draftMods = mods;
+                draftVk = resolved.vk;
+                draftLabel = parts.join('+');
+              });
+              return KeyEventResult.handled;
+            },
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '快捷键设置',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 18,
+                      ),
+                      decoration: BoxDecoration(
+                        color: MifanSurfaceLevel.block.colorOf(scheme),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            draftLabel,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '请直接按下 Ctrl / Alt 加任意键录入',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final p in _hotkeyPresets)
+                          ChoiceChip(
+                            showCheckmark: false,
+                            label: Text(p.label),
+                            selected: draftLabel == p.label,
+                            onSelected: (_) => setLocal(() {
+                              draftMods = p.mods;
+                              draftVk = p.vk;
+                              draftLabel = p.label;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            await notifier.updateSettings(
+                              settings.copyWith(
+                                hotkeyEnabled: true,
+                                hotkeyModifiers: draftMods,
+                                hotkeyVk: draftVk,
+                                hotkeyLabel: draftLabel,
+                              ),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('保存'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
+    final scheme = Theme.of(context).colorScheme;
 
     return _SubscreenShell(
       title: '桌面',
@@ -722,7 +995,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
           children: [
             SettingsSwitchRow(
               icon: Icons.vertical_align_bottom_rounded,
-              title: '关闭时最小化到托盘',
+              title: '最小化到托盘',
               value: settings.closeToTray,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(closeToTray: v),
@@ -734,12 +1007,52 @@ class DesktopSettingsScreen extends ConsumerWidget {
               value: ui.windowsAutoStart,
               onChanged: notifier.setWindowsAutoStart,
             ),
-            const SettingsNavRow(
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
+          title: '快捷键',
+          children: [
+            SettingsSwitchRow(
               icon: Icons.keyboard_command_key_rounded,
               title: '全局快捷键',
-              trailingValue: 'Ctrl+Alt+A',
-              showChevron: false,
+              value: settings.hotkeyEnabled,
+              onChanged: (v) => notifier.updateSettings(
+                settings.copyWith(hotkeyEnabled: v),
+              ),
             ),
+            if (settings.hotkeyEnabled)
+              SettingsNavRow(
+                icon: Icons.edit_note_rounded,
+                title: '触发按键',
+                trailingWidget: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (ui.windowsHotkeyConflict
+                            ? scheme.error
+                            : scheme.primary)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    ui.windowsHotkeyConflict
+                        ? '冲突 · ${settings.hotkeyLabel}'
+                        : settings.hotkeyLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: ui.windowsHotkeyConflict
+                          ? scheme.error
+                          : scheme.primary,
+                    ),
+                  ),
+                ),
+                onTap: () =>
+                    _showHotkeyRecorderModal(context, settings, notifier),
+              ),
           ],
         ),
         const SizedBox(height: 18),
@@ -749,13 +1062,13 @@ class DesktopSettingsScreen extends ConsumerWidget {
             SettingsNavRow(
               icon: Icons.admin_panel_settings_outlined,
               title: '运行权限',
-              trailingValue: ui.windowsIsAdmin ? '管理员' : '以管理员重启',
+              trailingValue: ui.windowsIsAdmin ? '管理员' : '提权重启',
               showChevron: !ui.windowsIsAdmin,
               onTap: ui.windowsIsAdmin ? null : notifier.relaunchWindowsAsAdmin,
             ),
             SettingsNavRow(
               icon: Icons.logout_rounded,
-              title: '退出 AXIOM',
+              title: '退出应用',
               destructive: true,
               showChevron: false,
               onTap: notifier.exitWindowsAppCleanly,

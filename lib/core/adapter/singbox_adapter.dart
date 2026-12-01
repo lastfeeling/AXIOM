@@ -27,6 +27,46 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
   static const _methodChannel = MethodChannel('app.mifan.client/vpn_control');
   static const _statusChannel = EventChannel('app.mifan.client/vpn_status');
+  static final _deepLinkController = StreamController<String>.broadcast();
+
+  static Stream<String> get androidDeepLinkStream => _deepLinkController.stream;
+
+  static Future<String?> consumeAndroidInitialDeepLink() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final raw =
+          await _methodChannel.invokeMethod<String>('consumeInitialDeepLink');
+      final trimmed = raw?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> exportAndroidBackupFile({
+    required String suggestedName,
+    required String content,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>('exportBackupFile', {
+            'suggestedName': suggestedName,
+            'content': content,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> importAndroidBackupFile() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _methodChannel.invokeMethod<String>('importBackupFile');
+    } catch (_) {
+      return null;
+    }
+  }
 
   final String? desktopBinaryPath;
   final bool ephemeralInstance;
@@ -88,12 +128,19 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     }
   }
 
-  Future<void> _startAndroid(CoreStartRequest request) async {
+  void ensureAndroidEventStreamAttached() {
+    if (!Platform.isAndroid || ephemeralInstance) return;
     _androidEventSub ??= _statusChannel.receiveBroadcastStream().listen(
       (event) {
         if (event is Map) {
           final status = event['state']?.toString();
           final msg = event['message']?.toString();
+          if (status == 'deep_link') {
+            if (msg != null && msg.trim().isNotEmpty) {
+              _deepLinkController.add(msg.trim());
+            }
+            return;
+          }
           if (msg != null && msg.isNotEmpty) {
             _emitLog(status == 'error' ? 'error' : 'info', msg);
           }
@@ -115,6 +162,10 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         _emitLog('error', 'Android VPN 状态流异常: $err');
       },
     );
+  }
+
+  Future<void> _startAndroid(CoreStartRequest request) async {
+    ensureAndroidEventStreamAttached();
 
     try {
       final result = await _methodChannel.invokeMethod<Map<Object?, Object?>>(

@@ -16,6 +16,7 @@ import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
+import '../core/parser/deep_link_parser.dart';
 import '../core/parser/node_rename_engine.dart';
 import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
@@ -71,10 +72,12 @@ class AppUiState {
     this.rulesetStatus,
     this.rulesetUpdateProgress,
     this.lastError,
+    this.lastNotice,
     this.lastCompiledConfigJson,
     this.androidLibboxAvailable = false,
     this.windowsIsAdmin = false,
     this.windowsAutoStart = false,
+    this.windowsHotkeyConflict = false,
   });
 
   final AppDataSnapshot data;
@@ -92,10 +95,12 @@ class AppUiState {
   final RulesetStatusInfo? rulesetStatus;
   final RulesetUpdateProgress? rulesetUpdateProgress;
   final String? lastError;
+  final String? lastNotice;
   final String? lastCompiledConfigJson;
   final bool androidLibboxAvailable;
   final bool windowsIsAdmin;
   final bool windowsAutoStart;
+  final bool windowsHotkeyConflict;
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
@@ -353,10 +358,13 @@ class AppUiState {
     bool clearRulesetUpdateProgress = false,
     String? lastError,
     bool clearError = false,
+    String? lastNotice,
+    bool clearNotice = false,
     String? lastCompiledConfigJson,
     bool? androidLibboxAvailable,
     bool? windowsIsAdmin,
     bool? windowsAutoStart,
+    bool? windowsHotkeyConflict,
   }) {
     final nextState = AppUiState(
       data: data ?? this.data,
@@ -380,12 +388,15 @@ class AppUiState {
           ? null
           : (rulesetUpdateProgress ?? this.rulesetUpdateProgress),
       lastError: clearError ? null : (lastError ?? this.lastError),
+      lastNotice: clearNotice ? null : (lastNotice ?? this.lastNotice),
       lastCompiledConfigJson:
           lastCompiledConfigJson ?? this.lastCompiledConfigJson,
       androidLibboxAvailable:
           androidLibboxAvailable ?? this.androidLibboxAvailable,
       windowsIsAdmin: windowsIsAdmin ?? this.windowsIsAdmin,
       windowsAutoStart: windowsAutoStart ?? this.windowsAutoStart,
+      windowsHotkeyConflict:
+          windowsHotkeyConflict ?? this.windowsHotkeyConflict,
     );
     // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
     if (data == null && connectionState == null && proxyGroups == null) {
@@ -436,10 +447,12 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.rulesetStatus,
         s.rulesetUpdateProgress,
         s.lastError,
+        s.lastNotice,
         s.lastCompiledConfigJson,
         s.androidLibboxAvailable,
         s.windowsIsAdmin,
         s.windowsAutoStart,
+        s.windowsHotkeyConflict,
       ),
     ),
   );
@@ -456,10 +469,12 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     rulesetStatus: core.$10,
     rulesetUpdateProgress: core.$11,
     lastError: core.$12,
-    lastCompiledConfigJson: core.$13,
-    androidLibboxAvailable: core.$14,
-    windowsIsAdmin: core.$15,
-    windowsAutoStart: core.$16,
+    lastNotice: core.$13,
+    lastCompiledConfigJson: core.$14,
+    androidLibboxAvailable: core.$15,
+    windowsIsAdmin: core.$16,
+    windowsAutoStart: core.$17,
+    windowsHotkeyConflict: core.$18,
   );
 });
 
@@ -481,10 +496,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
   StreamSubscription<({List<ActiveConnection> connections, int totalUp, int totalDown})>?
       _connSub;
   StreamSubscription<DesktopNativeEvent>? _desktopEventSub;
+  StreamSubscription<String>? _androidDeepLinkSub;
   Timer? _autoUpdateTimer;
   Timer? _startupAutoUpdateTimer;
   Timer? _connectedAutoUpdateTimer;
   Timer? _logFlushTimer;
+  Timer? _liveReloadTimer;
+  Future<void>? _connectInFlight;
 
   final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
   final Map<String, ({int failures, DateTime lastFailAt})> _autoUpdateBackoff =
@@ -583,6 +601,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final initialVpnState = await _coreAdapter!.queryStatus();
 
     var effectiveLoaded = loaded;
+    if (effectiveLoaded.settings.activeCore != CoreEngineType.singBox) {
+      effectiveLoaded = effectiveLoaded.copyWith(
+        settings: effectiveLoaded.settings.copyWith(
+          activeCore: CoreEngineType.singBox,
+        ),
+      );
+      await _repository!.save(effectiveLoaded);
+    }
     if (!effectiveLoaded.settings.portMigrated10808) {
       final migratedPort = effectiveLoaded.settings.mixedPort == 7890
           ? kDefaultMixedPort
@@ -603,12 +629,24 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     var winAdmin = false;
     var winAutoStart = false;
+    var winHotkeyConflict = false;
     var shouldAutoConnect = false;
+    String? initialDeepLink;
+
+    if (Platform.isAndroid) {
+      _androidDeepLinkSub?.cancel();
+      _androidDeepLinkSub = SingBoxCoreAdapter.androidDeepLinkStream.listen(
+        (link) => unawaited(handleIncomingDeepLink(link)),
+      );
+      initialDeepLink = await SingBoxCoreAdapter.consumeAndroidInitialDeepLink();
+    }
+
     if (Platform.isWindows) {
       final desktopInit = await WindowsDesktopBridge.getInitialDesktopState();
       winAdmin = desktopInit.isAdmin;
       winAutoStart = desktopInit.autoStart;
       shouldAutoConnect = desktopInit.autoConnect;
+      initialDeepLink = desktopInit.initialDeepLink;
       if (desktopInit.nativeAvailable &&
           !winAdmin &&
           effectiveLoaded.settings.takeoverMode == InboundTakeoverMode.tun) {
@@ -623,6 +661,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         effectiveLoaded.settings.closeToTray,
       );
       await _syncWindowsAcrylic(effectiveLoaded.settings);
+      final hkRes = await _syncWindowsHotkey(effectiveLoaded.settings);
+      winHotkeyConflict = hkRes.conflict;
       _attachWindowsDesktopEvents();
     }
 
@@ -638,9 +678,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
       androidLibboxAvailable: libboxOk,
       windowsIsAdmin: winAdmin,
       windowsAutoStart: winAutoStart,
+      windowsHotkeyConflict: winHotkeyConflict,
     );
     _syncWindowsTray();
     _startAutoUpdateScheduler();
+
+    if (initialDeepLink != null && initialDeepLink.isNotEmpty) {
+      unawaited(handleIncomingDeepLink(initialDeepLink));
+    }
 
     if (shouldAutoConnect) {
       unawaited(connect());
@@ -724,15 +769,28 @@ class AppStateNotifier extends Notifier<AppUiState> {
         final prevFails = _autoUpdateBackoff[group.id]?.failures ?? 0;
         _autoUpdateBackoff[group.id] =
             (failures: prevFails + 1, lastFailAt: DateTime.now());
+        final safeErr = SubscriptionDeepLinkParser.sanitizeErrorText(e);
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
             level: 'warn',
-            message: '自动更新订阅「${group.name}」失败: $e',
+            message: '自动更新订阅「${group.name}」失败: $safeErr',
           ),
         );
       }
     }
+  }
+
+  Future<({bool ok, bool conflict})> _syncWindowsHotkey(
+    AppSettings settings,
+  ) async {
+    if (!Platform.isWindows) return (ok: true, conflict: false);
+    return WindowsDesktopBridge.setGlobalHotkey(
+      enabled: settings.hotkeyEnabled,
+      modifiers: settings.hotkeyModifiers,
+      vkCode: settings.hotkeyVk,
+      label: settings.hotkeyLabel,
+    );
   }
 
   Future<void> _syncWindowsAcrylic(AppSettings settings) async {
@@ -757,6 +815,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         case 'setMode':
           final mode = InboundTakeoverMode.fromString(ev.payload);
           await setTakeoverModeAndReconnectIfNeeded(mode);
+        case 'deepLink':
+          await handleIncomingDeepLink(ev.payload);
         case 'requestExit':
           await exitWindowsAppCleanly();
       }
@@ -793,11 +853,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
   }
 
-  ProxyCoreAdapter _createCoreAdapter(CoreEngineType engine) => switch (engine) {
-        CoreEngineType.singBox => SingBoxCoreAdapter(),
-        CoreEngineType.xray => DesktopExternalCoreAdapter(CoreEngineType.xray),
-        CoreEngineType.mihomo => DesktopExternalCoreAdapter(CoreEngineType.mihomo),
-      };
+  ProxyCoreAdapter _createCoreAdapter(CoreEngineType _) {
+    return SingBoxCoreAdapter()..ensureAndroidEventStreamAttached();
+  }
 
   void _attachCoreStreams() {
     _stateSub?.cancel();
@@ -866,6 +924,21 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> connect() async {
+    if (_connectInFlight != null) {
+      return _connectInFlight!;
+    }
+    final fut = _connectSerialized();
+    _connectInFlight = fut;
+    try {
+      await fut;
+    } finally {
+      if (identical(_connectInFlight, fut)) {
+        _connectInFlight = null;
+      }
+    }
+  }
+
+  Future<void> _connectSerialized() async {
     state = state.copyWith(clearError: true);
     final adapter = _coreAdapter;
     if (adapter == null) return;
@@ -1730,6 +1803,91 @@ class AppStateNotifier extends Notifier<AppUiState> {
     return [...otherNodes, ...transformed, ...disabledGroupNodes];
   }
 
+  /// Preserves existing node `id` (plus `latencyMs` & `tcpPingMs` when endpoint matches)
+  /// across subscription refreshes so `selectedNodeId`, specific-node routing rules,
+  /// and chain `detourNodeId` references remain stable instead of resetting on every update.
+  List<ProxyNode> _reconcileRefreshedNodes(
+    List<ProxyNode> previousNodes,
+    List<ProxyNode> freshNodes,
+  ) {
+    if (previousNodes.isEmpty || freshNodes.isEmpty) return freshNodes;
+
+    String primaryKey(ProxyNode n) =>
+        '${n.sourceId ?? ''}|${n.originalName}|${n.protocol.name}|${n.server.toLowerCase()}|${n.port}';
+    String nameKey(ProxyNode n) =>
+        '${n.sourceId ?? ''}|${n.originalName}|${n.protocol.name}';
+    String endpointKey(ProxyNode n) =>
+        '${n.sourceId ?? ''}|${n.protocol.name}|${n.server.toLowerCase()}|${n.port}';
+
+    final byPrimary = <String, Queue<ProxyNode>>{};
+    final byName = <String, Queue<ProxyNode>>{};
+    final byEndpoint = <String, Queue<ProxyNode>>{};
+
+    for (final old in previousNodes) {
+      if (old.isChained) continue;
+      byPrimary.putIfAbsent(primaryKey(old), Queue<ProxyNode>.new).add(old);
+      byName.putIfAbsent(nameKey(old), Queue<ProxyNode>.new).add(old);
+      byEndpoint.putIfAbsent(endpointKey(old), Queue<ProxyNode>.new).add(old);
+    }
+
+    final usedOldIds = <String>{};
+    ProxyNode? takeUnused(Queue<ProxyNode>? q) {
+      if (q == null) return null;
+      while (q.isNotEmpty) {
+        final cand = q.removeFirst();
+        if (usedOldIds.add(cand.id)) return cand;
+      }
+      return null;
+    }
+
+    final out = List<ProxyNode>.of(freshNodes);
+    final matchedIndices = <int>{};
+
+    // Pass 1: Exact `(source, rawName, protocol, server, port)` match
+    for (int i = 0; i < out.length; i++) {
+      final n = out[i];
+      final old = takeUnused(byPrimary[primaryKey(n)]);
+      if (old != null) {
+        matchedIndices.add(i);
+        out[i] = n.copyWith(
+          id: old.id,
+          latencyMs: old.latencyMs,
+          tcpPingMs: old.tcpPingMs,
+        );
+      }
+    }
+
+    // Pass 2: Same `(source, rawName, protocol)` (endpoint IP rotated) or same `(source, protocol, server, port)` (renamed)
+    for (int i = 0; i < out.length; i++) {
+      if (matchedIndices.contains(i)) continue;
+      final n = out[i];
+      final bySameName = takeUnused(byName[nameKey(n)]);
+      if (bySameName != null) {
+        final sameEndpoint =
+            bySameName.server.toLowerCase() == n.server.toLowerCase() &&
+                bySameName.port == n.port;
+        out[i] = n.copyWith(
+          id: bySameName.id,
+          latencyMs: sameEndpoint ? bySameName.latencyMs : null,
+          tcpPingMs: sameEndpoint ? bySameName.tcpPingMs : null,
+          clearLatency: !sameEndpoint,
+          clearTcpPing: !sameEndpoint,
+        );
+        continue;
+      }
+      final bySameEndpoint = takeUnused(byEndpoint[endpointKey(n)]);
+      if (bySameEndpoint != null) {
+        out[i] = n.copyWith(
+          id: bySameEndpoint.id,
+          latencyMs: bySameEndpoint.latencyMs,
+          tcpPingMs: bySameEndpoint.tcpPingMs,
+        );
+      }
+    }
+
+    return out;
+  }
+
   Future<int> _refreshGroupCore(SubscriptionGroup group) async {
     final settings = state.data.settings;
     final isConnected = state.connectionState == VpnConnectionState.connected;
@@ -1758,7 +1916,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
             );
             fetchedBySource[src.id] = res;
           } catch (e) {
-            errBySource[src.id] = e.toString().replaceFirst('Bad state: ', '');
+            errBySource[src.id] = SubscriptionDeepLinkParser.sanitizeErrorText(e)
+                .replaceFirst('Bad state: ', '');
           }
         }
       }
@@ -1814,15 +1973,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
         lastUpdatedAt: now,
       );
 
-      // Replace ONLY nodes belonging to sources that succeeded; keep failed/untouched sources & chains!
+      // Replace ONLY nodes belonging to sources that succeeded; reconcile IDs & latencies!
+      final oldReplacedNodes = [
+        for (final n in state.data.nodes)
+          if (n.groupId == group.id &&
+              !n.isChained &&
+              n.sourceId != null &&
+              fetchedBySource.containsKey(n.sourceId))
+            n,
+      ];
       final oldById = {
         for (final n in state.data.nodes)
           if (n.groupId == group.id) n.id: n,
       };
-      final freshSourceNodes = <ProxyNode>[];
+      final rawFreshSourceNodes = <ProxyNode>[];
       for (final entry in fetchedBySource.entries) {
         for (final n in entry.value.parsed.nodes) {
-          freshSourceNodes.add(
+          rawFreshSourceNodes.add(
             n.copyWith(
               groupId: group.id,
               sourceId: entry.key,
@@ -1831,13 +1998,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
           );
         }
       }
+      final freshSourceNodes = _reconcileRefreshedNodes(
+        oldReplacedNodes,
+        rawFreshSourceNodes,
+      );
       final newBySourceAndRaw = {
         for (final n in freshSourceNodes)
           '${n.sourceId}|${n.originalName}': n,
       };
+      final newIds = {for (final n in freshSourceNodes) n.id};
 
       ProxyNode relinkChain(ProxyNode n) {
-        if (!n.isChained) return n;
+        if (!n.isChained || newIds.contains(n.detourNodeId)) return n;
         final oldRelay = oldById[n.detourNodeId];
         if (oldRelay == null) return n;
         final remapped =
@@ -1909,19 +2081,25 @@ class AppStateNotifier extends Notifier<AppUiState> {
       trafficInfo: fetched.trafficInfo ?? latestGroup.trafficInfo,
     );
 
+    final oldGroupNonChained = [
+      for (final n in state.data.nodes)
+        if (n.groupId == group.id && !n.isChained) n,
+    ];
     final oldGroupNodesById = {
       for (final n in state.data.nodes)
         if (n.groupId == group.id) n.id: n,
     };
-    final rawFreshNodes = [
-      for (final n in fetched.parsed.nodes) n.copyWith(rawName: n.name),
-    ];
+    final rawFreshNodes = _reconcileRefreshedNodes(
+      oldGroupNonChained,
+      [for (final n in fetched.parsed.nodes) n.copyWith(rawName: n.name)],
+    );
     final newGroupNodesByRaw = {
       for (final n in rawFreshNodes) n.originalName: n,
     };
+    final newGroupIds = {for (final n in rawFreshNodes) n.id};
 
     ProxyNode relinkSingle(ProxyNode n) {
-      if (!n.isChained) return n;
+      if (!n.isChained || newGroupIds.contains(n.detourNodeId)) return n;
       final oldRelay = oldGroupNodesById[n.detourNodeId];
       if (oldRelay != null) {
         final remapped = newGroupNodesByRaw[oldRelay.originalName];
@@ -1956,7 +2134,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     var nextSettings = state.data.settings;
     if (nextSettings.selectedGroupId == group.id &&
         nextSettings.selectedNodeId != kAutoFastestNodeId &&
-        visibleNodes.isNotEmpty) {
+        visibleNodes.isNotEmpty &&
+        !visibleNodes.any((n) => n.id == nextSettings.selectedNodeId)) {
       nextSettings = nextSettings.copyWith(
         selectedNodeId: visibleNodes.first.id,
       );
@@ -2053,19 +2232,28 @@ class AppStateNotifier extends Notifier<AppUiState> {
         lastUpdatedAt: now,
       );
 
-      final freshNodes = [
-        for (final n in fetched.parsed.nodes)
-          n.copyWith(
-            groupId: aggGroupId,
-            sourceId: sourceId,
-            rawName: n.name,
-          ),
+      final oldSourceNodes = [
+        for (final n in state.data.nodes)
+          if (n.groupId == aggGroupId && n.sourceId == sourceId && !n.isChained)
+            n,
       ];
+      final freshNodes = _reconcileRefreshedNodes(
+        oldSourceNodes,
+        [
+          for (final n in fetched.parsed.nodes)
+            n.copyWith(
+              groupId: aggGroupId,
+              sourceId: sourceId,
+              rawName: n.name,
+            ),
+        ],
+      );
       final oldById = {
         for (final n in state.data.nodes)
           if (n.groupId == aggGroupId && n.sourceId == sourceId) n.id: n,
       };
       final newByRaw = {for (final n in freshNodes) n.originalName: n};
+      final newIds = {for (final n in freshNodes) n.id};
 
       final kept = <ProxyNode>[];
       for (final n in state.data.nodes) {
@@ -2074,7 +2262,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
             !n.isChained) {
           continue;
         }
-        if (n.isChained && oldById.containsKey(n.detourNodeId)) {
+        if (n.isChained &&
+            !newIds.contains(n.detourNodeId) &&
+            oldById.containsKey(n.detourNodeId)) {
           final remapped = newByRaw[oldById[n.detourNodeId]!.originalName];
           kept.add(remapped != null ? n.copyWith(detourNodeId: remapped.id) : n);
         } else {
@@ -2094,7 +2284,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
       return state.activeNodeCountForSource(aggGroupId, sourceId);
     } catch (e) {
-      final errMsg = e.toString().replaceFirst('Bad state: ', '');
+      final errMsg = SubscriptionDeepLinkParser.sanitizeErrorText(e)
+          .replaceFirst('Bad state: ', '');
       final latestGroup =
           state.data.groups.where((g) => g.id == aggGroupId).firstOrNull ??
               group;
@@ -2157,7 +2348,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
           succeeded++;
         } catch (e) {
           failed++;
-          errors[group.id] = e.toString().replaceFirst('Bad state: ', '');
+          errors[group.id] = SubscriptionDeepLinkParser.sanitizeErrorText(e)
+              .replaceFirst('Bad state: ', '');
         } finally {
           completed++;
           state = state.copyWith(
@@ -2465,6 +2657,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
         userAgent: src.userAgent,
         lastUpdatedAt: src.lastUpdatedAt,
         trafficInfo: src.trafficInfo,
+        autoUpdateEnabled: agg.autoUpdateEnabled,
+        autoUpdateHours: agg.autoUpdateHours,
+        customAutoUpdateHours: agg.customAutoUpdateHours,
+        updateOnlyWhenConnected: agg.updateOnlyWhenConnected,
+        sortMode: agg.sortMode,
+        isPinned: agg.isPinned,
         orderIndex: baseOrder + i,
       );
       newGroupBySourceId[src.id] = standalone;
@@ -2495,13 +2693,24 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     var nextSettings = state.data.settings;
     if (nextSettings.selectedGroupId == aggGroupId) {
-      final firstNodes =
-          restoredNodes.where((n) => n.groupId == firstRestoredId).toList();
-      nextSettings = nextSettings.copyWith(
-        selectedGroupId: firstRestoredId,
-        selectedNodeId: firstNodes.isNotEmpty ? firstNodes.first.id : null,
-        clearSelectedNode: firstNodes.isEmpty,
-      );
+      final prevNodeId = nextSettings.selectedNodeId;
+      final preservedNode = prevNodeId != null
+          ? restoredNodes.where((n) => n.id == prevNodeId).firstOrNull
+          : null;
+      if (preservedNode != null) {
+        nextSettings = nextSettings.copyWith(
+          selectedGroupId: preservedNode.groupId,
+          selectedNodeId: preservedNode.id,
+        );
+      } else {
+        final firstNodes =
+            restoredNodes.where((n) => n.groupId == firstRestoredId).toList();
+        nextSettings = nextSettings.copyWith(
+          selectedGroupId: firstRestoredId,
+          selectedNodeId: firstNodes.isNotEmpty ? firstNodes.first.id : null,
+          clearSelectedNode: firstNodes.isEmpty,
+        );
+      }
     }
 
     await _persist(
@@ -3127,8 +3336,39 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   // ==================== Routing, DNS & Settings ====================
 
+  void _scheduleLiveCoreReload() {
+    _liveReloadTimer?.cancel();
+    if (!state.initialized ||
+        state.connectionState != VpnConnectionState.connected) {
+      return;
+    }
+    _liveReloadTimer = Timer(const Duration(milliseconds: 350), () async {
+      _liveReloadTimer = null;
+      if (state.connectionState == VpnConnectionState.connected) {
+        await connect();
+      }
+    });
+  }
+
+  Future<void> setRoutingPreset(RoutingPreset preset) async {
+    final routing = state.data.routing;
+    if (routing.preset == preset &&
+        routing.finalActionOverride == null &&
+        routing.finalTargetNodeId == null) {
+      return;
+    }
+    await updateRouting(
+      routing.copyWith(
+        preset: preset,
+        clearFinalActionOverride: true,
+        clearFinalTargetNode: true,
+      ),
+    );
+  }
+
   Future<void> updateRouting(RoutingAndDnsConfig routing) async {
     await _persist(state.data.copyWith(routing: routing));
+    _scheduleLiveCoreReload();
   }
 
   Future<void> updateSettings(AppSettings settings) async {
@@ -3138,6 +3378,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final acrylicChanged =
         settings.liquidGlassEnabled != prevSettings.liquidGlassEnabled ||
             settings.themePreference != prevSettings.themePreference;
+    final hotkeyChanged = settings.hotkeyEnabled != prevSettings.hotkeyEnabled ||
+        settings.hotkeyModifiers != prevSettings.hotkeyModifiers ||
+        settings.hotkeyVk != prevSettings.hotkeyVk ||
+        settings.hotkeyLabel != prevSettings.hotkeyLabel;
     final bindingChanged = settings.mixedPort != prevSettings.mixedPort ||
         settings.allowLan != prevSettings.allowLan;
     final themeChanged =
@@ -3147,7 +3391,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
             settings.pureBlack != prevSettings.pureBlack ||
             settings.effectiveLiquidGlassMode !=
                 prevSettings.effectiveLiquidGlassMode ||
-            settings.floatingNavBar != prevSettings.floatingNavBar;
+            settings.floatingNavBar != prevSettings.floatingNavBar ||
+            hotkeyChanged;
     final wasConnected = state.connectionState == VpnConnectionState.connected;
 
     await _persist(
@@ -3160,6 +3405,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
       }
       if (acrylicChanged) {
         await _syncWindowsAcrylic(settings);
+      }
+      if (hotkeyChanged) {
+        final hk = await _syncWindowsHotkey(settings);
+        state = state.copyWith(windowsHotkeyConflict: hk.conflict);
       }
     }
     _syncWindowsTray();
@@ -3242,9 +3491,53 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> exitWindowsAppCleanly() async {
+    await _repository?.flush();
     await disconnect();
     await WindowsDesktopBridge.disableSystemProxy();
     await WindowsDesktopBridge.exitApp();
+  }
+
+  /// Handles `clash://`, `clashmeta://`, `sing-box://`, and `axiom://` one-click imports
+  /// on both cold start and warm wakeup across Android & Windows.
+  Future<void> handleIncomingDeepLink(String rawLink) async {
+    final parsed = SubscriptionDeepLinkParser.parse(rawLink);
+    if (parsed == null) {
+      state = state.copyWith(lastError: '无法识别的一键导入链接');
+      return;
+    }
+    state = state.copyWith(clearError: true, clearNotice: true);
+    final normalizedUrl = parsed.subscriptionUrl.trim();
+    final existing = state.data.groups
+        .where((g) => !g.isAggregated && (g.url?.trim() ?? '') == normalizedUrl)
+        .firstOrNull;
+
+    try {
+      if (existing != null) {
+        await updateSettings(
+          state.data.settings.copyWith(selectedGroupId: existing.id),
+        );
+        final count = await refreshSubscription(existing.id);
+        state = state.copyWith(
+          lastNotice: '已更新订阅「${existing.name}」（$count 个节点）',
+        );
+      } else {
+        final fallbackHost = Uri.tryParse(normalizedUrl)?.host ?? '导入订阅';
+        final count = await addAndFetchSubscription(
+          name: parsed.name ?? fallbackHost,
+          url: normalizedUrl,
+          userAgent: 'clash.meta/v1.18.0',
+          profileMode: ProfileMode.nodeList,
+        );
+        final activeName = state.activeGroup.name;
+        state = state.copyWith(
+          lastNotice: '已导入订阅「$activeName」（$count 个节点）',
+        );
+      }
+    } catch (e) {
+      final safeMsg = SubscriptionDeepLinkParser.sanitizeErrorText(e)
+          .replaceFirst('Bad state: ', '');
+      state = state.copyWith(lastError: '一键导入失败：$safeMsg');
+    }
   }
 
   // ==================== Connections, Logs & Backup ====================
@@ -3268,11 +3561,53 @@ class AppStateNotifier extends Notifier<AppUiState> {
     return _repository?.exportBackupJson(state.data) ?? '{}';
   }
 
+  Future<bool> exportBackupToFile() async {
+    final content = exportBackupJson();
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final suggested =
+        'axiom_backup_${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}.json';
+    if (Platform.isWindows) {
+      return WindowsDesktopBridge.exportBackupFile(
+        suggestedName: suggested,
+        content: content,
+      );
+    }
+    if (Platform.isAndroid) {
+      return SingBoxCoreAdapter.exportAndroidBackupFile(
+        suggestedName: suggested,
+        content: content,
+      );
+    }
+    return false;
+  }
+
+  /// Opens native file dialog to restore `.json` backup. Returns `null` if user cancelled.
+  Future<bool?> importBackupFromFile() async {
+    String? raw;
+    if (Platform.isWindows) {
+      raw = await WindowsDesktopBridge.importBackupFile();
+    } else if (Platform.isAndroid) {
+      raw = await SingBoxCoreAdapter.importAndroidBackupFile();
+    }
+    if (raw == null) return null;
+    await importBackupJson(raw);
+    return true;
+  }
+
   Future<void> importBackupJson(String raw) async {
     final repo = _repository;
     if (repo == null) return;
     final parsed = repo.parseBackupJson(raw);
-    await _persist(parsed);
+    await _persist(parsed, immediate: true);
+    if (Platform.isWindows) {
+      await WindowsDesktopBridge.setCloseToTray(parsed.settings.closeToTray);
+      await _syncWindowsAcrylic(parsed.settings);
+      final hk = await _syncWindowsHotkey(parsed.settings);
+      state = state.copyWith(windowsHotkeyConflict: hk.conflict);
+    }
+    _syncWindowsTray();
+    _scheduleLiveCoreReload();
   }
 
   void _cleanup() {
@@ -3282,11 +3617,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _startupAutoUpdateTimer?.cancel();
     _connectedAutoUpdateTimer?.cancel();
     _logFlushTimer?.cancel();
+    _liveReloadTimer?.cancel();
     _detachTelemetryStreams();
     _clashApi?.close();
     _stateSub?.cancel();
     _bootstrapLogSub?.cancel();
     _desktopEventSub?.cancel();
+    _androidDeepLinkSub?.cancel();
     unawaited(_repository?.flush());
     _coreAdapter?.dispose();
   }

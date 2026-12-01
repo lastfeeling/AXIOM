@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme.dart';
 import '../../core/compiler/singbox_config_compiler.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../settings/settings_subscreens.dart';
 
 class NodeEditorScreen extends ConsumerStatefulWidget {
   const NodeEditorScreen({super.key, this.initialNode});
@@ -116,6 +118,37 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
     super.dispose();
   }
 
+  Widget _formCard(BuildContext context, String title, List<Widget> children) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 14, bottom: 7),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: MifanSurfaceLevel.card.colorOf(scheme),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
@@ -123,338 +156,344 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
         .where((n) => n.id != widget.initialNode?.id)
         .toList();
 
-    final liquidGlass = ui.data.settings.liquidGlassEnabled;
-
     return LiquidGlassBackdrop(
-      enabled: liquidGlass,
+      enabled: ui.data.settings.liquidGlassEnabled,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-        title: Text(widget.initialNode == null ? '新建代理节点' : '编辑代理节点'),
-        actions: [
-          FilledButton(
-            onPressed: _save,
-            child: const Text('保存'),
-          ),
-          const SizedBox(width: 12),
-        ],
-      ),
-      body: Form(
-        key: _formKey,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _sectionTitle('基础信息'),
-                DropdownButtonFormField<ProxyProtocol>(
-                  initialValue: _protocol,
-                  decoration: const InputDecoration(labelText: '协议类型'),
-                  items: [
-                    for (final p in ProxyProtocol.values)
-                      DropdownMenuItem(value: p, child: Text(p.displayName)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() {
-                        _protocol = v;
-                        if (_portCtrl.text.isEmpty) {
-                          _portCtrl.text = v.defaultPort.toString();
+          title: Text(widget.initialNode == null ? '新建节点' : '编辑节点'),
+          actions: [
+            FilledButton(
+              onPressed: _save,
+              child: const Text('保存'),
+            ),
+            const SizedBox(width: 12),
+          ],
+        ),
+        body: Form(
+          key: _formKey,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+                children: [
+                  _formCard(context, '基础信息', [
+                    DropdownButtonFormField<ProxyProtocol>(
+                      initialValue: _protocol,
+                      decoration: const InputDecoration(labelText: '协议'),
+                      items: [
+                        for (final p in ProxyProtocol.values)
+                          DropdownMenuItem(
+                            value: p,
+                            child: Text(p.displayName),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() {
+                            _protocol = v;
+                            if (_portCtrl.text.isEmpty) {
+                              _portCtrl.text = v.defaultPort.toString();
+                            }
+                          });
                         }
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '节点备注名',
-                    hintText: '如: 日本东京-01 / 住宅落地',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: TextFormField(
-                        controller: _serverCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '服务器地址 *',
-                          hintText: '域名或 IP',
-                        ),
-                        validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? '请填写服务器地址' : null,
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '节点名称',
+                        hintText: '香港 01',
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _portCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: '端口 *'),
-                        validator: (v) {
-                          final p = int.tryParse(v ?? '');
-                          if (p == null || p < 1 || p > 65535) {
-                            return '无效端口';
-                          }
-                          return null;
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextFormField(
+                            controller: _serverCtrl,
+                            decoration: const InputDecoration(
+                              labelText: '服务器',
+                              hintText: '域名或 IP',
+                            ),
+                            validator: (v) => (v == null || v.trim().isEmpty)
+                                ? '请填写服务器'
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _portCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: '端口'),
+                            validator: (v) {
+                              final p = int.tryParse(v ?? '');
+                              if (p == null || p < 1 || p > 65535) {
+                                return '端口无效';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ]),
+                  const SizedBox(height: 16),
+                  _formCard(context, '认证参数', [
+                    if (_protocol == ProxyProtocol.vless ||
+                        _protocol == ProxyProtocol.vmess ||
+                        _protocol == ProxyProtocol.tuic) ...[
+                      TextFormField(
+                        controller: _uuidCtrl,
+                        decoration: const InputDecoration(labelText: 'UUID'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_protocol == ProxyProtocol.trojan ||
+                        _protocol == ProxyProtocol.shadowsocks ||
+                        _protocol == ProxyProtocol.hysteria2 ||
+                        _protocol == ProxyProtocol.tuic ||
+                        _protocol == ProxyProtocol.anytls ||
+                        _protocol == ProxyProtocol.socks ||
+                        _protocol == ProxyProtocol.http) ...[
+                      TextFormField(
+                        controller: _passwordCtrl,
+                        decoration: const InputDecoration(labelText: '密码'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_protocol == ProxyProtocol.socks ||
+                        _protocol == ProxyProtocol.http) ...[
+                      TextFormField(
+                        controller: _usernameCtrl,
+                        decoration: const InputDecoration(labelText: '用户名'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_protocol == ProxyProtocol.shadowsocks ||
+                        _protocol == ProxyProtocol.vmess) ...[
+                      TextFormField(
+                        controller: _methodCtrl,
+                        decoration: InputDecoration(
+                          labelText: '加密方式',
+                          hintText: _protocol == ProxyProtocol.shadowsocks
+                              ? 'aes-256-gcm'
+                              : 'auto',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (_protocol == ProxyProtocol.vless)
+                      TextFormField(
+                        controller: _flowCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '流控',
+                          hintText: 'xtls-rprx-vision',
+                        ),
+                      ),
+                  ]),
+                  if (_protocol == ProxyProtocol.vless ||
+                      _protocol == ProxyProtocol.vmess ||
+                      _protocol == ProxyProtocol.trojan) ...[
+                    const SizedBox(height: 16),
+                    _formCard(context, '传输层', [
+                      DropdownButtonFormField<TransportType>(
+                        initialValue: _transport,
+                        decoration: const InputDecoration(labelText: '传输协议'),
+                        items: [
+                          for (final t in TransportType.values)
+                            DropdownMenuItem(
+                              value: t,
+                              child: Text(t.displayName),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _transport = v);
                         },
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _sectionTitle('认证参数'),
-                if (_protocol == ProxyProtocol.vless ||
-                    _protocol == ProxyProtocol.vmess ||
-                    _protocol == ProxyProtocol.tuic) ...[
-                  TextFormField(
-                    controller: _uuidCtrl,
-                    decoration: const InputDecoration(labelText: 'UUID'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_protocol == ProxyProtocol.trojan ||
-                    _protocol == ProxyProtocol.shadowsocks ||
-                    _protocol == ProxyProtocol.hysteria2 ||
-                    _protocol == ProxyProtocol.tuic ||
-                    _protocol == ProxyProtocol.anytls ||
-                    _protocol == ProxyProtocol.socks ||
-                    _protocol == ProxyProtocol.http) ...[
-                  TextFormField(
-                    controller: _passwordCtrl,
-                    decoration: const InputDecoration(labelText: '密码 / Password'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_protocol == ProxyProtocol.socks ||
-                    _protocol == ProxyProtocol.http) ...[
-                  TextFormField(
-                    controller: _usernameCtrl,
-                    decoration:
-                        const InputDecoration(labelText: '用户名（可选）'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_protocol == ProxyProtocol.shadowsocks ||
-                    _protocol == ProxyProtocol.vmess) ...[
-                  TextFormField(
-                    controller: _methodCtrl,
-                    decoration: InputDecoration(
-                      labelText: _protocol == ProxyProtocol.shadowsocks
-                          ? '加密方式（如 aes-256-gcm / 2022-blake3-aes-128-gcm）'
-                          : '加密方式（默认 auto）',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_protocol == ProxyProtocol.vless) ...[
-                  TextFormField(
-                    controller: _flowCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '流控 Flow（如 xtls-rprx-vision）',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_protocol == ProxyProtocol.vless ||
-                    _protocol == ProxyProtocol.vmess ||
-                    _protocol == ProxyProtocol.trojan) ...[
-                  _sectionTitle('传输层 Transport'),
-                  DropdownButtonFormField<TransportType>(
-                    initialValue: _transport,
-                    decoration: const InputDecoration(labelText: '传输协议'),
-                    items: [
-                      for (final t in TransportType.values)
-                        DropdownMenuItem(value: t, child: Text(t.displayName)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _transport = v);
-                    },
-                  ),
-                  if (_transport == TransportType.ws ||
-                      _transport == TransportType.httpUpgrade ||
-                      _transport == TransportType.http) ...[
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _pathCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Path 路径（如 /ws）',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _hostCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '伪装域名 Host',
-                      ),
-                    ),
-                  ],
-                  if (_transport == TransportType.grpc) ...[
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _serviceNameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'gRPC Service Name',
-                      ),
-                    ),
+                      if (_transport == TransportType.ws ||
+                          _transport == TransportType.httpUpgrade ||
+                          _transport == TransportType.http) ...[
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _pathCtrl,
+                          decoration: const InputDecoration(
+                            labelText: '路径',
+                            hintText: '/ws',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _hostCtrl,
+                          decoration: const InputDecoration(labelText: '伪装域名'),
+                        ),
+                      ],
+                      if (_transport == TransportType.grpc) ...[
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _serviceNameCtrl,
+                          decoration: const InputDecoration(labelText: '服务名'),
+                        ),
+                      ],
+                    ]),
                   ],
                   const SizedBox(height: 16),
-                ],
-                _sectionTitle('TLS / REALITY 安全配置'),
-                DropdownButtonFormField<TlsSecurityType>(
-                  initialValue: _tls,
-                  decoration: const InputDecoration(labelText: '安全传输'),
-                  items: [
-                    for (final s in TlsSecurityType.values)
-                      DropdownMenuItem(value: s, child: Text(s.displayName)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _tls = v);
-                  },
-                ),
-                if (_tls != TlsSecurityType.none) ...[
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _sniCtrl,
-                    decoration: const InputDecoration(labelText: 'SNI / ServerName'),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _fpCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'uTLS 指纹 (chrome/safari)',
+                  _formCard(context, '安全传输', [
+                    DropdownButtonFormField<TlsSecurityType>(
+                      initialValue: _tls,
+                      decoration: const InputDecoration(labelText: '安全类型'),
+                      items: [
+                        for (final s in TlsSecurityType.values)
+                          DropdownMenuItem(
+                            value: s,
+                            child: Text(s.displayName),
                           ),
-                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _tls = v);
+                      },
+                    ),
+                    if (_tls != TlsSecurityType.none) ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _sniCtrl,
+                        decoration: const InputDecoration(labelText: 'SNI'),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _alpnCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'ALPN (逗号分隔)',
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _fpCtrl,
+                              decoration: const InputDecoration(
+                                labelText: '指纹',
+                                hintText: 'chrome',
+                              ),
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _alpnCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'ALPN',
+                                hintText: 'h2,http/1.1',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_tls == TlsSecurityType.reality) ...[
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _pbkCtrl,
+                          decoration: const InputDecoration(labelText: '公钥'),
                         ),
-                      ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _sidCtrl,
+                          decoration: const InputDecoration(labelText: '短 ID'),
+                        ),
+                      ],
                     ],
-                  ),
-                  if (_tls == TlsSecurityType.reality) ...[
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _pbkCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'REALITY Public Key (pbk)',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _sidCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'REALITY Short ID (sid)',
-                      ),
+                  ]),
+                  if (_tls != TlsSecurityType.none) ...[
+                    const SizedBox(height: 10),
+                    SettingsSection(
+                      children: [
+                        SettingsSwitchRow(
+                          icon: Icons.gpp_maybe_outlined,
+                          title: '跳过证书验证',
+                          value: _allowInsecure,
+                          onChanged: (v) => setState(() => _allowInsecure = v),
+                        ),
+                      ],
                     ),
                   ],
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('跳过证书验证 (allowInsecure)'),
-                    value: _allowInsecure,
-                    onChanged: (v) => setState(() => _allowInsecure = v),
-                  ),
-                ],
-                if (_protocol == ProxyProtocol.hysteria2) ...[
-                  const SizedBox(height: 12),
-                  _sectionTitle('Hysteria2 专属参数'),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _upMbpsCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration:
-                              const InputDecoration(labelText: '上行 Mbps'),
+                  if (_protocol == ProxyProtocol.hysteria2) ...[
+                    const SizedBox(height: 16),
+                    _formCard(context, 'Hysteria2', [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _upMbpsCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: '上行 Mbps',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _downMbpsCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: '下行 Mbps',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _obfsTypeCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '混淆类型',
+                          hintText: 'salamander',
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _downMbpsCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration:
-                              const InputDecoration(labelText: '下行 Mbps'),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _obfsPassCtrl,
+                        decoration: const InputDecoration(labelText: '混淆密码'),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _mportCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '端口跳跃',
+                          hintText: '20000-50000',
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _obfsTypeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '混淆类型（如 salamander）',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _obfsPassCtrl,
-                    decoration: const InputDecoration(labelText: '混淆密码'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _mportCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '端口跳跃范围（如 20000-50000）',
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                _sectionTitle('链式代理（前置中转节点）'),
-                DropdownButtonFormField<String>(
-                  initialValue: candidateRelays.any((n) => n.id == _detourNodeId)
-                      ? _detourNodeId
-                      : '',
-                  decoration: const InputDecoration(
-                    labelText: '前置代理 Detour（留空则直连该节点）',
-                    helperText: '设置后流量将先经过前置中转节点，再到达当前落地节点',
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('无（直接连接）')),
-                    for (final relay in candidateRelays)
-                      DropdownMenuItem(
-                        value: relay.id,
-                        child: Text(
-                          '[${relay.protocol.displayName}] ${relay.name}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                    ]),
                   ],
-                  onChanged: (v) => setState(
-                    () => _detourNodeId = (v == null || v.isEmpty) ? null : v,
-                  ),
-                ),
-                const SizedBox(height: 28),
-              ],
+                  const SizedBox(height: 16),
+                  _formCard(context, '链式代理', [
+                    DropdownButtonFormField<String>(
+                      initialValue:
+                          candidateRelays.any((n) => n.id == _detourNodeId)
+                              ? _detourNodeId
+                              : '',
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '前置节点'),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('无')),
+                        for (final relay in candidateRelays)
+                          DropdownMenuItem(
+                            value: relay.id,
+                            child: Text(
+                              '[${relay.protocol.displayName}] ${relay.name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(
+                        () =>
+                            _detourNodeId = (v == null || v.isEmpty) ? null : v,
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      ),
-    );
-  }
-
-  Widget _sectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: Theme.of(context).colorScheme.primary,
-              fontWeight: FontWeight.w700,
-            ),
       ),
     );
   }

@@ -151,6 +151,20 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       },
     );
 
+    ref.listen<String?>(
+      appStateProvider.select((s) => s.lastNotice),
+      (prev, next) {
+        if (next != null && next != prev) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(next),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      },
+    );
+
     if (!uiState.initialized) {
       return LiquidGlassBackdrop(
         enabled: liquidGlass,
@@ -297,33 +311,47 @@ class _DesktopSidebar extends ConsumerWidget {
     AppSettings settings,
   ) async {
     final ctrl = TextEditingController(text: settings.mixedPort.toString());
+    String? errorText;
+    int? parsed;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('修改代理端口 (Mixed)'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '混合端口 (HTTP / SOCKS5)',
-            hintText: '10808',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('代理端口'),
+          content: TextField(
+            controller: ctrl,
+            keyboardType: TextInputType.number,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: '10808',
+              errorText: errorText,
+            ),
+            onChanged: (_) {
+              if (errorText != null) setLocal(() => errorText = null);
+            },
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final p = int.tryParse(ctrl.text.trim());
+                if (p == null || p < 1 || p > 65535) {
+                  setLocal(() => errorText = '请输入 1-65535 端口');
+                  return;
+                }
+                parsed = p;
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
-    final parsed = int.tryParse(ctrl.text.trim());
-    if (ok == true && parsed != null && parsed > 0 && parsed <= 65535) {
+    if (ok == true && parsed != null) {
       await notifier.updateSettings(settings.copyWith(mixedPort: parsed));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -753,7 +781,7 @@ class _DesktopSidebar extends ConsumerWidget {
                             height: 36,
                             decoration: BoxDecoration(
                               color: isConnected
-                                  ? const Color(0xFFEF4444)
+                                  ? scheme.error
                                   : scheme.primary,
                               borderRadius: BorderRadius.circular(11),
                             ),
@@ -765,7 +793,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
                                         color: isConnected
-                                            ? Colors.white
+                                            ? scheme.onError
                                             : scheme.onPrimary,
                                       ),
                                     )
@@ -775,7 +803,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                           : Icons.play_arrow_rounded,
                                       size: 20,
                                       color: isConnected
-                                          ? Colors.white
+                                          ? scheme.onError
                                           : scheme.onPrimary,
                                     ),
                             ),

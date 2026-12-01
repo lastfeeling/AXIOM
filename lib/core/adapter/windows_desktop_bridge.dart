@@ -15,12 +15,14 @@ class InitialDesktopState {
     this.autoStart = false,
     this.autoConnect = false,
     this.nativeAvailable = false,
+    this.initialDeepLink,
   });
 
   final bool isAdmin;
   final bool autoStart;
   final bool autoConnect;
   final bool nativeAvailable;
+  final String? initialDeepLink;
 }
 
 /// Typed Dart bridge to `windows/runner/desktop_bridge.cpp` (`app.mifan.client/desktop_control`).
@@ -66,11 +68,14 @@ class WindowsDesktopBridge {
           await _channel.invokeMethod<Map<Object?, Object?>>('getInitialDesktopState');
       if (res != null) {
         _nativeAvailable = true;
+        final rawLink = res['initialDeepLink']?.toString().trim();
         return InitialDesktopState(
           isAdmin: res['isAdmin'] == true,
           autoStart: res['autoStart'] == true,
           autoConnect: res['autoConnect'] == true,
           nativeAvailable: true,
+          initialDeepLink:
+              (rawLink != null && rawLink.isNotEmpty) ? rawLink : null,
         );
       }
     } on MissingPluginException {
@@ -217,6 +222,59 @@ class WindowsDesktopBridge {
         'ephemeral': ephemeral,
       });
     } catch (_) {}
+  }
+
+  static Future<({bool ok, bool conflict})> setGlobalHotkey({
+    required bool enabled,
+    required int modifiers,
+    required int vkCode,
+    required String label,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) {
+      return (ok: true, conflict: false);
+    }
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'setGlobalHotkey',
+        {
+          'enabled': enabled,
+          'modifiers': modifiers,
+          'vkCode': vkCode,
+          'label': label,
+        },
+      );
+      return (
+        ok: res?['ok'] != false,
+        conflict: res?['conflict'] == true,
+      );
+    } catch (_) {
+      return (ok: false, conflict: false);
+    }
+  }
+
+  static Future<bool> exportBackupFile({
+    required String suggestedName,
+    required String content,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('exportBackupFile', {
+            'suggestedName': suggestedName,
+            'content': content,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> importBackupFile() async {
+    if (!Platform.isWindows || !_nativeAvailable) return null;
+    try {
+      return await _channel.invokeMethod<String>('importBackupFile');
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<void> exitApp() async {

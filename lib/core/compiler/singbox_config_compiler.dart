@@ -169,6 +169,11 @@ class SingBoxConfigCompiler {
         neededIds.add(rs.targetNodeId!);
       }
     }
+    if (routing.effectiveFinalAction == RuleActionType.specificNode &&
+        routing.finalTargetNodeId != null &&
+        byId.containsKey(routing.finalTargetNodeId)) {
+      neededIds.add(routing.finalTargetNodeId!);
+    }
 
     final queue = neededIds.toList();
     while (queue.isNotEmpty) {
@@ -976,6 +981,19 @@ class SingBoxConfigCompiler {
     };
   }
 
+  static Map<String, dynamic> buildDnsServerEntry({
+    required String tag,
+    required String endpoint,
+    required String? detour,
+    bool preferHttps = false,
+  }) =>
+      _buildDnsServer(
+        tag: tag,
+        endpoint: endpoint,
+        detour: detour,
+        preferHttps: preferHttps,
+      );
+
   static Map<String, dynamic> _buildDnsServer({
     required String tag,
     required String endpoint,
@@ -1012,11 +1030,21 @@ class SingBoxConfigCompiler {
         'server': trimmed.isEmpty ? '1.1.1.1' : trimmed,
       };
     } else {
+      var host = trimmed.isEmpty ? '223.5.5.5' : trimmed;
+      var port = 53;
+      final colonIdx = host.lastIndexOf(':');
+      if (colonIdx > 0 && !host.contains(']')) {
+        final maybePort = int.tryParse(host.substring(colonIdx + 1));
+        if (maybePort != null && maybePort > 0 && maybePort <= 65535) {
+          host = host.substring(0, colonIdx);
+          port = maybePort;
+        }
+      }
       map = {
         'tag': tag,
         'type': 'udp',
-        'server': trimmed.isEmpty ? '223.5.5.5' : trimmed,
-        'server_port': 53,
+        'server': host,
+        'server_port': port,
       };
     }
 
