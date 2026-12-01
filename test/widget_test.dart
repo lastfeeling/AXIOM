@@ -5,12 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/providers.dart';
 import 'package:mifan/app/theme.dart';
+import 'package:mifan/core/clash_api/chain_diagnostics.dart';
+import 'package:mifan/core/clash_api/exit_ip_prober.dart';
+import 'package:mifan/core/clash_api/smart_node_switcher.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/parser/deep_link_parser.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
+import 'package:mifan/features/chain_proxy/chain_proxy_screen.dart';
 import 'package:mifan/features/dashboard/dashboard_screen.dart';
 import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
 import 'package:mifan/features/settings/settings_subscreens.dart';
@@ -21,6 +25,7 @@ import 'package:mifan/models/proxy_node.dart';
 import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
+import 'package:mifan/models/telemetry.dart';
 import 'package:mifan/ui/icons/service_brand_icons.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
 
@@ -1619,6 +1624,368 @@ rules:
     expect(container.read(appStateProvider).data.settings.hotkeyEnabled, isFalse);
     expect(find.text('触发按键'), findsNothing);
   });
+
+  test('ExitIpProber parses all 4 GeoIP sources and rejects error payloads', () {
+    final ipSb = ExitIpProber.parseResponse(
+      'ip.sb',
+      '{"ip":"103.21.45.8","country_code":"jp","city":"Tokyo","isp":"SoftBank"}',
+    );
+    expect(ipSb, isNotNull);
+    expect(ipSb!.ip, '103.21.45.8');
+    expect(ipSb.normalizedCountryCode, 'JP');
+    expect(ipSb.regionDisplayName, '日本');
+
+    final ipWho = ExitIpProber.parseResponse(
+      'ipwho.is',
+      '{"success":true,"ip":"45.76.12.3","country_code":"SG","city":"Singapore","connection":{"isp":"Vultr"}}',
+    );
+    expect(ipWho, isNotNull);
+    expect(ipWho!.normalizedCountryCode, 'SG');
+    expect(ipWho.isp, 'Vultr');
+
+    final ipInfo = ExitIpProber.parseResponse(
+      'ipinfo.io',
+      '{"ip":"203.0.113.9","country":"US","city":"Los Angeles","org":"AS15169 Google"}',
+    );
+    expect(ipInfo, isNotNull);
+    expect(ipInfo!.normalizedCountryCode, 'US');
+
+    final ipApi = ExitIpProber.parseResponse(
+      'ipapi.co',
+      '{"ip":"198.51.100.2","country_code":"HK","org":"Cloudflare"}',
+    );
+    expect(ipApi, isNotNull);
+    expect(ipApi!.regionDisplayName, '香港');
+
+    expect(
+      ExitIpProber.parseResponse('ipwho.is', '{"success":false,"message":"rate"}'),
+      isNull,
+    );
+    expect(
+      ExitIpProber.parseResponse('ipapi.co', '{"error":true,"reason":"RateLimited"}'),
+      isNull,
+    );
+    expect(
+      ExitIpProber.parseResponse('ip.sb', '{"ip":"not_an_ip","country_code":"US"}'),
+      isNull,
+    );
+  });
+
+  test('SmartFailoverTracker performs immediate dead-exit recovery, escalating ejection, and healthy dwell hysteresis', () async {
+    var clockNow = DateTime(2026, 12, 1, 12, 0, 0);
+    final tracker = SmartFailoverTracker(clock: () => clockNow);
+
+    const n1 = ProxyNode(
+      id: 'n1',
+      groupId: 'g1',
+      name: '香港 01',
+      protocol: ProxyProtocol.vless,
+      server: 'hk1.example.com',
+      port: 443,
+      latencyMs: 60,
+    );
+    const n2 = ProxyNode(
+      id: 'n2',
+      groupId: 'g1',
+      name: '日本 01',
+      protocol: ProxyProtocol.vless,
+      server: 'jp1.example.com',
+      port: 443,
+      latencyMs: 90,
+    );
+    const n3 = ProxyNode(
+      id: 'n3',
+      groupId: 'g1',
+      name: '新加坡 01',
+      protocol: ProxyProtocol.vless,
+      server: 'sg1.example.com',
+      port: 443,
+      latencyMs: 110,
+    );
+    const groupNodes = [n1, n2, n3];
+
+    // Even inside dwell window, dead exit (-1) must fail over immediately to fastest verified peer!
+    tracker.markSwitched();
+    final failover = await tracker.evaluateTick(
+      currentNode: n1,
+      groupNodes: groupNodes,
+      tcpPingNode: (n) async => n.id == 'n2' ? 40 : 80,
+      urlTestNode: (n) async => switch (n.id) {
+        'n1' => -1,
+        'n2' => 78,
+        'n3' => 115,
+        _ => -1,
+      },
+    );
+    expect(failover.switched, isTrue);
+    expect(failover.targetNode?.id, 'n2');
+    expect(failover.targetLatencyMs, 78);
+    expect(tracker.isEjected('n1'), isTrue);
+    expect(tracker.strikesFor('n1'), 1);
+
+    // Escalating cooldown: 2nd failure -> 180s, 3rd failure -> 600s
+    expect(tracker.recordFailure('n1'), const Duration(seconds: 180));
+    expect(tracker.recordFailure('n1'), const Duration(seconds: 600));
+
+    // Within 120s dwell, healthy node should NOT switch even if peer is faster
+    clockNow = clockNow.add(const Duration(seconds: 30));
+    expect(
+      tracker.shouldSwitchForBetterLatency(currentMs: 200, candidateMs: 50),
+      isFalse,
+    );
+
+    // After 10m + past dwell, 50ms tolerance prevents flapping (120ms vs 90ms -> diff 30 < 50 -> stay)
+    clockNow = clockNow.add(const Duration(minutes: 11));
+    expect(
+      tracker.shouldSwitchForBetterLatency(currentMs: 120, candidateMs: 90),
+      isFalse,
+    );
+    expect(
+      tracker.shouldSwitchForBetterLatency(currentMs: 150, candidateMs: 80),
+      isTrue,
+    );
+  });
+
+  test('SingBoxConfigCompiler.compileChainDiagnosticsConfig emits per-hop mixed inbounds and route rules', () {
+    const relay = ProxyNode(
+      id: 'relay_hk',
+      groupId: 'g1',
+      name: '香港中转',
+      protocol: ProxyProtocol.vless,
+      server: 'hk.example.com',
+      port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+    );
+    const landing = ProxyNode(
+      id: 'land_us',
+      groupId: 'g1',
+      name: '美国落地',
+      protocol: ProxyProtocol.socks,
+      server: 'us.example.com',
+      port: 1080,
+      detourNodeId: 'relay_hk',
+    );
+    final compiled = SingBoxConfigCompiler.compileChainDiagnosticsConfig(
+      chain: const [relay, landing],
+      allNodes: const [relay, landing],
+      clashApiPort: 19090,
+      clashSecret: 'diag_sec',
+      hopMixedPorts: const [19101, 19102],
+      isAndroid: true,
+    );
+
+    final inbounds = compiled.configMap['inbounds'] as List<dynamic>;
+    expect(inbounds.length, 2);
+    expect((inbounds[0] as Map)['listen_port'], 19101);
+    expect((inbounds[1] as Map)['listen_port'], 19102);
+
+    final rules =
+        (compiled.configMap['route'] as Map)['rules'] as List<dynamic>;
+    expect(rules.length, 2);
+    expect((rules[0] as Map)['outbound'], relay.tag);
+    expect((rules[1] as Map)['outbound'], landing.tag);
+
+    final outbounds = compiled.configMap['outbounds'] as List<dynamic>;
+    final landingOutbound = outbounds
+        .whereType<Map<String, dynamic>>()
+        .firstWhere((o) => o['tag'] == landing.tag);
+    expect(landingOutbound['detour'], relay.tag);
+  });
+
+  test('AppSettings persists nodeSelectionMode & dashboardNodesCollapsed and infers legacy auto fastest', () {
+    const custom = AppSettings(
+      nodeSelectionMode: NodeSelectionMode.smart,
+      dashboardNodesCollapsed: true,
+    );
+    final restored = AppSettings.fromJson(custom.toJson());
+    expect(restored.nodeSelectionMode, NodeSelectionMode.smart);
+    expect(restored.dashboardNodesCollapsed, isTrue);
+
+    final legacyAuto = AppSettings.fromJson(const {
+      'selectedNodeId': '__auto_fastest__',
+    });
+    expect(legacyAuto.nodeSelectionMode, NodeSelectionMode.auto);
+    expect(legacyAuto.dashboardNodesCollapsed, isFalse);
+  });
+
+  testWidgets(
+      'Redesigned Dashboard renders Exit IP, 分流/选路 switches, collapsible node list, and ChainDiagnosisSheet',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const n1 = ProxyNode(
+      id: 'n1',
+      groupId: 'sub_1',
+      name: '日本东京 01',
+      protocol: ProxyProtocol.vless,
+      server: 'jp1.example.com',
+      port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      latencyMs: 56,
+    );
+    const n2 = ProxyNode(
+      id: 'n2',
+      groupId: 'sub_1',
+      name: '新加坡高速 02',
+      protocol: ProxyProtocol.anytls,
+      server: 'sg2.example.com',
+      port: 443,
+      password: 'pw',
+      latencyMs: 82,
+    );
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(id: 'sub_1', name: '主力机场', url: 'https://a.example.com'),
+      ],
+      nodes: const [n1, n2],
+      settings: const AppSettings(
+        selectedGroupId: 'sub_1',
+        selectedNodeId: 'n1',
+        nodeSelectionMode: NodeSelectionMode.smart,
+      ),
+    );
+    final initialConnectedUi = AppUiState(
+      data: snap,
+      initialized: true,
+      connectionState: VpnConnectionState.connected,
+      exitIp: ExitIpInfo(
+        ip: '103.21.45.8',
+        countryCode: 'JP',
+        city: 'Tokyo',
+        isp: 'SoftBank',
+        source: 'ip.sb',
+        probedAt: DateTime(2026, 12, 1),
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(
+          () => _CustomUiStateNotifier(initialConnectedUi),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: snap.settings),
+          home: const DashboardScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Exit IP + ISO code badge rendered cleanly (zero emojis)
+    expect(find.text('JP'), findsOneWidget);
+    expect(find.text('日本 · 103.21.45.8'), findsOneWidget);
+    expect(find.text('智能避障'), findsOneWidget);
+
+    // 2. Routing Preset & Selection Mode segmented controls live on Dashboard
+    expect(find.text('规则'), findsOneWidget);
+    expect(find.text('海外'), findsOneWidget);
+    expect(find.text('全局'), findsOneWidget);
+    expect(find.text('直连'), findsOneWidget);
+    expect(find.text('手动'), findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
+    expect(find.text('智能'), findsOneWidget);
+
+    await tester.tap(find.text('海外'));
+    await tester.pumpAndSettle();
+    expect(container.read(appStateProvider).data.routing.preset, RoutingPreset.gfwOnly);
+
+    await tester.tap(find.text('手动'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(appStateProvider).data.settings.nodeSelectionMode,
+      NodeSelectionMode.manual,
+    );
+
+    // 3. Node list collapses & expands cleanly
+    expect(find.text('新加坡高速 02'), findsOneWidget);
+    await tester.tap(find.byTooltip('收起节点列表'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(appStateProvider).data.settings.dashboardNodesCollapsed,
+      isTrue,
+    );
+    expect(find.text('新加坡高速 02'), findsNothing);
+
+    await tester.tap(find.byTooltip('展开节点列表'));
+    await tester.pumpAndSettle();
+    expect(find.text('新加坡高速 02'), findsOneWidget);
+
+    // 4. ChainDiagnosisSheet renders hop-by-hop status cleanly
+    final report = ChainDiagnosisReport(
+      hops: [
+        ChainHopDiagResult(
+          hopIndex: 0,
+          totalHops: 2,
+          nodeId: 'r1',
+          nodeName: '香港专线',
+          protocolLabel: 'VLESS',
+          endpoint: 'hk.example.com:443',
+          roleLabel: '中转节点',
+          status: ChainHopDiagStatus.passed,
+          delayMs: 38,
+          exitIp: ExitIpInfo(
+            ip: '43.132.10.2',
+            countryCode: 'HK',
+            probedAt: DateTime(2026, 12, 1),
+          ),
+        ),
+        const ChainHopDiagResult(
+          hopIndex: 1,
+          totalHops: 2,
+          nodeId: 'l1',
+          nodeName: '美国家宽',
+          protocolLabel: 'SOCKS5',
+          endpoint: 'us.example.com:1080',
+          roleLabel: '落地节点',
+          status: ChainHopDiagStatus.failed,
+          delayMs: -1,
+          errorMessage: '经前置中转连接落地失败',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: snap.settings),
+          home: Scaffold(
+            body: ChainDiagnosisSheet(
+              chainedNode: n1,
+              initialReport: report,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('链式诊断'), findsOneWidget);
+    expect(find.text('中转节点'), findsOneWidget);
+    expect(find.text('落地节点'), findsOneWidget);
+    expect(find.text('38ms'), findsOneWidget);
+    expect(find.text('第 2 跳「落地节点」不通'), findsOneWidget);
+  });
+}
+
+class _CustomUiStateNotifier extends AppStateNotifier {
+  _CustomUiStateNotifier(this._initial);
+
+  final AppUiState _initial;
+
+  @override
+  AppUiState build() => _initial;
+
+  @override
+  Future<void> initialize() async {}
 }
 
 class _DeferredInitAppStateNotifier extends AppStateNotifier {

@@ -11,7 +11,10 @@ import 'package:path_provider/path_provider.dart';
 import '../core/adapter/proxy_core_adapter.dart';
 import '../core/adapter/singbox_adapter.dart';
 import '../core/adapter/windows_desktop_bridge.dart';
+import '../core/clash_api/chain_diagnostics.dart';
 import '../core/clash_api/clash_api_client.dart';
+import '../core/clash_api/exit_ip_prober.dart';
+import '../core/clash_api/smart_node_switcher.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
@@ -78,6 +81,9 @@ class AppUiState {
     this.windowsIsAdmin = false,
     this.windowsAutoStart = false,
     this.windowsHotkeyConflict = false,
+    this.exitIp,
+    this.isProbingExitIp = false,
+    this.exitIpError,
   });
 
   final AppDataSnapshot data;
@@ -101,6 +107,9 @@ class AppUiState {
   final bool windowsIsAdmin;
   final bool windowsAutoStart;
   final bool windowsHotkeyConflict;
+  final ExitIpInfo? exitIp;
+  final bool isProbingExitIp;
+  final String? exitIpError;
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
@@ -251,9 +260,17 @@ class AppUiState {
 
   List<ProxyNode> get activeGroupNodes => nodesForGroup(activeGroup.id);
 
+  NodeSelectionMode get effectiveNodeSelectionMode {
+    if (data.settings.selectedNodeId == kAutoFastestNodeId &&
+        data.settings.nodeSelectionMode == NodeSelectionMode.manual) {
+      return NodeSelectionMode.auto;
+    }
+    return data.settings.nodeSelectionMode;
+  }
+
   bool get isAutoFastestSelected =>
       !activeGroup.isFullProfile &&
-      data.settings.selectedNodeId == kAutoFastestNodeId &&
+      effectiveNodeSelectionMode == NodeSelectionMode.auto &&
       activeGroupNodes.length >= 2;
 
   ProxyNode? get activeNode {
@@ -365,6 +382,11 @@ class AppUiState {
     bool? windowsIsAdmin,
     bool? windowsAutoStart,
     bool? windowsHotkeyConflict,
+    ExitIpInfo? exitIp,
+    bool clearExitIp = false,
+    bool? isProbingExitIp,
+    String? exitIpError,
+    bool clearExitIpError = false,
   }) {
     final nextState = AppUiState(
       data: data ?? this.data,
@@ -397,6 +419,10 @@ class AppUiState {
       windowsAutoStart: windowsAutoStart ?? this.windowsAutoStart,
       windowsHotkeyConflict:
           windowsHotkeyConflict ?? this.windowsHotkeyConflict,
+      exitIp: clearExitIp ? null : (exitIp ?? this.exitIp),
+      isProbingExitIp: isProbingExitIp ?? this.isProbingExitIp,
+      exitIpError:
+          clearExitIpError ? null : (exitIpError ?? this.exitIpError),
     );
     // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
     if (data == null && connectionState == null && proxyGroups == null) {
@@ -453,6 +479,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.windowsIsAdmin,
         s.windowsAutoStart,
         s.windowsHotkeyConflict,
+        s.exitIp,
+        s.isProbingExitIp,
+        s.exitIpError,
       ),
     ),
   );
@@ -475,6 +504,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     windowsIsAdmin: core.$16,
     windowsAutoStart: core.$17,
     windowsHotkeyConflict: core.$18,
+    exitIp: core.$19,
+    isProbingExitIp: core.$20,
+    exitIpError: core.$21,
   );
 });
 
@@ -502,15 +534,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _connectedAutoUpdateTimer;
   Timer? _logFlushTimer;
   Timer? _liveReloadTimer;
+  Timer? _exitIpDelayTimer;
+  Timer? _smartPatrolTimer;
   Future<void>? _connectInFlight;
 
+  final SmartFailoverTracker _smartFailover = SmartFailoverTracker();
   final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
   final Map<String, ({int failures, DateTime lastFailAt})> _autoUpdateBackoff =
       {};
 
   int _telemetryGen = 0;
+  int _exitIpProbeGen = 0;
   int _monitorScreenWatchers = 0;
   bool _isAppForeground = true;
+  bool _smartPatrolInFlight = false;
   DateTime _lastTraySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastTrayTooltip = '';
 
@@ -541,15 +578,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _isAppForeground = true;
     if (state.connectionState == VpnConnectionState.connected) {
       unawaited(_attachTelemetryStreams());
+      _syncSmartPatrolTimer();
     }
   }
 
   void _handleBackgroundPaused() {
     if (!_isAppForeground) return;
     _isAppForeground = false;
-    // Pause all Dart telemetry WebSockets when backgrounded / screen-off / hidden to tray!
+    // Pause all Dart telemetry WebSockets & patrol timers when backgrounded / screen-off / hidden to tray!
     // Android notifications run natively via libbox CommandClient (gated by SCREEN_OFF).
     _detachTelemetryStreams();
+    _stopSmartPatrolTimer();
+    _cancelExitIpProbe();
     unawaited(_repository?.flush());
   }
 
@@ -867,10 +907,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       state = state.copyWith(connectionState: vpnState);
       if (vpnState == VpnConnectionState.disconnected) {
         _detachTelemetryStreams();
+        _stopSmartPatrolTimer();
+        _cancelExitIpProbe();
         state = state.copyWith(
           traffic: const TrafficSnapshot(),
           connections: const [],
           proxyGroups: const [],
+          clearExitIp: true,
+          isProbingExitIp: false,
+          clearExitIpError: true,
         );
       }
     });
@@ -1041,8 +1086,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
         port: compiled.clashApiPort,
         secret: compiled.clashSecret,
       );
+      _smartFailover.reset();
+      _smartFailover.markSwitched();
+      state = state.copyWith(
+        clearExitIp: true,
+        isProbingExitIp: false,
+        clearExitIpError: true,
+      );
       _syncWindowsTray();
       unawaited(_attachTelemetryStreams());
+      _syncSmartPatrolTimer();
       _scheduleAutoUpdateOnConnected();
     } on WindowsUacRequiredException {
       _appendLog(
@@ -1076,6 +1129,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> disconnect() async {
     _detachTelemetryStreams();
+    _stopSmartPatrolTimer();
+    _cancelExitIpProbe();
     _clashApi?.close();
     _clashApi = null;
     await _coreAdapter?.stop();
@@ -1084,6 +1139,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       traffic: const TrafficSnapshot(),
       connections: const [],
       proxyGroups: const [],
+      clearExitIp: true,
+      isProbingExitIp: false,
+      clearExitIpError: true,
     );
     _lastTrayTooltip = '';
     _syncWindowsTray();
@@ -1130,6 +1188,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
     } catch (_) {}
 
     if (gen != _telemetryGen || !_isAppForeground) return;
+
+    // Trigger racing Exit IP probe ~1s after tunnel is up (skip if already populated on foreground resume)
+    if (state.exitIp == null && !state.isProbingExitIp) {
+      scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+    }
+    _syncSmartPatrolTimer();
 
     _trafficSub = api.watchTraffic().listen(
       (pair) {
@@ -1210,35 +1274,438 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _connSub = null;
   }
 
+  // ==================== Exit IP, Smart Failover & Chain Diagnostics ====================
+
+  void _cancelExitIpProbe() {
+    _exitIpDelayTimer?.cancel();
+    _exitIpDelayTimer = null;
+    _exitIpProbeGen++;
+  }
+
+  /// Schedules a multi-source racing Exit IP probe through the active local mixed proxy.
+  /// Passing [delay] = ~900ms lets the new route/node settle before probing.
+  void scheduleExitIpRefresh({
+    Duration delay = const Duration(milliseconds: 900),
+  }) {
+    _cancelExitIpProbe();
+    if (state.connectionState != VpnConnectionState.connected ||
+        !_isAppForeground) {
+      return;
+    }
+    final gen = ++_exitIpProbeGen;
+    state = state.copyWith(isProbingExitIp: true, clearExitIpError: true);
+
+    Future<void> runProbe() async {
+      if (gen != _exitIpProbeGen ||
+          state.connectionState != VpnConnectionState.connected ||
+          !_isAppForeground) {
+        return;
+      }
+      final port = state.data.settings.mixedPort;
+      final info = await ExitIpProber.probeViaProxy(
+        proxyPort: port,
+        timeout: const Duration(seconds: 6),
+      );
+      if (gen != _exitIpProbeGen ||
+          state.connectionState != VpnConnectionState.connected) {
+        return;
+      }
+      if (info != null) {
+        state = state.copyWith(
+          exitIp: info,
+          isProbingExitIp: false,
+          clearExitIpError: true,
+        );
+      } else {
+        state = state.copyWith(
+          isProbingExitIp: false,
+          exitIpError: '检测失败',
+        );
+      }
+    }
+
+    if (delay <= Duration.zero) {
+      unawaited(runProbe());
+    } else {
+      _exitIpDelayTimer = Timer(delay, () {
+        _exitIpDelayTimer = null;
+        unawaited(runProbe());
+      });
+    }
+  }
+
+  /// User-triggered immediate Exit IP refresh on Dashboard tap.
+  Future<void> refreshExitIp() async {
+    scheduleExitIpRefresh(delay: Duration.zero);
+  }
+
+  Future<void> toggleDashboardNodesCollapsed() async {
+    final next = !state.data.settings.dashboardNodesCollapsed;
+    await updateSettings(
+      state.data.settings.copyWith(dashboardNodesCollapsed: next),
+    );
+  }
+
+  void _stopSmartPatrolTimer() {
+    _smartPatrolTimer?.cancel();
+    _smartPatrolTimer = null;
+  }
+
+  void _syncSmartPatrolTimer() {
+    final shouldRun = state.connectionState == VpnConnectionState.connected &&
+        _isAppForeground &&
+        !state.activeGroup.isFullProfile &&
+        state.effectiveNodeSelectionMode == NodeSelectionMode.smart &&
+        state.activeGroupNodes.length >= 2 &&
+        _clashApi != null;
+    if (!shouldRun) {
+      _stopSmartPatrolTimer();
+      return;
+    }
+    _smartPatrolTimer ??= Timer.periodic(
+      SmartFailoverTracker.patrolInterval,
+      (_) => unawaited(_runSmartPatrolTick()),
+    );
+  }
+
+  Future<void> _runSmartPatrolTick() async {
+    if (_smartPatrolInFlight ||
+        state.isTestingLatency ||
+        !_isAppForeground ||
+        state.connectionState != VpnConnectionState.connected ||
+        state.activeGroup.isFullProfile ||
+        state.effectiveNodeSelectionMode != NodeSelectionMode.smart) {
+      return;
+    }
+    final api = _clashApi;
+    final current = state.activeNode;
+    final groupNodes = state.activeGroupNodes;
+    if (api == null || current == null || groupNodes.length < 2) return;
+
+    _smartPatrolInFlight = true;
+    try {
+      final groupId = state.activeGroup.id;
+      final testUrl = state.data.settings.urlTestUrl;
+      final timeoutMs = state.data.settings.urlTestTimeoutMs.clamp(2500, 6000);
+
+      final decision = await _smartFailover.evaluateTick(
+        currentNode: current,
+        groupNodes: groupNodes,
+        urlTestNode: (node) => api.testOutboundDelay(
+          outboundTag: node.tag,
+          testUrl: testUrl,
+          timeoutMs: timeoutMs,
+        ),
+        tcpPingNode: (node) => SpeedTester.tcpPing(
+          node,
+          timeout: const Duration(seconds: 2),
+        ),
+      );
+
+      if (!decision.switched || decision.targetNode == null) return;
+      if (state.connectionState != VpnConnectionState.connected ||
+          state.activeGroup.id != groupId ||
+          state.effectiveNodeSelectionMode != NodeSelectionMode.smart) {
+        return;
+      }
+
+      final best = decision.targetNode!;
+      try {
+        await api.selectProxy('proxy', best.tag);
+      } catch (_) {
+        return;
+      }
+
+      final now = DateTime.now();
+      final nextNodes = state.data.nodes.map((n) {
+        if (n.id == best.id && decision.targetLatencyMs != null) {
+          return n.copyWith(
+            latencyMs: decision.targetLatencyMs,
+            lastTestedAt: now,
+          );
+        }
+        if (n.id == current.id && (decision.currentLatencyMs ?? 0) <= 0) {
+          return n.copyWith(latencyMs: -1, lastTestedAt: now);
+        }
+        return n;
+      }).toList();
+
+      final nextSettings = state.data.settings.copyWith(
+        selectedGroupId: best.groupId,
+        selectedNodeId: best.id,
+        nodeSelectionMode: NodeSelectionMode.smart,
+      );
+
+      final notice = (decision.currentLatencyMs ?? 0) <= 0
+          ? '节点断流，已避障切换至「${best.name}」'
+          : '已智能优选至「${best.name}」(${decision.targetLatencyMs}ms)';
+
+      state = state.copyWith(
+        data: state.data.copyWith(nodes: nextNodes, settings: nextSettings),
+        lastNotice: notice,
+      );
+      unawaited(_repository?.saveDebounced(state.data));
+      unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(best.name));
+      _syncWindowsTray();
+      _appendLog(
+        CoreLogEntry(
+          timestamp: now,
+          level: 'info',
+          message: '智能避障: ${decision.reason} (${current.name} -> ${best.name})',
+        ),
+      );
+      scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+    } finally {
+      _smartPatrolInFlight = false;
+    }
+  }
+
+  /// Runs hop-by-hop connectivity & exit IP diagnostics for a chained proxy node.
+  /// Works whether VPN is currently connected OR disconnected, on Android & Windows.
+  Future<ChainDiagnosisReport> diagnoseChainNode(
+    String chainedNodeId, {
+    void Function(List<ChainHopDiagResult> progress)? onProgress,
+  }) async {
+    final byId = {for (final n in state.data.nodes) n.id: n};
+    final target = byId[chainedNodeId];
+    if (target == null) {
+      return const ChainDiagnosisReport(
+        hops: [],
+        fatalError: '未找到该链式节点',
+      );
+    }
+    final chain = ChainProxyValidator.resolveChain(target, byId);
+    if (chain.isEmpty) {
+      return const ChainDiagnosisReport(
+        hops: [],
+        fatalError: '链式路径解析失败',
+      );
+    }
+
+    final initial = ChainDiagnosticsRunner.initialResults(chain);
+    onProgress?.call(initial);
+
+    List<int> ports;
+    try {
+      ports = await ChainDiagnosticsRunner.allocateLoopbackPorts(
+        chain.length + 1,
+      );
+    } catch (e) {
+      return ChainDiagnosisReport(
+        hops: initial,
+        fatalError: '分配诊断端口失败: $e',
+      );
+    }
+
+    final diagApiPort = ports.first;
+    final hopPorts = ports.sublist(1);
+    final secret = generateId('diag');
+    final compiled = SingBoxConfigCompiler.compileChainDiagnosticsConfig(
+      chain: chain,
+      allNodes: state.data.nodes,
+      clashApiPort: diagApiPort,
+      clashSecret: secret,
+      hopMixedPorts: hopPorts,
+      isAndroid: Platform.isAndroid,
+    );
+    final compactJson = jsonEncode(compiled.configMap);
+    final testUrl = state.data.settings.urlTestUrl;
+    final timeoutMs = state.data.settings.urlTestTimeoutMs.clamp(3000, 8000);
+
+    if (Platform.isAndroid) {
+      if (!state.androidLibboxAvailable) {
+        return ChainDiagnosisReport(
+          hops: initial,
+          fatalError: '当前设备内核不可用，无法执行逐跳诊断',
+        );
+      }
+      final startRes = await SingBoxCoreAdapter.startAndroidEphemeralCore(
+        compactJson,
+      );
+      if (!startRes.ok) {
+        return ChainDiagnosisReport(
+          hops: initial,
+          fatalError: '诊断内核启动失败: ${startRes.error ?? '未知错误'}',
+        );
+      }
+      final testApi = ClashApiClient(port: diagApiPort, secret: secret);
+      try {
+        bool ready = false;
+        for (int i = 0; i < 25; i++) {
+          if (await testApi.ping()) {
+            ready = true;
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+        if (!ready) {
+          return ChainDiagnosisReport(
+            hops: initial,
+            fatalError: '诊断内核启动超时',
+          );
+        }
+        return await ChainDiagnosticsRunner.runHops(
+          chain: chain,
+          hopMixedPorts: hopPorts,
+          clashApi: testApi,
+          testUrl: testUrl,
+          timeoutMs: timeoutMs,
+          onProgress: onProgress,
+        );
+      } finally {
+        testApi.close();
+        await SingBoxCoreAdapter.stopAndroidEphemeralCore();
+      }
+    }
+
+    final ephemeral = SingBoxCoreAdapter(ephemeralInstance: true);
+    final testApi = ClashApiClient(port: diagApiPort, secret: secret);
+    try {
+      await ephemeral.start(
+        CoreStartRequest(
+          configJson: compactJson,
+          clashApiPort: diagApiPort,
+          clashSecret: secret,
+          mixedPort: 0,
+          takeoverMode: InboundTakeoverMode.proxyOnly,
+          perAppConfig: const PerAppConfig(),
+          nodeDisplayName: 'ChainDiag',
+        ),
+      );
+      bool ready = false;
+      for (int i = 0; i < 35; i++) {
+        if (await testApi.ping()) {
+          ready = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      if (!ready) {
+        return ChainDiagnosisReport(
+          hops: initial,
+          fatalError: '诊断内核启动超时',
+        );
+      }
+      return await ChainDiagnosticsRunner.runHops(
+        chain: chain,
+        hopMixedPorts: hopPorts,
+        clashApi: testApi,
+        testUrl: testUrl,
+        timeoutMs: timeoutMs,
+        onProgress: onProgress,
+      );
+    } catch (e) {
+      return ChainDiagnosisReport(
+        hops: initial,
+        fatalError: '链式诊断失败: $e',
+      );
+    } finally {
+      testApi.close();
+      await ephemeral.stop();
+      await ephemeral.dispose();
+    }
+  }
+
   // ==================== Group & Node Management ====================
 
   Future<void> selectGroup(String groupId) async {
     final groupNodes = state.nodesForGroup(groupId);
+    final currentMode = state.effectiveNodeSelectionMode;
+    final nextSelectedId = (currentMode == NodeSelectionMode.auto &&
+            groupNodes.length >= 2)
+        ? kAutoFastestNodeId
+        : (groupNodes.isNotEmpty ? groupNodes.first.id : null);
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: groupId,
-      selectedNodeId: groupNodes.isNotEmpty ? groupNodes.first.id : null,
-      clearSelectedNode: groupNodes.isEmpty,
+      selectedNodeId: nextSelectedId,
+      clearSelectedNode: nextSelectedId == null,
     );
     await _persist(state.data.copyWith(settings: nextSettings));
+    _smartFailover.reset();
+    _syncSmartPatrolTimer();
+  }
+
+  /// Switches Dashboard node selection strategy (`手动` / `自动` / `智能`).
+  Future<void> setNodeSelectionMode(NodeSelectionMode mode) async {
+    final group = state.activeGroup;
+    final groupNodes = state.activeGroupNodes;
+    if (group.isFullProfile) return;
+
+    if (mode == NodeSelectionMode.auto) {
+      await selectAutoFastest();
+      return;
+    }
+
+    // Resolve concrete node when leaving `auto` (urltest) mode
+    ProxyNode? concrete = state.activeNode;
+    if (state.data.settings.selectedNodeId == kAutoFastestNodeId &&
+        groupNodes.isNotEmpty) {
+      final autoGroup = state.proxyGroups
+          .where((g) => g.name == kAutoFastestOutboundTag)
+          .firstOrNull;
+      if (autoGroup != null && autoGroup.now.isNotEmpty) {
+        concrete = groupNodes.where((n) => n.tag == autoGroup.now).firstOrNull;
+      }
+      concrete ??= groupNodes.first;
+    }
+
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: group.id,
+      selectedNodeId: concrete?.id,
+      clearSelectedNode: concrete == null,
+      nodeSelectionMode: mode,
+    );
+    await _persist(state.data.copyWith(settings: nextSettings));
+
+    if (mode == NodeSelectionMode.smart) {
+      _smartFailover.reset();
+      _smartFailover.markSwitched();
+    } else {
+      _stopSmartPatrolTimer();
+    }
+
+    if (state.connectionState == VpnConnectionState.connected &&
+        concrete != null &&
+        _clashApi != null) {
+      try {
+        await _clashApi!.selectProxy('proxy', concrete.tag);
+        unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(concrete.name));
+        _syncWindowsTray();
+        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+      } catch (_) {
+        await connect();
+      }
+    }
+    _syncSmartPatrolTimer();
   }
 
   /// Enables sing-box `urltest` automatic lowest-latency selection for the active Node List group.
   Future<void> selectAutoFastest() async {
     final group = state.activeGroup;
-    if (group.isFullProfile || state.activeGroupNodes.length < 2) return;
+    if (group.isFullProfile) return;
+    _stopSmartPatrolTimer();
+    final hasMultiple = state.activeGroupNodes.length >= 2;
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: group.id,
-      selectedNodeId: kAutoFastestNodeId,
+      selectedNodeId: hasMultiple
+          ? kAutoFastestNodeId
+          : (state.activeGroupNodes.isNotEmpty
+              ? state.activeGroupNodes.first.id
+              : state.data.settings.selectedNodeId),
+      nodeSelectionMode: NodeSelectionMode.auto,
     );
     await _persist(state.data.copyWith(settings: nextSettings));
 
     if (state.connectionState == VpnConnectionState.connected &&
+        hasMultiple &&
         _clashApi != null) {
       try {
         await _clashApi!.selectProxy('proxy', kAutoFastestOutboundTag);
         unawaited(
           SingBoxCoreAdapter.updateAndroidActiveNodeName('自动选择（最低延迟）'),
         );
+        _syncWindowsTray();
+        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
       } catch (_) {
         await connect();
       }
@@ -1248,11 +1715,22 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> selectNode(String nodeId) async {
     final target = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
     if (target == null) return;
+    // Clicking a concrete node while in `auto` switches to `manual`; in `smart`, keeps `smart` protecting the chosen node.
+    final nextMode =
+        state.effectiveNodeSelectionMode == NodeSelectionMode.smart
+            ? NodeSelectionMode.smart
+            : NodeSelectionMode.manual;
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: target.groupId,
       selectedNodeId: target.id,
+      nodeSelectionMode: nextMode,
     );
     await _persist(state.data.copyWith(settings: nextSettings));
+    if (nextMode == NodeSelectionMode.smart) {
+      _smartFailover.markSwitched();
+    } else {
+      _stopSmartPatrolTimer();
+    }
 
     // Hot-switch node via Clash API if connected in Node Mode!
     if (state.connectionState == VpnConnectionState.connected &&
@@ -1261,6 +1739,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       try {
         await _clashApi!.selectProxy('proxy', target.tag);
         unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(target.name));
+        _syncWindowsTray();
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
@@ -1268,11 +1747,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
             message: '已无感热切换节点至: ${target.name}',
           ),
         );
+        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
       } catch (_) {
         // Node might belong to another group not loaded in selector; restart smoothly
         await connect();
       }
     }
+    _syncSmartPatrolTimer();
   }
 
   /// Selects a member inside a Full Profile policy group.
@@ -1303,6 +1784,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             state.activeDisplayNodeName,
           ),
         );
+        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
       } catch (_) {}
     }
   }
@@ -3618,6 +4100,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _connectedAutoUpdateTimer?.cancel();
     _logFlushTimer?.cancel();
     _liveReloadTimer?.cancel();
+    _stopSmartPatrolTimer();
+    _cancelExitIpProbe();
     _detachTelemetryStreams();
     _clashApi?.close();
     _stateSub?.cancel();

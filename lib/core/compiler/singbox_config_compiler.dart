@@ -403,6 +403,87 @@ class SingBoxConfigCompiler {
     );
   }
 
+  /// Compiles a TUN-free ephemeral sing-box configuration dedicated to hop-by-hop
+  /// chain proxy diagnostics. Each hop `i` in [chain] gets its own local `mixed`
+  /// inbound (`127.0.0.1:${hopMixedPorts[i]}`) routed directly to `chain[i].tag`,
+  /// enabling real HTTP 204 delay testing AND exit IP verification at every hop.
+  static CompiledSingBoxConfig compileChainDiagnosticsConfig({
+    required List<ProxyNode> chain,
+    required List<ProxyNode> allNodes,
+    required int clashApiPort,
+    required String clashSecret,
+    required List<int> hopMixedPorts,
+    bool isAndroid = false,
+  }) {
+    final byId = {for (final n in allNodes) n.id: n};
+    for (final n in chain) {
+      byId[n.id] = n;
+    }
+
+    final outbounds = <Map<String, dynamic>>[
+      for (final hop in chain)
+        if (hop.server.trim().isNotEmpty && hop.port > 0 && hop.port <= 65535)
+          compileNodeOutbound(hop, byId, isEphemeralTest: true),
+      {'type': 'direct', 'tag': 'direct'},
+    ];
+
+    final inbounds = <Map<String, dynamic>>[];
+    final routeRules = <Map<String, dynamic>>[];
+    for (int i = 0; i < chain.length; i++) {
+      if (i >= hopMixedPorts.length || hopMixedPorts[i] <= 0) continue;
+      final inboundTag = 'diag_hop_$i';
+      inbounds.add({
+        'type': 'mixed',
+        'tag': inboundTag,
+        'listen': '127.0.0.1',
+        'listen_port': hopMixedPorts[i],
+      });
+      routeRules.add({
+        'inbound': [inboundTag],
+        'outbound': chain[i].tag,
+      });
+    }
+
+    final config = <String, dynamic>{
+      'log': {'level': 'error', 'timestamp': false},
+      'dns': {
+        'servers': [
+          if (isAndroid)
+            {'tag': 'dns_direct', 'type': 'local'}
+          else
+            {
+              'tag': 'dns_direct',
+              'type': 'udp',
+              'server': '223.5.5.5',
+              'server_port': 53,
+            },
+        ],
+        'final': 'dns_direct',
+      },
+      'inbounds': inbounds,
+      'outbounds': outbounds,
+      'route': {
+        'auto_detect_interface': true,
+        'default_domain_resolver': 'dns_direct',
+        if (routeRules.isNotEmpty) 'rules': routeRules,
+        'final': 'direct',
+      },
+      'experimental': {
+        'clash_api': {
+          'external_controller': '127.0.0.1:$clashApiPort',
+          'secret': clashSecret,
+        },
+      },
+    };
+
+    return CompiledSingBoxConfig(
+      configMap: config,
+      clashSecret: clashSecret,
+      clashApiPort: clashApiPort,
+      mixedPort: hopMixedPorts.isNotEmpty ? hopMixedPorts.first : 0,
+    );
+  }
+
   /// Patches an imported native sing-box JSON profile so it uses platform-appropriate
   /// TUN/Mixed inbounds, Clash API, and user's offline pre-selected selector defaults.
   static CompiledSingBoxConfig compileRawSingBoxProfile({

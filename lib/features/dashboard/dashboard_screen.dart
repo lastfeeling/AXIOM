@@ -245,7 +245,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       ),
       body: CustomScrollView(
         slivers: [
-          // 1. Clean Hero Connection Card
+          // 1. Clean Hero Connection Card + Exit IP Strip
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 10),
@@ -256,7 +256,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
 
-          // 2. Multi-Subscription Group Picker Bar + Sort Menu
+          // 2. Routing Preset & Selection Mode Controls (Node List mode)
+          if (!group.isFullProfile)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 10),
+                child: DashboardModeControlCard(
+                  routingPreset: ui.data.routing.preset,
+                  selectionMode: ui.effectiveNodeSelectionMode,
+                  onRoutingPresetChanged: notifier.setRoutingPreset,
+                  onSelectionModeChanged: notifier.setNodeSelectionMode,
+                ),
+              ),
+            ),
+
+          // 3. Multi-Subscription Group Picker Bar + Sort Menu + Collapse Toggle
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
@@ -264,14 +278,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 activeGroup: group,
                 nodeCount: groupNodes.length,
                 groupCount: visibleGroups.length,
+                collapsed: ui.data.settings.dashboardNodesCollapsed &&
+                    !(_searching && q.isNotEmpty),
                 onOpenPicker: () => _openGroupPicker(context, ui, notifier),
                 onSortSelected: (mode) =>
                     notifier.setGroupSortMode(group.id, mode),
+                onToggleCollapse: notifier.toggleDashboardNodesCollapsed,
               ),
             ),
           ),
 
-          // 3. Main Body: Search Results / Full Profile Policy Groups / Unified Node Grid
+          // 4. Main Body: Search Results / Collapsible Full Profile Groups / Collapsible Node Grid
           if (_searching && q.isNotEmpty)
             _buildUnifiedNodeGridSliver(
               context: context,
@@ -282,26 +299,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               hPad: hPad,
               isWide: isWide,
             )
-          else if (group.isFullProfile)
-            ..._buildFullProfilePolicySlivers(
-              context: context,
-              ui: ui,
-              notifier: notifier,
-              group: group,
-              liquidGlass: liquidGlass,
-              hPad: hPad,
-              isWide: isWide,
-            )
-          else
-            _buildUnifiedNodeGridSliver(
-              context: context,
-              ui: ui,
-              notifier: notifier,
-              nodes: filteredNodes,
-              includeAutoFastest: filteredNodes.length >= 2,
-              hPad: hPad,
-              isWide: isWide,
-            ),
+          else if (!ui.data.settings.dashboardNodesCollapsed) ...[
+            if (group.isFullProfile)
+              ..._buildFullProfilePolicySlivers(
+                context: context,
+                ui: ui,
+                notifier: notifier,
+                group: group,
+                liquidGlass: liquidGlass,
+                hPad: hPad,
+                isWide: isWide,
+              )
+            else
+              _buildUnifiedNodeGridSliver(
+                context: context,
+                ui: ui,
+                notifier: notifier,
+                nodes: filteredNodes,
+                includeAutoFastest: filteredNodes.length >= 2,
+                hPad: hPad,
+                isWide: isWide,
+              ),
+          ],
 
           SliverToBoxAdapter(child: SizedBox(height: isWide ? 28 : 112)),
         ],
@@ -677,8 +696,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   static List<PopupMenuEntry<String>> _buildNodePopupMenuItems({
     bool isPolicyGroupChip = false,
+    bool isChained = false,
   }) {
     return [
+      if (isChained)
+        const PopupMenuItem(
+          value: 'chain_diag',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.troubleshoot_rounded, size: 19),
+            title: Text('链式逐跳诊断'),
+          ),
+        ),
       const PopupMenuItem(
         value: 'urltest',
         child: ListTile(
@@ -770,6 +800,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       ),
       items: _buildNodePopupMenuItems(
         isPolicyGroupChip: fullProfileGroupName != null && !node.isChained,
+        isChained: node.isChained,
       ),
     );
     if (action != null && context.mounted) {
@@ -790,6 +821,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }) async {
     final notifier = ref.read(appStateProvider.notifier);
     switch (action) {
+      case 'chain_diag':
+        if (context.mounted) {
+          await showChainDiagnosisModal(context, chainedNode: node);
+        }
       case 'urltest':
         final msg = await notifier.runUrlTestForSingleNode(node.id);
         if (context.mounted) {

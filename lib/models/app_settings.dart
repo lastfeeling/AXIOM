@@ -19,6 +19,26 @@ enum CoreEngineType {
   }
 }
 
+/// Node selection strategy on Dashboard (Node List mode).
+enum NodeSelectionMode {
+  manual,
+  auto,
+  smart;
+
+  String get shortLabel => switch (this) {
+        NodeSelectionMode.manual => '手动',
+        NodeSelectionMode.auto => '自动',
+        NodeSelectionMode.smart => '智能',
+      };
+
+  static NodeSelectionMode fromString(String? value) {
+    return NodeSelectionMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => NodeSelectionMode.manual,
+    );
+  }
+}
+
 enum InboundTakeoverMode {
   tun,
   systemProxy,
@@ -194,6 +214,8 @@ class AppSettings {
     this.autoUpdateIntervalHours = 24,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
+    this.nodeSelectionMode = NodeSelectionMode.manual,
+    this.dashboardNodesCollapsed = false,
     this.logLevel = 'info',
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
@@ -230,6 +252,8 @@ class AppSettings {
   final int autoUpdateIntervalHours;
   final String selectedGroupId;
   final String? selectedNodeId;
+  final NodeSelectionMode nodeSelectionMode;
+  final bool dashboardNodesCollapsed;
   final String logLevel;
 
   /// Effective Liquid Glass mode (honors legacy bool constructor override if passed).
@@ -284,6 +308,8 @@ class AppSettings {
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
+    NodeSelectionMode? nodeSelectionMode,
+    bool? dashboardNodesCollapsed,
     String? logLevel,
   }) {
     final LiquidGlassMode nextGlassMode;
@@ -339,6 +365,9 @@ class AppSettings {
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
+      nodeSelectionMode: nodeSelectionMode ?? this.nodeSelectionMode,
+      dashboardNodesCollapsed:
+          dashboardNodesCollapsed ?? this.dashboardNodesCollapsed,
       logLevel: logLevel ?? this.logLevel,
     );
   }
@@ -377,6 +406,8 @@ class AppSettings {
         'autoUpdateIntervalHours': autoUpdateIntervalHours,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
+        'nodeSelectionMode': nodeSelectionMode.name,
+        'dashboardNodesCollapsed': dashboardNodesCollapsed,
         'logLevel': logLevel,
       };
 
@@ -445,6 +476,12 @@ class AppSettings {
               .clamp(1, 720),
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
+      nodeSelectionMode: json['nodeSelectionMode'] != null
+          ? NodeSelectionMode.fromString(json['nodeSelectionMode']?.toString())
+          : (json['selectedNodeId']?.toString() == '__auto_fastest__'
+              ? NodeSelectionMode.auto
+              : NodeSelectionMode.manual),
+      dashboardNodesCollapsed: json['dashboardNodesCollapsed'] == true,
       logLevel: json['logLevel']?.toString() ?? 'info',
     );
   }

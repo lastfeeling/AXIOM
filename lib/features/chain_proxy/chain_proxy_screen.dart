@@ -4,12 +4,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/clash_api/chain_diagnostics.dart';
 import '../../core/compiler/singbox_config_compiler.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+
+/// Opens the hop-by-hop Chain Proxy connectivity & exit IP diagnostic modal.
+Future<void> showChainDiagnosisModal(
+  BuildContext context, {
+  required ProxyNode chainedNode,
+  ChainDiagnosisReport? initialReport,
+}) {
+  return showAdaptiveModal<void>(
+    context: context,
+    desktopMaxWidth: 480,
+    builder: (_) => ChainDiagnosisSheet(
+      chainedNode: chainedNode,
+      initialReport: initialReport,
+    ),
+  );
+}
 
 /// Chain Proxy builder: creates a brand-new standalone chained node (`relay -> landing`)
 /// inside the target group (auto-named or custom-named) without mutating source nodes.
@@ -315,6 +332,10 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                     groupName: groupById[chained.groupId]?.name ?? '默认分组',
                     liquidGlass: liquidGlass,
                     chain: ChainProxyValidator.resolveChain(chained, byId),
+                    onDiagnose: () {
+                      HapticFeedback.selectionClick();
+                      showChainDiagnosisModal(context, chainedNode: chained);
+                    },
                     onUse: () async {
                       HapticFeedback.selectionClick();
                       await notifier.selectChainedNode(chained.id);
@@ -670,6 +691,7 @@ class _ChainItemCard extends StatelessWidget {
     required this.groupName,
     required this.liquidGlass,
     required this.chain,
+    required this.onDiagnose,
     required this.onUse,
     required this.onDelete,
   });
@@ -678,6 +700,7 @@ class _ChainItemCard extends StatelessWidget {
   final String groupName;
   final bool liquidGlass;
   final List<ProxyNode> chain;
+  final VoidCallback onDiagnose;
   final VoidCallback onUse;
   final VoidCallback onDelete;
 
@@ -761,7 +784,13 @@ class _ChainItemCard extends StatelessWidget {
                   style: TextStyle(color: scheme.error),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
+              OutlinedButton.icon(
+                onPressed: onDiagnose,
+                icon: const Icon(Icons.troubleshoot_rounded, size: 16),
+                label: const Text('诊断'),
+              ),
+              const SizedBox(width: 8),
               FilledButton.tonal(
                 onPressed: onUse,
                 child: const Text('选用'),
@@ -803,6 +832,456 @@ class _HopPill extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: fg,
         ),
+      ),
+    );
+  }
+}
+
+/// Interactive hop-by-hop connectivity & exit IP diagnostic sheet for chained proxies.
+class ChainDiagnosisSheet extends ConsumerStatefulWidget {
+  const ChainDiagnosisSheet({
+    super.key,
+    required this.chainedNode,
+    this.initialReport,
+  });
+
+  final ProxyNode chainedNode;
+  final ChainDiagnosisReport? initialReport;
+
+  @override
+  ConsumerState<ChainDiagnosisSheet> createState() =>
+      _ChainDiagnosisSheetState();
+}
+
+class _ChainDiagnosisSheetState extends ConsumerState<ChainDiagnosisSheet> {
+  List<ChainHopDiagResult> _hops = const [];
+  ChainDiagnosisReport? _report;
+  bool _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialReport != null) {
+      _report = widget.initialReport;
+      _hops = widget.initialReport!.hops;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _runDiagnosis();
+      });
+    }
+  }
+
+  Future<void> _runDiagnosis() async {
+    if (_running) return;
+    setState(() {
+      _running = true;
+      _report = null;
+    });
+    final report = await ref.read(appStateProvider.notifier).diagnoseChainNode(
+      widget.chainedNode.id,
+      onProgress: (progress) {
+        if (!mounted) return;
+        setState(() => _hops = progress);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _running = false;
+      _report = report;
+      _hops = report.hops;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final report = _report;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '链式诊断',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: blockBg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    widget.chainedNode.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_hops.isNotEmpty)
+            Material(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (int i = 0; i < _hops.length; i++) ...[
+                    _ChainDiagHopTile(hop: _hops[i]),
+                    if (i != _hops.length - 1)
+                      Divider(
+                        height: 0.6,
+                        thickness: 0.6,
+                        indent: 54,
+                        endIndent: 16,
+                        color: scheme.onSurface.withValues(alpha: 0.08),
+                      ),
+                  ],
+                ],
+              ),
+            )
+          else if (_running)
+            Material(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: scheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '启动诊断内核',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (report != null) ...[
+            const SizedBox(height: 12),
+            _ChainDiagSummaryBanner(report: report),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('关闭'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _running ? null : _runDiagnosis,
+                child: Text(_running ? '诊断中' : '重新诊断'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChainDiagHopTile extends StatelessWidget {
+  const _ChainDiagHopTile({required this.hop});
+
+  final ChainHopDiagResult hop;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const okColor = Color(0xFF10B981);
+
+    final Widget leadingIcon = switch (hop.status) {
+      ChainHopDiagStatus.pending => Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: MifanSurfaceLevel.block.colorOf(scheme),
+          ),
+          child: Center(
+            child: Text(
+              '${hop.hopIndex + 1}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ChainHopDiagStatus.testing => SizedBox(
+          width: 26,
+          height: 26,
+          child: Center(
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+        ),
+      ChainHopDiagStatus.passed => Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: okColor.withValues(alpha: 0.14),
+          ),
+          child: const Icon(Icons.check_rounded, size: 16, color: okColor),
+        ),
+      ChainHopDiagStatus.failed => Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.error.withValues(alpha: 0.14),
+          ),
+          child: Icon(Icons.close_rounded, size: 16, color: scheme.error),
+        ),
+    };
+
+    final isLanding = hop.hopIndex == hop.totalHops - 1;
+    final roleColor = isLanding ? scheme.primary : scheme.tertiary;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          leadingIcon,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: roleColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        hop.roleLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: roleColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        hop.nodeName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                _buildDetailLine(context, scheme),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (hop.status == ChainHopDiagStatus.passed && hop.delayMs != null)
+            Text(
+              formatLatency(hop.delayMs!),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: MifanTheme.latencyColor(hop.delayMs!, context),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            )
+          else if (hop.status == ChainHopDiagStatus.failed)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: scheme.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '不通',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.error,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailLine(BuildContext context, ColorScheme scheme) {
+    if (hop.status == ChainHopDiagStatus.pending) {
+      return Text(
+        '等待检测',
+        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+      );
+    }
+    if (hop.status == ChainHopDiagStatus.testing) {
+      return Text(
+        '检测连通与出口',
+        style: TextStyle(fontSize: 12, color: scheme.primary),
+      );
+    }
+    if (hop.status == ChainHopDiagStatus.failed) {
+      return Text(
+        hop.errorMessage ?? '连接失败',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 12, color: scheme.error),
+      );
+    }
+    final info = hop.exitIp;
+    if (info != null) {
+      final code = info.normalizedCountryCode;
+      return Row(
+        children: [
+          if (code.isNotEmpty) ...[
+            Text(
+              code,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
+          Expanded(
+            child: Text(
+              '${info.regionDisplayName} · ${info.ip}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return Text(
+      '连通正常',
+      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+    );
+  }
+}
+
+class _ChainDiagSummaryBanner extends StatelessWidget {
+  const _ChainDiagSummaryBanner({required this.report});
+
+  final ChainDiagnosisReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const okColor = Color(0xFF10B981);
+    const warnColor = Color(0xFFF59E0B);
+
+    final Color tone;
+    final IconData icon;
+    final String text;
+
+    if (report.fatalError != null) {
+      tone = scheme.error;
+      icon = Icons.error_outline_rounded;
+      text = report.fatalError!;
+    } else if (report.firstFailedHop != null) {
+      final f = report.firstFailedHop!;
+      tone = scheme.error;
+      icon = Icons.link_off_rounded;
+      text = '第 ${f.hopIndex + 1} 跳「${f.roleLabel}」不通';
+    } else if (report.exitIpChanged == false) {
+      tone = warnColor;
+      icon = Icons.info_outline_rounded;
+      text = '链路已通 · 落地出口与中转相同';
+    } else if (report.exitIpChanged == true) {
+      tone = okColor;
+      icon = Icons.verified_rounded;
+      text = '链路全通 · 落地出口生效';
+    } else {
+      tone = okColor;
+      icon = Icons.check_circle_outline_rounded;
+      text = '链路全通';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: tone),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: tone,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
