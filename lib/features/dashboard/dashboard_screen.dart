@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/parser/node_display_cleaner.dart';
 import '../../core/parser/profile_structure_parser.dart';
 import '../../core/parser/uri_parser.dart';
 import '../../models/proxy_node.dart';
@@ -29,11 +30,70 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   String _searchQuery = '';
   bool _searching = false;
+  String? _syncedGroupId;
+  bool? _syncedGlobalCollapsed;
+  final Set<String> _expandedRegions = <String>{};
+
+  void _syncRegionalExpansion({
+    required String groupId,
+    required bool globalCollapsed,
+    required List<RegionalNodeBucket> buckets,
+    required int totalNodeCount,
+  }) {
+    if (_syncedGroupId == groupId &&
+        _syncedGlobalCollapsed == globalCollapsed) {
+      return;
+    }
+    _syncedGroupId = groupId;
+    _syncedGlobalCollapsed = globalCollapsed;
+    _expandedRegions.clear();
+    if (!globalCollapsed && buckets.isNotEmpty) {
+      if (buckets.length == 1 || totalNodeCount <= 8) {
+        for (final b in buckets) {
+          _expandedRegions.add(b.key);
+        }
+      } else {
+        _expandedRegions.add(buckets.first.key);
+      }
+    }
+  }
+
+  Future<void> _handleGlobalCollapseToggle(
+    AppUiState ui,
+    AppStateNotifier notifier,
+    List<RegionalNodeBucket> buckets,
+    int totalNodeCount,
+  ) async {
+    if (ui.activeGroup.isFullProfile) {
+      await notifier.toggleDashboardNodesCollapsed();
+      return;
+    }
+    final shouldCollapseAll = _expandedRegions.isNotEmpty;
+    setState(() {
+      _expandedRegions.clear();
+      if (!shouldCollapseAll && buckets.isNotEmpty) {
+        if (buckets.length == 1 || totalNodeCount <= 8) {
+          for (final b in buckets) {
+            _expandedRegions.add(b.key);
+          }
+        } else {
+          _expandedRegions.add(buckets.first.key);
+        }
+      }
+      _syncedGlobalCollapsed = shouldCollapseAll;
+    });
+    if (ui.data.settings.dashboardNodesCollapsed != shouldCollapseAll) {
+      await notifier.updateSettings(
+        ui.data.settings.copyWith(dashboardNodesCollapsed: shouldCollapseAll),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
+    final scheme = Theme.of(context).colorScheme;
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
     final group = ui.activeGroup;
     final visibleGroups = ui.visibleGroups;
@@ -46,10 +106,40 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             .where(
               (n) =>
                   n.name.toLowerCase().contains(q) ||
+                  NodeDisplayCleaner.clean(n)
+                      .fullCleanTitle
+                      .toLowerCase()
+                      .contains(q) ||
                   n.server.toLowerCase().contains(q) ||
                   n.protocol.displayName.toLowerCase().contains(q),
             )
             .toList();
+
+    final selectedId = ui.isAutoFastestSelected ? null : ui.activeNode?.id;
+    final regionBuckets = !group.isFullProfile
+        ? NodeDisplayCleaner.groupByRegion(
+            groupNodes,
+            activeNodeId: selectedId,
+          )
+        : const <RegionalNodeBucket>[];
+
+    if (!group.isFullProfile) {
+      _syncRegionalExpansion(
+        groupId: group.id,
+        globalCollapsed: ui.data.settings.dashboardNodesCollapsed,
+        buckets: regionBuckets,
+        totalNodeCount: groupNodes.length,
+      );
+    }
+
+    final packageSummary = NodeDisplayCleaner.extractSubscriptionSummary(
+      group,
+      ui.allPreviewNodesForGroup(group.id),
+    );
+    final isEffectivelyCollapsed = group.isFullProfile
+        ? ui.data.settings.dashboardNodesCollapsed
+        : (_expandedRegions.isEmpty && regionBuckets.isNotEmpty);
+
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final hPad = isWide ? 24.0 : 16.0;
 
@@ -73,12 +163,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.asset(
-                          'assets/images/axiom_logo.png',
-                          width: 28,
-                          height: 28,
+                      Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8.5),
+                          border: Border.all(
+                            color: scheme.onSurface.withValues(alpha: 0.09),
+                            width: 0.7,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.asset(
+                            'assets/images/axiom_logo.png',
+                            width: 28,
+                            height: 28,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 9),
@@ -270,7 +369,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
             ),
 
-          // 3. Multi-Subscription Group Picker Bar + Sort Menu + Collapse Toggle
+          // 3. Multi-Subscription Group Picker Bar + Package Summary + Sort + Collapse Toggle
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
@@ -278,17 +377,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 activeGroup: group,
                 nodeCount: groupNodes.length,
                 groupCount: visibleGroups.length,
-                collapsed: ui.data.settings.dashboardNodesCollapsed &&
-                    !(_searching && q.isNotEmpty),
+                collapsed: isEffectivelyCollapsed && !(_searching && q.isNotEmpty),
+                packageSummary: packageSummary,
                 onOpenPicker: () => _openGroupPicker(context, ui, notifier),
                 onSortSelected: (mode) =>
                     notifier.setGroupSortMode(group.id, mode),
-                onToggleCollapse: notifier.toggleDashboardNodesCollapsed,
+                onToggleCollapse: () => _handleGlobalCollapseToggle(
+                  ui,
+                  notifier,
+                  regionBuckets,
+                  groupNodes.length,
+                ),
               ),
             ),
           ),
 
-          // 4. Main Body: Search Results / Collapsible Full Profile Groups / Collapsible Node Grid
+          // 4. Main Body: Search Results / Full Profile Groups / Plan B Regional Collapsible List
           if (_searching && q.isNotEmpty)
             _buildUnifiedNodeGridSliver(
               context: context,
@@ -299,8 +403,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               hPad: hPad,
               isWide: isWide,
             )
-          else if (!ui.data.settings.dashboardNodesCollapsed) ...[
-            if (group.isFullProfile)
+          else if (group.isFullProfile) ...[
+            if (!ui.data.settings.dashboardNodesCollapsed)
               ..._buildFullProfilePolicySlivers(
                 context: context,
                 ui: ui,
@@ -309,21 +413,75 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 liquidGlass: liquidGlass,
                 hPad: hPad,
                 isWide: isWide,
-              )
-            else
-              _buildUnifiedNodeGridSliver(
-                context: context,
-                ui: ui,
-                notifier: notifier,
-                nodes: filteredNodes,
-                includeAutoFastest: filteredNodes.length >= 2,
-                hPad: hPad,
-                isWide: isWide,
               ),
-          ],
+          ] else if (groupNodes.isEmpty)
+            _buildUnifiedNodeGridSliver(
+              context: context,
+              ui: ui,
+              notifier: notifier,
+              nodes: const [],
+              includeAutoFastest: false,
+              hPad: hPad,
+              isWide: isWide,
+            )
+          else
+            _buildRegionalNodeSliverList(
+              context: context,
+              ui: ui,
+              notifier: notifier,
+              buckets: regionBuckets,
+              selectedNodeId: selectedId,
+              hPad: hPad,
+            ),
 
           SliverToBoxAdapter(child: SizedBox(height: isWide ? 28 : 112)),
         ],
+      ),
+    );
+  }
+
+  Widget _buildRegionalNodeSliverList({
+    required BuildContext context,
+    required AppUiState ui,
+    required AppStateNotifier notifier,
+    required List<RegionalNodeBucket> buckets,
+    required String? selectedNodeId,
+    required double hPad,
+  }) {
+    final activeGroup = ui.activeGroup;
+    final showSrc = ui.data.settings.showNodeSource && activeGroup.isAggregated;
+    final sourceNamesById = showSrc
+        ? {for (final s in activeGroup.sources) s.id: s.name}
+        : const <String, String>{};
+
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: hPad),
+      sliver: SliverList.separated(
+        itemCount: buckets.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (context, idx) {
+          final bucket = buckets[idx];
+          final isExpanded = _expandedRegions.contains(bucket.key);
+          return RegionalNodeSectionCard(
+            bucket: bucket,
+            expanded: isExpanded,
+            selectedNodeId: selectedNodeId,
+            testingNodeIds: ui.testingNodeIds,
+            sourceNamesById: sourceNamesById,
+            onToggleExpand: () {
+              setState(() {
+                if (isExpanded) {
+                  _expandedRegions.remove(bucket.key);
+                } else {
+                  _expandedRegions.add(bucket.key);
+                }
+              });
+            },
+            onSelectNode: (node) => notifier.selectNode(node.id),
+            onNodeContextMenu: (pos, node) =>
+                _showNodeContextMenu(context, pos, node),
+          );
+        },
       ),
     );
   }
@@ -663,18 +821,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             );
           }
           final node = nodes[includeAutoFastest ? idx - 1 : idx];
+          final cleaned = NodeDisplayCleaner.clean(node);
           final delay = node.latencyMs ?? node.tcpPingMs;
           final srcLabel =
               showSrc && node.sourceId != null ? sourceNamesById[node.sourceId] : null;
           final tile = UnifiedNodeGridTile(
             width: double.infinity,
-            label: node.name,
+            label: cleaned.fullCleanTitle,
+            customSubLabel: cleaned.buildSubtitle(sourceLabel: srcLabel),
             memberNode: node,
             sourceLabel: srcLabel,
             selected: node.id == selectedId,
             isTesting: ui.testingNodeIds.contains(node.id),
             delayMs: delay,
             nestedInCard: false,
+            showProtocolIcon: true,
             onTap: () {
               HapticFeedback.selectionClick();
               notifier.selectNode(node.id);

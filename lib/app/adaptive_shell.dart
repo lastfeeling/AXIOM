@@ -174,12 +174,21 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Image.asset(
-                    'assets/images/axiom_logo.png',
-                    width: 64,
-                    height: 64,
+                Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(17.5),
+                    child: Image.asset(
+                      'assets/images/axiom_logo.png',
+                      width: 64,
+                      height: 64,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -408,12 +417,21 @@ class _DesktopSidebar extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: Image.asset(
-                      'assets/images/axiom_logo.png',
-                      width: 36,
-                      height: 36,
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: scheme.onSurface.withValues(alpha: 0.08),
+                        width: 0.7,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10.5),
+                      child: Image.asset(
+                        'assets/images/axiom_logo.png',
+                        width: 36,
+                        height: 36,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -755,8 +773,8 @@ class _DesktopSidebar extends ConsumerWidget {
                               )
                             else
                               Text(
-                                Platform.isWindows
-                                    ? '快捷键 Ctrl+Alt+A'
+                                (Platform.isWindows && settings.hotkeyEnabled)
+                                    ? '快捷键 ${settings.hotkeyLabel}'
                                     : ui.activeGroup.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -781,8 +799,8 @@ class _DesktopSidebar extends ConsumerWidget {
                             height: 36,
                             decoration: BoxDecoration(
                               color: isConnected
-                                  ? scheme.error
-                                  : scheme.primary,
+                                  ? scheme.primary
+                                  : MifanSurfaceLevel.block.colorOf(scheme),
                               borderRadius: BorderRadius.circular(11),
                             ),
                             child: Center(
@@ -793,8 +811,8 @@ class _DesktopSidebar extends ConsumerWidget {
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
                                         color: isConnected
-                                            ? scheme.onError
-                                            : scheme.onPrimary,
+                                            ? scheme.onPrimary
+                                            : scheme.primary,
                                       ),
                                     )
                                   : Icon(
@@ -803,8 +821,8 @@ class _DesktopSidebar extends ConsumerWidget {
                                           : Icons.play_arrow_rounded,
                                       size: 20,
                                       color: isConnected
-                                          ? scheme.onError
-                                          : scheme.onPrimary,
+                                          ? scheme.onPrimary
+                                          : scheme.primary,
                                     ),
                             ),
                           ),

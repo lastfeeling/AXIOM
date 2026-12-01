@@ -20,6 +20,7 @@ import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
 import '../core/parser/deep_link_parser.dart';
+import '../core/parser/node_display_cleaner.dart';
 import '../core/parser/node_rename_engine.dart';
 import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
@@ -213,7 +214,7 @@ class AppUiState {
           }
         : const <String>{};
 
-    final rawList = data.nodes
+    final candidates = data.nodes
         .where(
           (n) =>
               n.groupId == groupId &&
@@ -221,6 +222,10 @@ class AppUiState {
               (n.sourceId == null || !disabledSourceIds.contains(n.sourceId)),
         )
         .toList();
+    final nonNotice = candidates
+        .where((n) => !NodeDisplayCleaner.isInfoNoticeNode(n))
+        .toList();
+    final rawList = nonNotice.isNotEmpty ? nonNotice : candidates;
     if (rawList.length <= 1) {
       final immutable = List<ProxyNode>.unmodifiable(rawList);
       perSnapshotCache[groupId] = immutable;

@@ -7,15 +7,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/clash_api/exit_ip_prober.dart';
+import '../../core/parser/node_display_cleaner.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
+import '../../models/proxy_protocol.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
+import '../../ui/icons/country_flag_icon.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
-/// Clean Hero Connection Card with integrated racing Exit IP & Region row.
+/// Taller, breathable Hero Connection Card with vector Country Flag, theme-primary
+/// halo power toggle, live speed bar, and `[Flag + ISO] Exit IP` strip.
 class HeroConnectionCard extends ConsumerWidget {
   const HeroConnectionCard({
     super.key,
@@ -36,17 +40,40 @@ class HeroConnectionCard extends ConsumerWidget {
     final group = ui.activeGroup;
     final nodeCount = ui.activeGroupNodes.length;
     final selectionMode = ui.effectiveNodeSelectionMode;
+    final activeNode = ui.activeNode;
+    final cleanedActive =
+        (!group.isFullProfile && activeNode != null)
+            ? NodeDisplayCleaner.clean(activeNode)
+            : null;
     final isChainedActive =
-        !group.isFullProfile && (ui.activeNode?.isChained ?? false);
+        !group.isFullProfile && (activeNode?.isChained ?? false);
 
-    final activeTitle = group.isFullProfile
-        ? ui.activeDisplayNodeName
-        : (ui.isAutoFastestSelected
-            ? ui.activeDisplayNodeName
-            : (ui.activeNode?.name ?? '未选择节点'));
+    final String activeTitle;
+    final String activeSubtitle;
+    final String activeCountryCode;
+
+    if (group.isFullProfile) {
+      activeTitle = ui.activeDisplayNodeName;
+      activeSubtitle = '${group.name} · 配置档分流';
+      activeCountryCode = '';
+    } else if (ui.isAutoFastestSelected) {
+      activeTitle = ui.activeDisplayNodeName;
+      activeSubtitle = '${group.name} · 自动最低延迟';
+      activeCountryCode = ui.exitIp?.normalizedCountryCode ?? '';
+    } else if (cleanedActive != null) {
+      activeTitle = cleanedActive.fullCleanTitle;
+      activeSubtitle = cleanedActive.heroSubtitle;
+      activeCountryCode = cleanedActive.countryCode.isNotEmpty
+          ? cleanedActive.countryCode
+          : (ui.exitIp?.normalizedCountryCode ?? '');
+    } else {
+      activeTitle = '未选择节点';
+      activeSubtitle = '${group.name} · $nodeCount 个节点';
+      activeCountryCode = '';
+    }
 
     final activeDelay = (!group.isFullProfile && !ui.isAutoFastestSelected)
-        ? (ui.activeNode?.latencyMs ?? ui.activeNode?.tcpPingMs)
+        ? (activeNode?.latencyMs ?? activeNode?.tcpPingMs)
         : null;
 
     final showExitIpRow = isConnected ||
@@ -66,6 +93,8 @@ class HeroConnectionCard extends ConsumerWidget {
         group: group,
         nodeCount: nodeCount,
         activeTitle: activeTitle,
+        activeSubtitle: activeSubtitle,
+        activeCountryCode: activeCountryCode,
         activeDelay: activeDelay,
         selectionMode: selectionMode,
         isChainedActive: isChainedActive,
@@ -76,22 +105,24 @@ class HeroConnectionCard extends ConsumerWidget {
     return LiquidGlassCard(
       liquidGlass: liquidGlass,
       highlighted: isConnected,
-      borderRadius: 20,
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+      borderRadius: 24,
+      padding: const EdgeInsets.fromLTRB(18, 17, 18, 15),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 1. Status + Mode Badges
                     Row(
                       children: [
                         Container(
-                          width: 8,
-                          height: 8,
+                          width: 8.5,
+                          height: 8.5,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: isConnected
@@ -105,7 +136,7 @@ class HeroConnectionCard extends ConsumerWidget {
                         Text(
                           ui.connectionState.displayName,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                             color: isConnected
                                 ? const Color(0xFF10B981)
@@ -113,7 +144,7 @@ class HeroConnectionCard extends ConsumerWidget {
                           ),
                         ),
                         if (group.isFullProfile) ...[
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 8),
                           _HeroMiniBadge(
                             label: '配置档',
                             color: scheme.onSurfaceVariant,
@@ -121,7 +152,7 @@ class HeroConnectionCard extends ConsumerWidget {
                           ),
                         ] else if (selectionMode ==
                             NodeSelectionMode.smart) ...[
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 8),
                           _HeroMiniBadge(
                             label: '智能避障',
                             color: scheme.tertiary,
@@ -162,120 +193,128 @@ class HeroConnectionCard extends ConsumerWidget {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 11),
+
+                    // 2. Flag + Clean Node Title + Subtitle
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Flexible(
+                        if (activeCountryCode.isNotEmpty) ...[
+                          CountryFlagIcon(
+                            countryCode: activeCountryCode,
+                            width: 24,
+                            height: 17,
+                            borderRadius: 4,
+                          ),
+                          const SizedBox(width: 9),
+                        ],
+                        Expanded(
                           child: Text(
                             activeTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 17.5,
+                              fontSize: 18.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.2,
                             ),
                           ),
                         ),
-                        if (activeDelay != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            formatLatency(activeDelay),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color:
-                                  MifanTheme.latencyColor(activeDelay, context),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
                       ],
                     ),
-                    const SizedBox(height: 5),
-                    if (isConnected)
-                      RepaintBoundary(
+                    const SizedBox(height: 4),
+                    Text(
+                      activeSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+
+              // Theme-Primary Glowing Halo Power Button (never error red!)
+              _HaloPowerButton(
+                isConnected: isConnected,
+                isBusy: isBusy,
+                onTap: () {
+                  HapticFeedback.mediumImpact();
+                  notifier.toggleConnect();
+                },
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 13),
+
+          // 3. Speed Readout Row
+          Row(
+            children: [
+              Expanded(
+                child: isConnected
+                    ? RepaintBoundary(
                         child: Consumer(
                           builder: (context, ref, _) {
                             final traffic = ref.watch(liveTrafficProvider);
-                            return Text(
-                              '↑ ${formatSpeed(traffic.upBytesPerSec)}   ↓ ${formatSpeed(traffic.downBytesPerSec)}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                            return Row(
+                              children: [
+                                Text(
+                                  '↑ ${formatSpeed(traffic.upBytesPerSec)}',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  width: 1,
+                                  height: 11,
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  color:
+                                      scheme.onSurface.withValues(alpha: 0.12),
+                                ),
+                                Text(
+                                  '↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             );
                           },
                         ),
                       )
-                    else
-                      Text(
+                    : Text(
                         '${group.name} · $nodeCount 个节点',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 12.5,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
-                  ],
-                ),
               ),
-              const SizedBox(width: 12),
-              GestureDetector(
-                onTap: isBusy
-                    ? null
-                    : () {
-                        HapticFeedback.mediumImpact();
-                        notifier.toggleConnect();
-                      },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isConnected ? scheme.error : scheme.primary,
-                    boxShadow: [
-                      BoxShadow(
-                        color: (isConnected ? scheme.error : scheme.primary)
-                            .withValues(alpha: 0.28),
-                        blurRadius: 14,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Center(
-                    child: isBusy
-                        ? SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: isConnected
-                                  ? scheme.onError
-                                  : scheme.onPrimary,
-                            ),
-                          )
-                        : Icon(
-                            isConnected
-                                ? Icons.power_settings_new_rounded
-                                : Icons.play_arrow_rounded,
-                            color:
-                                isConnected ? scheme.onError : scheme.onPrimary,
-                            size: 28,
-                          ),
-                  ),
-                ),
-              ),
+              if (!showExitIpRow && activeDelay != null && activeDelay > 0)
+                _LatencyPill(delayMs: activeDelay),
             ],
           ),
+
+          // 4. Exit IP & Flag/Country Badge Row
           if (showExitIpRow) ...[
             const SizedBox(height: 11),
             Divider(
@@ -283,11 +322,12 @@ class HeroConnectionCard extends ConsumerWidget {
               thickness: 0.6,
               color: scheme.onSurface.withValues(alpha: 0.08),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _ExitIpStrip(
               exitIp: ui.exitIp,
               isProbing: ui.isProbingExitIp,
               error: ui.exitIpError,
+              activeDelayMs: activeDelay,
               canRefresh: isConnected,
               onRefresh: () {
                 HapticFeedback.selectionClick();
@@ -309,6 +349,8 @@ class HeroConnectionCard extends ConsumerWidget {
     required SubscriptionGroup group,
     required int nodeCount,
     required String activeTitle,
+    required String activeSubtitle,
+    required String activeCountryCode,
     required int? activeDelay,
     required NodeSelectionMode selectionMode,
     required bool isChainedActive,
@@ -320,7 +362,7 @@ class HeroConnectionCard extends ConsumerWidget {
       liquidGlass: liquidGlass,
       highlighted: isConnected,
       borderRadius: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       child: Row(
         children: [
           Container(
@@ -334,6 +376,15 @@ class HeroConnectionCard extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 12),
+          if (activeCountryCode.isNotEmpty) ...[
+            CountryFlagIcon(
+              countryCode: activeCountryCode,
+              width: 22,
+              height: 15.5,
+              borderRadius: 3.5,
+            ),
+            const SizedBox(width: 9),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -347,22 +398,14 @@ class HeroConnectionCard extends ConsumerWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 15.5,
+                          fontSize: 16,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
-                    if (activeDelay != null) ...[
+                    if (activeDelay != null && activeDelay > 0) ...[
                       const SizedBox(width: 8),
-                      Text(
-                        formatLatency(activeDelay),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: MifanTheme.latencyColor(activeDelay, context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                      _LatencyPill(delayMs: activeDelay),
                     ],
                     if (!group.isFullProfile &&
                         selectionMode == NodeSelectionMode.smart) ...[
@@ -383,14 +426,14 @@ class HeroConnectionCard extends ConsumerWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 if (isConnected)
                   RepaintBoundary(
                     child: Consumer(
                       builder: (context, ref, _) {
                         final traffic = ref.watch(liveTrafficProvider);
                         return Text(
-                          '${ui.connectionState.displayName} · ↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                          '${ui.connectionState.displayName} · $activeSubtitle · ↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -404,7 +447,7 @@ class HeroConnectionCard extends ConsumerWidget {
                   )
                 else
                   Text(
-                    '${ui.connectionState.displayName} · ${group.name} ($nodeCount 个节点)',
+                    '${ui.connectionState.displayName} · $activeSubtitle',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -418,7 +461,7 @@ class HeroConnectionCard extends ConsumerWidget {
           if (showExitIpRow) ...[
             const SizedBox(width: 12),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 260),
+              constraints: const BoxConstraints(maxWidth: 280),
               child: Material(
                 color: blockBg,
                 borderRadius: BorderRadius.circular(12),
@@ -434,6 +477,7 @@ class HeroConnectionCard extends ConsumerWidget {
                       exitIp: ui.exitIp,
                       isProbing: ui.isProbingExitIp,
                       error: ui.exitIpError,
+                      activeDelayMs: null,
                       canRefresh: isConnected,
                       compact: true,
                       onRefresh: null,
@@ -453,11 +497,14 @@ class HeroConnectionCard extends ConsumerWidget {
           const SizedBox(width: 12),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: isConnected ? scheme.error : scheme.primary,
-              foregroundColor: isConnected ? scheme.onError : scheme.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              backgroundColor: isConnected
+                  ? scheme.primary
+                  : MifanSurfaceLevel.block.colorOf(scheme),
+              foregroundColor:
+                  isConnected ? scheme.onPrimary : scheme.onSurface,
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(13),
               ),
             ),
             onPressed: isBusy ? null : notifier.toggleConnect,
@@ -467,7 +514,7 @@ class HeroConnectionCard extends ConsumerWidget {
                     height: 15,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: isConnected ? scheme.onError : scheme.onPrimary,
+                      color: isConnected ? scheme.onPrimary : scheme.primary,
                     ),
                   )
                 : Icon(
@@ -485,6 +532,104 @@ class HeroConnectionCard extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HaloPowerButton extends StatelessWidget {
+  const _HaloPowerButton({
+    required this.isConnected,
+    required this.isBusy,
+    required this.onTap,
+  });
+
+  final bool isConnected;
+  final bool isBusy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final haloColor = isConnected
+        ? scheme.primary.withValues(alpha: 0.14)
+        : scheme.onSurface.withValues(alpha: 0.05);
+    final fillColor = isConnected
+        ? scheme.primary
+        : MifanSurfaceLevel.block.colorOf(scheme);
+    final fgColor = isConnected ? scheme.onPrimary : scheme.primary;
+
+    return GestureDetector(
+      onTap: isBusy ? null : onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        width: 62,
+        height: 62,
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: haloColor,
+        ),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 240),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: fillColor,
+            boxShadow: isConnected
+                ? [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.32),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : const [],
+          ),
+          child: Center(
+            child: isBusy
+                ? SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: fgColor,
+                    ),
+                  )
+                : Icon(
+                    Icons.power_settings_new_rounded,
+                    color: fgColor,
+                    size: 26,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LatencyPill extends StatelessWidget {
+  const _LatencyPill({required this.delayMs});
+
+  final int delayMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = MifanTheme.latencyColor(delayMs, context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        formatLatency(delayMs),
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
       ),
     );
   }
@@ -521,12 +666,13 @@ class _HeroMiniBadge extends StatelessWidget {
   }
 }
 
-/// Clickable multi-source racing Exit IP & ISO Country Code readout (zero Unicode emojis).
+/// Clickable multi-source racing Exit IP strip with `[Flag + ISO Code]` pill.
 class _ExitIpStrip extends StatelessWidget {
   const _ExitIpStrip({
     required this.exitIp,
     required this.isProbing,
     required this.error,
+    required this.activeDelayMs,
     required this.canRefresh,
     this.compact = false,
     required this.onRefresh,
@@ -535,6 +681,7 @@ class _ExitIpStrip extends StatelessWidget {
   final ExitIpInfo? exitIp;
   final bool isProbing;
   final String? error;
+  final int? activeDelayMs;
   final bool canRefresh;
   final bool compact;
   final VoidCallback? onRefresh;
@@ -566,37 +713,48 @@ class _ExitIpStrip extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
+          if (!compact) const Spacer(),
+          if (!compact && activeDelayMs != null && activeDelayMs! > 0)
+            _LatencyPill(delayMs: activeDelayMs!),
         ],
       );
     } else if (info != null) {
       final code = info.normalizedCountryCode;
-      final region = info.regionDisplayName;
       content = Row(
         mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
-          Icon(
-            Icons.public_rounded,
-            size: 15,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: 6),
           if (code.isNotEmpty) ...[
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(6),
+                color: scheme.primary.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: Text(
-                code,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                  letterSpacing: 0.3,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CountryFlagIcon(
+                    countryCode: code,
+                    width: 17,
+                    height: 12,
+                    borderRadius: 2.5,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    code,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.primary,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                ],
               ),
             ),
+            const SizedBox(width: 9),
+          ] else ...[
+            Icon(Icons.public_rounded, size: 15, color: scheme.primary),
             const SizedBox(width: 6),
           ],
           if (compact)
@@ -606,8 +764,8 @@ class _ExitIpStrip extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
                   color: scheme.onSurface,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -616,31 +774,35 @@ class _ExitIpStrip extends StatelessWidget {
           else
             Expanded(
               child: Text(
-                '$region · ${info.ip}',
+                info.ip,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
                   color: scheme.onSurface,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),
+          if (!compact && activeDelayMs != null && activeDelayMs! > 0) ...[
+            const SizedBox(width: 8),
+            _LatencyPill(delayMs: activeDelayMs!),
+          ],
           if (canRefresh) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             isProbing
                 ? SizedBox(
-                    width: 12,
-                    height: 12,
+                    width: 13,
+                    height: 13,
                     child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
+                      strokeWidth: 1.7,
                       color: scheme.primary,
                     ),
                   )
                 : Icon(
                     Icons.refresh_rounded,
-                    size: 14,
+                    size: 16,
                     color: scheme.onSurfaceVariant,
                   ),
           ],
@@ -682,11 +844,15 @@ class _ExitIpStrip extends StatelessWidget {
                 ),
               ),
             ),
+          if (!compact && activeDelayMs != null && activeDelayMs! > 0) ...[
+            const SizedBox(width: 8),
+            _LatencyPill(delayMs: activeDelayMs!),
+          ],
           if (canRefresh) ...[
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             Icon(
               Icons.refresh_rounded,
-              size: 14,
+              size: 16,
               color: scheme.onSurfaceVariant,
             ),
           ],
@@ -711,9 +877,9 @@ class _ExitIpStrip extends StatelessWidget {
   }
 }
 
-/// Compact Dashboard mode controls:
-/// - 分流: `规则 | 海外 | 全局 | 直连`
-/// - 选路: `手动 | 自动 | 智能`
+/// Two-tier icon-enhanced Dashboard mode controls aligned with `设计.md`:
+/// 1) Taller vertical-icon Routing Preset bar (`规则 | 海外 | 全局 | 直连`)
+/// 2) Sleek inline-icon Selection Mode capsule bar (`手动 | 自动 | 智能`)
 class DashboardModeControlCard extends StatelessWidget {
   const DashboardModeControlCard({
     super.key,
@@ -728,147 +894,246 @@ class DashboardModeControlCard extends StatelessWidget {
   final ValueChanged<RoutingPreset> onRoutingPresetChanged;
   final ValueChanged<NodeSelectionMode> onSelectionModeChanged;
 
-  static String _presetShortLabel(RoutingPreset p) => switch (p) {
-        RoutingPreset.bypassLanAndCn => '规则',
-        RoutingPreset.gfwOnly => '海外',
-        RoutingPreset.globalProxy => '全局',
-        RoutingPreset.directAll => '直连',
+  static (IconData, String) _presetSpec(RoutingPreset p) => switch (p) {
+        RoutingPreset.bypassLanAndCn => (Icons.view_in_ar_rounded, '规则'),
+        RoutingPreset.gfwOnly => (Icons.flight_takeoff_rounded, '海外'),
+        RoutingPreset.globalProxy => (Icons.language_rounded, '全局'),
+        RoutingPreset.directAll => (Icons.link_rounded, '直连'),
+      };
+
+  static (IconData, String) _selectionSpec(NodeSelectionMode m) => switch (m) {
+        NodeSelectionMode.manual => (Icons.touch_app_outlined, '手动'),
+        NodeSelectionMode.auto => (Icons.hdr_auto_outlined, '自动'),
+        NodeSelectionMode.smart => (Icons.auto_awesome_rounded, '智能'),
       };
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final isWide = MediaQuery.sizeOf(context).width >= 820;
 
-    final segStyle = ButtonStyle(
-      visualDensity: const VisualDensity(horizontal: -3, vertical: -2.5),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding:
-          const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
-      side: WidgetStatePropertyAll(
-        BorderSide(color: scheme.onSurface.withValues(alpha: 0.10), width: 0.8),
+    // 1. Primary Routing Preset Card (tall vertical Icon + Label tiles)
+    const presets = RoutingPreset.values;
+    final routingBar = Container(
+      height: isWide ? 56 : 62,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(18),
       ),
-      shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
-    const segTextStyle = TextStyle(
-      fontSize: 12.5,
-      fontWeight: FontWeight.w600,
-    );
-
-    final routingRow = Row(
-      children: [
-        SizedBox(
-          width: 34,
-          child: Text(
-            '模式',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurfaceVariant,
+      child: Row(
+        children: [
+          for (var i = 0; i < presets.length; i++) ...[
+            Expanded(
+              child: _buildRoutingItem(
+                scheme: scheme,
+                preset: presets[i],
+                selected: routingPreset == presets[i],
+                horizontalLayout: isWide,
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: SegmentedButton<RoutingPreset>(
-            showSelectedIcon: false,
-            style: segStyle,
-            segments: [
-              for (final preset in RoutingPreset.values)
-                ButtonSegment<RoutingPreset>(
-                  value: preset,
-                  label: Text(
-                    _presetShortLabel(preset),
-                    maxLines: 1,
-                    softWrap: false,
-                    style: segTextStyle,
-                  ),
+            if (i < presets.length - 1)
+              Opacity(
+                opacity: (routingPreset == presets[i] ||
+                        routingPreset == presets[i + 1])
+                    ? 0.0
+                    : 1.0,
+                child: Container(
+                  width: 0.8,
+                  height: 22,
+                  color: scheme.onSurface.withValues(alpha: 0.08),
                 ),
-            ],
-            selected: {routingPreset},
-            onSelectionChanged: (values) {
-              if (values.isEmpty) return;
-              HapticFeedback.selectionClick();
-              onRoutingPresetChanged(values.first);
-            },
-          ),
-        ),
+              ),
+          ],
+        ],
+      ),
+    );
+
+    // 2. Secondary Selection Mode Capsule Bar (inline Icon + Label pills)
+    const modes = NodeSelectionMode.values;
+    final selectionBar = Container(
+      height: isWide ? 56 : 42,
+      padding: const EdgeInsets.all(3.5),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < modes.length; i++) ...[
+            Expanded(
+              child: _buildSelectionItem(
+                scheme: scheme,
+                mode: modes[i],
+                selected: selectionMode == modes[i],
+              ),
+            ),
+            if (i < modes.length - 1)
+              Opacity(
+                opacity: (selectionMode == modes[i] ||
+                        selectionMode == modes[i + 1])
+                    ? 0.0
+                    : 1.0,
+                child: Container(
+                  width: 0.8,
+                  height: 16,
+                  color: scheme.onSurface.withValues(alpha: 0.08),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+
+    if (isWide) {
+      return Row(
+        children: [
+          Expanded(flex: 11, child: routingBar),
+          const SizedBox(width: 12),
+          Expanded(flex: 9, child: selectionBar),
+        ],
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        routingBar,
+        const SizedBox(height: 9),
+        selectionBar,
       ],
     );
+  }
 
-    final selectionRow = Row(
-      children: [
-        SizedBox(
-          width: 34,
-          child: Text(
-            '选路',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: SegmentedButton<NodeSelectionMode>(
-            showSelectedIcon: false,
-            style: segStyle,
-            segments: [
-              for (final mode in NodeSelectionMode.values)
-                ButtonSegment<NodeSelectionMode>(
-                  value: mode,
-                  label: Text(
-                    mode.shortLabel,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: segTextStyle,
+  Widget _buildRoutingItem({
+    required ColorScheme scheme,
+    required RoutingPreset preset,
+    required bool selected,
+    required bool horizontalLayout,
+  }) {
+    final (icon, label) = _presetSpec(preset);
+    final fg = selected ? scheme.onPrimary : scheme.onSurface;
+    final iconColor = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (selected) return;
+        HapticFeedback.selectionClick();
+        onRoutingPresetChanged(preset);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: selected ? scheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: scheme.primary.withValues(alpha: 0.28),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
                   ),
-                ),
-            ],
-            selected: {selectionMode},
-            onSelectionChanged: (values) {
-              if (values.isEmpty) return;
-              HapticFeedback.selectionClick();
-              onSelectionModeChanged(values.first);
-            },
-          ),
+                ]
+              : const [],
         ),
-      ],
-    );
-
-    return Material(
-      color: cardBg,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        child: isWide
+        alignment: Alignment.center,
+        child: horizontalLayout
             ? Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Expanded(flex: 11, child: routingRow),
-                  const SizedBox(width: 16),
-                  Expanded(flex: 9, child: selectionRow),
+                  Icon(icon, size: 18, color: iconColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
                 ],
               )
             : Column(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  routingRow,
-                  const SizedBox(height: 9),
-                  selectionRow,
+                  Icon(icon, size: 20, color: iconColor),
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
                 ],
               ),
       ),
     );
   }
+
+  Widget _buildSelectionItem({
+    required ColorScheme scheme,
+    required NodeSelectionMode mode,
+    required bool selected,
+  }) {
+    final (icon, label) = _selectionSpec(mode);
+    final fg = selected ? scheme.onPrimary : scheme.onSurface;
+    final iconColor = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (selected) return;
+        HapticFeedback.selectionClick();
+        onSelectionModeChanged(mode);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: selected ? scheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(12.5),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: scheme.primary.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : const [],
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: iconColor),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-/// Compact multi-subscription picker bar with sort control and collapse toggle:
-/// `[ 📂 ActiveGroup (147) ▾ ]  [ ⇅ ]  [ ⌃ ]`
+/// Compact multi-subscription picker bar with extracted package summary, sort control,
+/// and global region collapse/expand toggle.
 class GroupPickerBar extends StatelessWidget {
   const GroupPickerBar({
     super.key,
@@ -876,6 +1141,7 @@ class GroupPickerBar extends StatelessWidget {
     required this.nodeCount,
     required this.groupCount,
     required this.collapsed,
+    this.packageSummary = '',
     required this.onOpenPicker,
     required this.onSortSelected,
     required this.onToggleCollapse,
@@ -885,6 +1151,7 @@ class GroupPickerBar extends StatelessWidget {
   final int nodeCount;
   final int groupCount;
   final bool collapsed;
+  final String packageSummary;
   final VoidCallback onOpenPicker;
   final ValueChanged<NodeSortMode> onSortSelected;
   final VoidCallback onToggleCollapse;
@@ -923,7 +1190,7 @@ class GroupPickerBar extends StatelessWidget {
                         color: scheme.primary,
                       ),
                       const SizedBox(width: 8),
-                      Expanded(
+                      Flexible(
                         child: Text(
                           activeGroup.name,
                           maxLines: 1,
@@ -954,6 +1221,25 @@ class GroupPickerBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (packageSummary.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            packageSummary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ] else
+                        const Spacer(),
                       if (groupCount > 1) ...[
                         const SizedBox(width: 4),
                         Icon(
@@ -970,92 +1256,90 @@ class GroupPickerBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        if (!collapsed) ...[
-          if (isWide)
-            Container(
-              height: 44,
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final mode in NodeSortMode.values)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        onSortSelected(mode);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
+        if (isWide)
+          Container(
+            height: 44,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final mode in NodeSortMode.values)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onSortSelected(mode);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: activeGroup.sortMode == mode
+                            ? scheme.primary.withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        switch (mode) {
+                          NodeSortMode.defaultOrder => '默认',
+                          NodeSortMode.latency => '延迟',
+                          NodeSortMode.name => '名称',
+                        },
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: activeGroup.sortMode == mode
+                              ? FontWeight.w700
+                              : FontWeight.w400,
                           color: activeGroup.sortMode == mode
-                              ? scheme.primary.withValues(alpha: 0.14)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          switch (mode) {
-                            NodeSortMode.defaultOrder => '默认',
-                            NodeSortMode.latency => '延迟',
-                            NodeSortMode.name => '名称',
-                          },
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: activeGroup.sortMode == mode
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                            color: activeGroup.sortMode == mode
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
                     ),
-                ],
-              ),
-            )
-          else
-            Material(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: PopupMenuButton<NodeSortMode>(
-                tooltip: '节点排序：${activeGroup.sortMode.shortLabel}',
-                onSelected: (mode) {
-                  HapticFeedback.selectionClick();
-                  onSortSelected(mode);
-                },
-                itemBuilder: (_) => [
-                  for (final mode in NodeSortMode.values)
-                    CheckedPopupMenuItem<NodeSortMode>(
-                      value: mode,
-                      checked: activeGroup.sortMode == mode,
-                      child: Text(mode.displayName),
-                    ),
-                ],
-                child: SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Icon(
-                    Icons.swap_vert_rounded,
-                    size: 20,
-                    color: activeGroup.sortMode == NodeSortMode.defaultOrder
-                        ? scheme.onSurfaceVariant
-                        : scheme.primary,
                   ),
+              ],
+            ),
+          )
+        else
+          Material(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: PopupMenuButton<NodeSortMode>(
+              tooltip: '节点排序：${activeGroup.sortMode.shortLabel}',
+              onSelected: (mode) {
+                HapticFeedback.selectionClick();
+                onSortSelected(mode);
+              },
+              itemBuilder: (_) => [
+                for (final mode in NodeSortMode.values)
+                  CheckedPopupMenuItem<NodeSortMode>(
+                    value: mode,
+                    checked: activeGroup.sortMode == mode,
+                    child: Text(mode.displayName),
+                  ),
+              ],
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.swap_vert_rounded,
+                  size: 20,
+                  color: activeGroup.sortMode == NodeSortMode.defaultOrder
+                      ? scheme.onSurfaceVariant
+                      : scheme.primary,
                 ),
               ),
             ),
-          const SizedBox(width: 8),
-        ],
+          ),
+        const SizedBox(width: 8),
         Material(
           color: cardBg,
           borderRadius: BorderRadius.circular(16),
@@ -1078,9 +1362,8 @@ class GroupPickerBar extends StatelessWidget {
                     child: Icon(
                       Icons.keyboard_arrow_up_rounded,
                       size: 22,
-                      color: collapsed
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
+                      color:
+                          collapsed ? scheme.primary : scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -1089,6 +1372,251 @@ class GroupPickerBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Plan B Collapsible Regional Node Group Card:
+/// - Collapsed: compact 1-line country bar (`[JP] 🇯🇵 日本 9 · 最快 335ms ⌄`)
+/// - Expanded: rounded card containing header + 2/3/4-column cleaned node tiles
+class RegionalNodeSectionCard extends StatelessWidget {
+  const RegionalNodeSectionCard({
+    super.key,
+    required this.bucket,
+    required this.expanded,
+    required this.selectedNodeId,
+    required this.testingNodeIds,
+    required this.sourceNamesById,
+    required this.onToggleExpand,
+    required this.onSelectNode,
+    required this.onNodeContextMenu,
+  });
+
+  final RegionalNodeBucket bucket;
+  final bool expanded;
+  final String? selectedNodeId;
+  final Set<String> testingNodeIds;
+  final Map<String, String> sourceNamesById;
+  final VoidCallback onToggleExpand;
+  final ValueChanged<ProxyNode> onSelectNode;
+  final void Function(Offset globalPosition, ProxyNode node) onNodeContextMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final activeItem = selectedNodeId != null
+        ? bucket.items
+            .where((item) => item.node.id == selectedNodeId)
+            .firstOrNull
+        : null;
+    final hasActive = activeItem != null;
+    final codeLabel = bucket.countryCode.isNotEmpty ? bucket.countryCode : '节点';
+    final fastest = bucket.fastestLatencyMs;
+
+    final headerRow = Row(
+      children: [
+        Container(
+          constraints: const BoxConstraints(minWidth: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: hasActive
+                ? scheme.primary.withValues(alpha: 0.12)
+                : blockBg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            codeLabel,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: hasActive ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (bucket.countryCode.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          CountryFlagIcon(
+            countryCode: bucket.countryCode,
+            width: 20,
+            height: 14,
+            borderRadius: 3,
+          ),
+        ],
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            bucket.regionName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '${bucket.items.length}',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        if (!expanded && activeItem != null) ...[
+          const SizedBox(width: 8),
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                activeItem.regionalShortTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const Spacer(),
+        if (fastest != null && fastest > 0)
+          Text(
+            '最快 ${formatLatency(fastest)}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: MifanTheme.latencyColor(fastest, context),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        const SizedBox(width: 4),
+        AnimatedRotation(
+          turns: expanded ? 0.0 : 0.5,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: Icon(
+            Icons.keyboard_arrow_up_rounded,
+            size: 20,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+
+    if (!expanded) {
+      return Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: hasActive
+              ? BorderSide(
+                  color: scheme.primary.withValues(alpha: 0.40),
+                  width: 1,
+                )
+              : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onToggleExpand();
+          },
+          child: SizedBox(
+            height: 48,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: headerRow,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: cardBg,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onToggleExpand();
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: headerRow,
+              ),
+            ),
+            const SizedBox(height: 9),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                final cols = w >= 980
+                    ? 5
+                    : (w >= 720 ? 4 : (w >= 500 ? 3 : 2));
+                const gap = 8.0;
+                final tileWidth = (w - gap * (cols - 1)) / cols;
+
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final cleaned in bucket.items)
+                      _buildRegionalTile(cleaned, tileWidth),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRegionalTile(CleanedNodeDisplay cleaned, double width) {
+    final node = cleaned.node;
+    final delay = node.latencyMs ?? node.tcpPingMs;
+    final srcLabel =
+        node.sourceId != null ? sourceNamesById[node.sourceId] : null;
+    final tile = UnifiedNodeGridTile(
+      width: width,
+      label: cleaned.regionalShortTitle,
+      customSubLabel: cleaned.buildSubtitle(sourceLabel: srcLabel),
+      memberNode: node,
+      selected: node.id == selectedNodeId,
+      isTesting: testingNodeIds.contains(node.id),
+      delayMs: delay,
+      nestedInCard: true,
+      showProtocolIcon: true,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onSelectNode(node);
+      },
+    );
+
+    return GestureDetector(
+      onSecondaryTapUp: (d) => onNodeContextMenu(d.globalPosition, node),
+      onLongPressStart: (d) {
+        HapticFeedback.mediumImpact();
+        onNodeContextMenu(d.globalPosition, node);
+      },
+      child: tile,
     );
   }
 }
@@ -1304,8 +1832,8 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
   }
 }
 
-/// Unified equal-width 2-column (mobile) / 3-4 column (tablet/desktop) node & policy tile.
-/// Used identically for BOTH Full Profile policy groups and Node List groups!
+/// Unified equal-width 2-column (mobile) / 3-5 column (tablet/desktop) node & policy tile.
+/// Neutral-grey metadata subtitle eliminates visual color clashes with semantic latency colors.
 class UnifiedNodeGridTile extends StatelessWidget {
   const UnifiedNodeGridTile({
     super.key,
@@ -1317,8 +1845,10 @@ class UnifiedNodeGridTile extends StatelessWidget {
     this.isPolicyGroup = false,
     this.isAutoFastest = false,
     this.sourceLabel,
+    this.customSubLabel,
     this.delayMs,
     this.nestedInCard = true,
+    this.showProtocolIcon = false,
     this.onTap,
   });
 
@@ -1330,12 +1860,19 @@ class UnifiedNodeGridTile extends StatelessWidget {
   final bool isPolicyGroup;
   final bool isAutoFastest;
   final String? sourceLabel;
+  final String? customSubLabel;
   final int? delayMs;
-
-  /// True inside a Full Profile ExpansionTile card (`block` surface);
-  /// False when placed directly on the page background (`card` surface).
   final bool nestedInCard;
+  final bool showProtocolIcon;
   final VoidCallback? onTap;
+
+  static IconData _protocolIcon(ProxyNode node) {
+    if (node.isChained) return Icons.link_rounded;
+    return switch (node.protocol) {
+      ProxyProtocol.hysteria2 || ProxyProtocol.tuic => Icons.dns_outlined,
+      _ => Icons.bolt_rounded,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1343,41 +1880,129 @@ class UnifiedNodeGridTile extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final upper = label.toUpperCase();
 
-    final String baseSubLabel;
+    final String subLabel;
     final Color subColor;
-    if (isAutoFastest) {
-      baseSubLabel = '自动 · 最低延迟';
+    if (customSubLabel != null && customSubLabel!.isNotEmpty) {
+      subLabel = customSubLabel!;
+      subColor = (memberNode != null && memberNode!.isChained)
+          ? scheme.primary
+          : scheme.onSurfaceVariant;
+    } else if (isAutoFastest) {
+      subLabel = '自动 · 最低延迟';
       subColor = scheme.primary;
     } else if (memberNode != null && memberNode!.isChained) {
-      baseSubLabel = '链式 · ${memberNode!.protocol.displayName}';
+      final base = '链式 · ${memberNode!.protocol.displayName}';
+      subLabel = (sourceLabel != null && sourceLabel!.isNotEmpty)
+          ? '$sourceLabel · $base'
+          : base;
       subColor = scheme.primary;
     } else if (memberNode != null) {
-      baseSubLabel = memberNode!.protocol.displayName;
-      subColor = memberNode!.protocol.badgeColor;
+      final cleaned = NodeDisplayCleaner.clean(memberNode!);
+      subLabel = cleaned.buildSubtitle(sourceLabel: sourceLabel);
+      subColor = scheme.onSurfaceVariant;
     } else if (upper == 'DIRECT') {
-      baseSubLabel = '直连';
+      subLabel = '直连';
       subColor = const Color(0xFF10B981);
     } else if (upper.startsWith('REJECT')) {
-      baseSubLabel = '拦截';
+      subLabel = '拦截';
       subColor = scheme.error;
     } else if (isPolicyGroup) {
-      baseSubLabel = '策略组';
+      subLabel = '策略组';
       subColor = scheme.tertiary;
     } else {
-      baseSubLabel = '节点';
-      subColor = scheme.outline;
+      subLabel = '节点';
+      subColor = scheme.onSurfaceVariant;
     }
-
-    final subLabel = (sourceLabel != null && sourceLabel!.isNotEmpty)
-        ? '$sourceLabel · $baseSubLabel'
-        : baseSubLabel;
 
     final restingFill = nestedInCard
         ? MifanSurfaceLevel.block.colorOf(scheme)
         : MifanSurfaceLevel.card.colorOf(scheme);
     final bgColor = selected
-        ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.13)
+        ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.11)
         : restingFill;
+
+    final Widget tileBody = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (isAutoFastest) ...[
+              Icon(
+                Icons.bolt_rounded,
+                size: 14,
+                color: selected ? scheme.primary : scheme.onSurface,
+              ),
+              const SizedBox(width: 3),
+            ],
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.2,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? scheme.primary : scheme.onSurface,
+                ),
+              ),
+            ),
+            if (selected) ...[
+              const SizedBox(width: 4),
+              Icon(
+                Icons.check_circle_rounded,
+                size: 14.5,
+                color: scheme.primary,
+              ),
+            ],
+          ],
+        ),
+        const Spacer(),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                subLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: subColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (isTesting)
+              const SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(strokeWidth: 1.8),
+              )
+            else if (delayMs != null)
+              Text(
+                formatLatency(delayMs),
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: MifanTheme.latencyColor(delayMs, context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              )
+            else if (memberNode != null)
+              Text(
+                '--',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: scheme.outline.withValues(alpha: 0.6),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
 
     return SizedBox(
       width: width,
@@ -1388,8 +2013,8 @@ class UnifiedNodeGridTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           side: selected
               ? BorderSide(
-                  color: scheme.primary.withValues(alpha: isDark ? 0.72 : 0.68),
-                  width: 1.4,
+                  color: scheme.primary.withValues(alpha: isDark ? 0.72 : 0.55),
+                  width: 1.2,
                 )
               : BorderSide.none,
         ),
@@ -1397,90 +2022,23 @@ class UnifiedNodeGridTile extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (isAutoFastest) ...[
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7.5),
+            child: (showProtocolIcon && memberNode != null)
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
                       Icon(
-                        Icons.bolt_rounded,
-                        size: 14,
-                        color: selected ? scheme.primary : scheme.onSurface,
+                        _protocolIcon(memberNode!),
+                        size: 17,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 3),
+                      const SizedBox(width: 8),
+                      Expanded(child: tileBody),
                     ],
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.2,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w600,
-                          color: selected ? scheme.primary : scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                    if (selected) ...[
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 14,
-                        color: scheme.primary,
-                      ),
-                    ],
-                  ],
-                ),
-                const Spacer(),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        subLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: subColor.withValues(alpha: isDark ? 0.90 : 0.88),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    if (isTesting)
-                      const SizedBox(
-                        width: 11,
-                        height: 11,
-                        child: CircularProgressIndicator(strokeWidth: 1.8),
-                      )
-                    else if (delayMs != null)
-                      Text(
-                        formatLatency(delayMs),
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: MifanTheme.latencyColor(delayMs, context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      )
-                    else if (memberNode != null)
-                      Text(
-                        '--',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: scheme.outline.withValues(alpha: 0.6),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+                  )
+                : tileBody,
           ),
         ),
       ),

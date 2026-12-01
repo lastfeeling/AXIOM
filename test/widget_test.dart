@@ -11,6 +11,7 @@ import 'package:mifan/core/clash_api/smart_node_switcher.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/parser/deep_link_parser.dart';
+import 'package:mifan/core/parser/node_display_cleaner.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
@@ -26,6 +27,7 @@ import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
 import 'package:mifan/models/telemetry.dart';
+import 'package:mifan/ui/icons/country_flag_icon.dart';
 import 'package:mifan/ui/icons/service_brand_icons.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
 
@@ -814,15 +816,15 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // Empty '默认分组' is hidden; pinned '主力机场' is active with 自动选择 + 2-column unified grid!
+    // Empty '默认分组' is hidden; pinned '主力机场' is active with regional sections + top 选路 bar!
     expect(find.text('默认分组'), findsNothing);
     expect(find.text('主力机场'), findsAtLeastNWidgets(1));
-    expect(find.text('自动选择'), findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
     expect(find.text('香港 01'), findsAtLeastNWidgets(1));
     expect(find.text('日本 01'), findsOneWidget);
 
-    // Tap 自动选择 -> Hero card reflects 自动选择（最低延迟）
-    await tester.tap(find.text('自动选择'));
+    // Tap 自动 in top Selection Mode bar -> Hero card reflects 自动选择（最低延迟）
+    await tester.tap(find.text('自动'));
     await tester.pumpAndSettle();
     expect(find.text('自动选择（最低延迟）'), findsOneWidget);
   });
@@ -1881,12 +1883,13 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // 1. Exit IP + ISO code badge rendered cleanly (zero emojis)
-    expect(find.text('JP'), findsOneWidget);
-    expect(find.text('日本 · 103.21.45.8'), findsOneWidget);
+    // 1. Exit IP + vector CountryFlagIcon + ISO code badge rendered cleanly (zero emojis)
+    expect(find.byType(CountryFlagIcon), findsAtLeastNWidgets(1));
+    expect(find.text('JP'), findsAtLeastNWidgets(1));
+    expect(find.text('103.21.45.8'), findsOneWidget);
     expect(find.text('智能避障'), findsOneWidget);
 
-    // 2. Routing Preset & Selection Mode segmented controls live on Dashboard
+    // 2. Routing Preset & Selection Mode controls live on Dashboard
     expect(find.text('规则'), findsOneWidget);
     expect(find.text('海外'), findsOneWidget);
     expect(find.text('全局'), findsOneWidget);
@@ -1906,19 +1909,21 @@ rules:
       NodeSelectionMode.manual,
     );
 
-    // 3. Node list collapses & expands cleanly
-    expect(find.text('新加坡高速 02'), findsOneWidget);
+    // 3. Regional list collapses into sleek country directory & expands cleanly
+    expect(find.text('高速 02'), findsOneWidget);
     await tester.tap(find.byTooltip('收起节点列表'));
     await tester.pumpAndSettle();
     expect(
       container.read(appStateProvider).data.settings.dashboardNodesCollapsed,
       isTrue,
     );
-    expect(find.text('新加坡高速 02'), findsNothing);
+    // Country directory headers remain visible while inner node tiles collapse!
+    expect(find.text('新加坡'), findsOneWidget);
+    expect(find.text('高速 02'), findsNothing);
 
     await tester.tap(find.byTooltip('展开节点列表'));
     await tester.pumpAndSettle();
-    expect(find.text('新加坡高速 02'), findsOneWidget);
+    expect(find.text('高速 02'), findsOneWidget);
 
     // 4. ChainDiagnosisSheet renders hop-by-hop status cleanly
     final report = ChainDiagnosisReport(
@@ -1973,6 +1978,68 @@ rules:
     expect(find.text('落地节点'), findsOneWidget);
     expect(find.text('38ms'), findsOneWidget);
     expect(find.text('第 2 跳「落地节点」不通'), findsOneWidget);
+  });
+
+  test('NodeDisplayCleaner decomposes airport pipe names, strips emojis, filters fake info nodes, and extracts package summary', () {
+    const rawAirportNode = ProxyNode(
+      id: 'sg_raw',
+      groupId: 'g1',
+      name: '🇸🇬新加坡专线02|BGP|流媒体|0.1x',
+      protocol: ProxyProtocol.hysteria2,
+      server: 'sg.example.com',
+      port: 443,
+    );
+    final cleaned = NodeDisplayCleaner.clean(rawAirportNode);
+    expect(cleaned.countryCode, 'SG');
+    expect(cleaned.regionName, '新加坡');
+    expect(cleaned.fullCleanTitle, '新加坡专线 02');
+    expect(cleaned.regionalShortTitle, '专线 02');
+    expect(cleaned.tags, containsAll(['BGP', '流媒', '0.1x']));
+    expect(cleaned.buildSubtitle(), 'Hy2 · BGP · 流媒');
+
+    const fakeTraffic = ProxyNode(
+      id: 'f1',
+      groupId: 'g1',
+      name: '剩余流量：352.87 GB',
+      protocol: ProxyProtocol.vless,
+      server: '127.0.0.1',
+      port: 443,
+    );
+    const fakeReset = ProxyNode(
+      id: 'f2',
+      groupId: 'g1',
+      name: '距离下次重置剩余：3 天',
+      protocol: ProxyProtocol.vless,
+      server: '127.0.0.1',
+      port: 443,
+    );
+    const fakeExpire = ProxyNode(
+      id: 'f3',
+      groupId: 'g1',
+      name: '套餐到期：2028-02-03',
+      protocol: ProxyProtocol.vless,
+      server: '127.0.0.1',
+      port: 443,
+    );
+
+    expect(NodeDisplayCleaner.isInfoNoticeNode(rawAirportNode), isFalse);
+    expect(NodeDisplayCleaner.isInfoNoticeNode(fakeTraffic), isTrue);
+    expect(NodeDisplayCleaner.isInfoNoticeNode(fakeReset), isTrue);
+    expect(NodeDisplayCleaner.isInfoNoticeNode(fakeExpire), isTrue);
+
+    const group = SubscriptionGroup(id: 'g1', name: '良心云', url: 'https://a.com');
+    final allNodes = [rawAirportNode, fakeTraffic, fakeReset, fakeExpire];
+    final summary = NodeDisplayCleaner.extractSubscriptionSummary(group, allNodes);
+    expect(summary, '353G · 3天重置');
+
+    // AppUiState.nodesForGroup automatically excludes fake notice nodes
+    final ui = AppUiState(
+      data: AppDataSnapshot.initial().copyWith(
+        groups: const [group],
+        nodes: allNodes,
+      ),
+    );
+    expect(ui.nodesForGroup('g1').map((n) => n.id).toList(), ['sg_raw']);
   });
 }
 
