@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
@@ -38,13 +37,6 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
   String _builtInSearchQuery = '';
   RuleActionType? _builtInActionFilter;
   String? _lastFullProfileGroupId;
-
-  String _presetShortTabLabel(RoutingPreset preset) => switch (preset) {
-        RoutingPreset.bypassLanAndCn => '规则',
-        RoutingPreset.gfwOnly => '海外',
-        RoutingPreset.globalProxy => '全局',
-        RoutingPreset.directAll => '直连',
-      };
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +125,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                     onTap: () => pushPage(const DnsAdvancedScreen()),
                   ),
                   SettingsNavRow(
-                    icon: Icons.cloud_download_outlined,
+                    icon: Icons.folder_zip_outlined,
                     title: '规则库',
                     trailingValue: rulesetTrailing,
                     trailingWidget: rsProgress != null
@@ -143,9 +135,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : null,
-                    showChevron: false,
-                    enabled: rsProgress == null,
-                    onTap: () => _triggerRulesetUpdate(context, notifier),
+                    onTap: () => pushPage(const ResourcesSettingsScreen()),
                   ),
                 ],
               ),
@@ -161,18 +151,6 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         ),
       ),
     );
-  }
-
-  Future<void> _triggerRulesetUpdate(
-    BuildContext context,
-    AppStateNotifier notifier,
-  ) async {
-    final res = await notifier.updateRulesetsOnline();
-    if (!context.mounted) return;
-    final msg = res.failed == 0
-        ? '规则库已更新 (${res.succeeded})'
-        : '已更新 ${res.succeeded} 份，${res.failed} 份失败';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   List<Widget> _buildFullProfileRulesSection(
@@ -317,37 +295,6 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
             'match'.contains(q));
 
     return [
-      Padding(
-        padding: const EdgeInsets.only(left: 14, bottom: 7),
-        child: Text(
-          '分流模式',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-      SizedBox(
-        width: double.infinity,
-        child: SegmentedButton<RoutingPreset>(
-          showSelectedIcon: false,
-          segments: [
-            for (final preset in RoutingPreset.values)
-              ButtonSegment(
-                value: preset,
-                label: Text(_presetShortTabLabel(preset)),
-              ),
-          ],
-          selected: {routing.preset},
-          onSelectionChanged: (s) {
-            HapticFeedback.selectionClick();
-            notifier.setRoutingPreset(s.first);
-          },
-        ),
-      ),
-      const SizedBox(height: 18),
-
       // Built-in rules header + compact reset
       Padding(
         padding: const EdgeInsets.only(left: 14, right: 6, bottom: 7),

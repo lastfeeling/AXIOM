@@ -27,11 +27,29 @@ class RulesetStatusInfo {
     required this.installedCount,
     required this.totalCount,
     this.lastUpdatedAt,
+    this.geoipCount = 0,
+    this.geoipBytes = 0,
+    this.geoipUpdatedAt,
+    this.geositeCount = 0,
+    this.geositeBytes = 0,
+    this.geositeUpdatedAt,
+    this.cacheDbBytes = 0,
+    this.cacheDbUpdatedAt,
   });
 
   final int installedCount;
   final int totalCount;
   final DateTime? lastUpdatedAt;
+  final int geoipCount;
+  final int geoipBytes;
+  final DateTime? geoipUpdatedAt;
+  final int geositeCount;
+  final int geositeBytes;
+  final DateTime? geositeUpdatedAt;
+  final int cacheDbBytes;
+  final DateTime? cacheDbUpdatedAt;
+
+  int get totalBytes => geoipBytes + geositeBytes + cacheDbBytes;
 }
 
 /// Manages all 75 bundled binary `.srs` rule-set assets (curated from MetaCubeX/meta-rules-dat `sing`)
@@ -208,16 +226,52 @@ class RulesetManager {
   }
 
   static Future<RulesetStatusInfo> loadStatus() async {
+    final supportDir = await getApplicationSupportDirectory();
     final rulesDir = await _rulesDir();
     var count = 0;
+    var geoipCount = 0;
+    var geoipBytes = 0;
+    DateTime? geoipMtime;
+    var geositeCount = 0;
+    var geositeBytes = 0;
+    DateTime? geositeMtime;
+
     for (final tag in allRuleSetTags) {
       final f = File('${rulesDir.path}${Platform.pathSeparator}$tag.srs');
-      if (await f.exists() && await f.length() >= 32) {
-        count++;
+      if (await f.exists()) {
+        final stat = await f.stat();
+        if (stat.size >= 32) {
+          count++;
+          if (tag.startsWith('geoip-')) {
+            geoipCount++;
+            geoipBytes += stat.size;
+            if (geoipMtime == null || stat.modified.isAfter(geoipMtime)) {
+              geoipMtime = stat.modified;
+            }
+          } else {
+            geositeCount++;
+            geositeBytes += stat.size;
+            if (geositeMtime == null || stat.modified.isAfter(geositeMtime)) {
+              geositeMtime = stat.modified;
+            }
+          }
+        }
       }
     }
 
+    var cacheDbBytes = 0;
+    DateTime? cacheDbUpdatedAt;
+    final cacheFile =
+        File('${supportDir.path}${Platform.pathSeparator}cache.db');
+    if (await cacheFile.exists()) {
+      final stat = await cacheFile.stat();
+      cacheDbBytes = stat.size;
+      cacheDbUpdatedAt = stat.modified;
+    }
+
     DateTime? lastUpdatedAt;
+    DateTime? metaGeoipAt;
+    DateTime? metaGeositeAt;
     final metaFile =
         File('${rulesDir.path}${Platform.pathSeparator}ruleset_meta.json');
     if (await metaFile.exists()) {
@@ -225,9 +279,11 @@ class RulesetManager {
         final decoded =
             jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
         final raw = decoded['lastUpdatedAt']?.toString();
-        if (raw != null) {
-          lastUpdatedAt = DateTime.tryParse(raw);
-        }
+        if (raw != null) lastUpdatedAt = DateTime.tryParse(raw);
+        final rawGeoip = decoded['geoipUpdatedAt']?.toString();
+        if (rawGeoip != null) metaGeoipAt = DateTime.tryParse(rawGeoip);
+        final rawGeosite = decoded['geositeUpdatedAt']?.toString();
+        if (rawGeosite != null) metaGeositeAt = DateTime.tryParse(rawGeosite);
       } catch (_) {}
     }
 
@@ -235,24 +291,51 @@ class RulesetManager {
       installedCount: count,
       totalCount: allRuleSetTags.length,
       lastUpdatedAt: lastUpdatedAt,
+      geoipCount: geoipCount,
+      geoipBytes: geoipBytes,
+      geoipUpdatedAt: metaGeoipAt ?? lastUpdatedAt ?? geoipMtime,
+      geositeCount: geositeCount,
+      geositeBytes: geositeBytes,
+      geositeUpdatedAt: metaGeositeAt ?? lastUpdatedAt ?? geositeMtime,
+      cacheDbBytes: cacheDbBytes,
+      cacheDbUpdatedAt: cacheDbUpdatedAt,
     );
+  }
+
+  /// Safely deletes `cache.db` (sing-box routing & FakeIP cache) to reclaim space.
+  static Future<bool> clearCacheDb() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final cacheFile =
+        File('${supportDir.path}${Platform.pathSeparator}cache.db');
+    if (!await cacheFile.exists()) return true;
+    try {
+      await cacheFile.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Downloads fresh MetaCubeX `.srs` binary rule-sets concurrently (6 workers) with
   /// atomic temp-file swap so partial network drops never corrupt existing offline rulesets.
+  /// Pass [tagPrefix] (e.g. `'geoip-'` or `'geosite-'`) to refresh only one category.
   static Future<({RulesetPaths paths, int succeeded, int failed})>
       updateAllOnline({
+    String? tagPrefix,
     int? localProxyPort,
     void Function(RulesetUpdateProgress progress)? onProgress,
   }) async {
     final supportDir = await getApplicationSupportDirectory();
     final rulesDir = await _rulesDir();
-    final total = allRuleSetTags.length;
+    final targetTags = (tagPrefix == null || tagPrefix.isEmpty)
+        ? allRuleSetTags
+        : allRuleSetTags.where((t) => t.startsWith(tagPrefix)).toList();
+    final total = targetTags.length;
     var completed = 0;
     var succeeded = 0;
     var failed = 0;
 
-    final queue = Queue<String>.from(allRuleSetTags);
+    final queue = Queue<String>.from(targetTags);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12)
       ..idleTimeout = const Duration(seconds: 10);
@@ -319,14 +402,25 @@ class RulesetManager {
     if (succeeded > 0) {
       final metaFile =
           File('${rulesDir.path}${Platform.pathSeparator}ruleset_meta.json');
-      await metaFile.writeAsString(
-        jsonEncode({
-          'lastUpdatedAt': DateTime.now().toIso8601String(),
-          'succeeded': succeeded,
-          'failed': failed,
-        }),
-        flush: true,
-      );
+      Map<String, dynamic> prev = {};
+      if (await metaFile.exists()) {
+        try {
+          prev = Map<String, dynamic>.from(
+            jsonDecode(await metaFile.readAsString()) as Map,
+          );
+        } catch (_) {}
+      }
+      final nowIso = DateTime.now().toIso8601String();
+      prev['lastUpdatedAt'] = nowIso;
+      if (tagPrefix == null || tagPrefix.isEmpty || tagPrefix == 'geoip-') {
+        prev['geoipUpdatedAt'] = nowIso;
+      }
+      if (tagPrefix == null || tagPrefix.isEmpty || tagPrefix == 'geosite-') {
+        prev['geositeUpdatedAt'] = nowIso;
+      }
+      prev['succeeded'] = succeeded;
+      prev['failed'] = failed;
+      await metaFile.writeAsString(jsonEncode(prev), flush: true);
     }
 
     final resolved = <String, String>{};

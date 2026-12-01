@@ -102,6 +102,36 @@ class ThemeScreen extends ConsumerWidget {
             SettingsSection(
               title: '节点显示',
               children: [
+                SettingsNavRow(
+                  icon: Icons.view_agenda_outlined,
+                  title: '节点列表',
+                  showChevron: false,
+                  trailingWidget: SegmentedButton<NodeListLayout>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity(horizontal: -2, vertical: -3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    segments: const [
+                      ButtonSegment<NodeListLayout>(
+                        value: NodeListLayout.standard,
+                        label: Text('标准'),
+                      ),
+                      ButtonSegment<NodeListLayout>(
+                        value: NodeListLayout.spacious,
+                        label: Text('宽松'),
+                      ),
+                    ],
+                    selected: {settings.nodeListLayout},
+                    onSelectionChanged: (v) {
+                      if (v.isEmpty) return;
+                      HapticFeedback.selectionClick();
+                      notifier.updateSettings(
+                        settings.copyWith(nodeListLayout: v.first),
+                      );
+                    },
+                  ),
+                ),
                 SettingsSwitchRow(
                   icon: Icons.label_outline_rounded,
                   title: '显示节点来源',

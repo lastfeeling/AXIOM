@@ -754,8 +754,26 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _connectedAutoUpdateTimer?.cancel();
     _connectedAutoUpdateTimer = Timer(
       const Duration(seconds: 4),
-      () => unawaited(_checkAutoUpdateSubscriptions()),
+      () {
+        unawaited(_checkAutoUpdateSubscriptions());
+        unawaited(_checkAutoUpdateRulesets());
+      },
     );
+  }
+
+  Future<void> _checkAutoUpdateRulesets() async {
+    if (!state.initialized ||
+        !state.data.settings.autoUpdateRulesets ||
+        state.rulesetUpdateProgress != null ||
+        state.connectionState != VpnConnectionState.connected) {
+      return;
+    }
+    final last = state.rulesetStatus?.lastUpdatedAt;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(days: 7)) {
+      return;
+    }
+    await updateRulesetsOnline();
   }
 
   Future<void> _checkAutoUpdateSubscriptions() async {
@@ -1833,14 +1851,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
   }
 
-  Future<({int succeeded, int failed})> updateRulesetsOnline() async {
+  Future<({int succeeded, int failed})> updateRulesetsOnline({
+    String? tagPrefix,
+  }) async {
     if (state.rulesetUpdateProgress != null) {
       return (succeeded: 0, failed: 0);
     }
-    final total = RulesetManager.allRuleSetTags.length;
+    final targetCount = (tagPrefix == null || tagPrefix.isEmpty)
+        ? RulesetManager.allRuleSetTags.length
+        : RulesetManager.allRuleSetTags
+            .where((t) => t.startsWith(tagPrefix))
+            .length;
     state = state.copyWith(
       rulesetUpdateProgress: RulesetUpdateProgress(
-        total: total,
+        total: targetCount,
         completed: 0,
         succeeded: 0,
         failed: 0,
@@ -1849,6 +1873,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     try {
       final isConnected = state.connectionState == VpnConnectionState.connected;
       final res = await RulesetManager.updateAllOnline(
+        tagPrefix: tagPrefix,
         localProxyPort: isConnected ? state.data.settings.mixedPort : null,
         onProgress: (p) {
           state = state.copyWith(rulesetUpdateProgress: p);
@@ -1861,6 +1886,21 @@ class AppStateNotifier extends Notifier<AppUiState> {
     } finally {
       state = state.copyWith(clearRulesetUpdateProgress: true);
     }
+  }
+
+  Future<bool> clearRulesetCacheDb() async {
+    if (state.connectionState == VpnConnectionState.connected) {
+      return false;
+    }
+    final ok = await RulesetManager.clearCacheDb();
+    final status = await RulesetManager.loadStatus();
+    state = state.copyWith(rulesetStatus: status);
+    return ok;
+  }
+
+  Future<void> reloadRulesetStatus() async {
+    final status = await RulesetManager.loadStatus();
+    state = state.copyWith(rulesetStatus: status);
   }
 
   Future<void> setLiquidGlassEnabled(bool enabled) async {

@@ -8,7 +8,10 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
 import '../../core/constants/app_version.dart';
+import '../../core/storage/ruleset_manager.dart';
+import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
+import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 
 // =============================================================================
@@ -19,10 +22,12 @@ class SettingsSection extends StatelessWidget {
   const SettingsSection({
     super.key,
     this.title,
+    this.dividerIndent = 52,
     required this.children,
   });
 
   final String? title;
+  final double dividerIndent;
   final List<Widget> children;
 
   @override
@@ -56,7 +61,7 @@ class SettingsSection extends StatelessWidget {
                   Divider(
                     height: 0.6,
                     thickness: 0.6,
-                    indent: 52,
+                    indent: dividerIndent,
                     endIndent: 16,
                     color: scheme.onSurface.withValues(alpha: 0.08),
                   ),
@@ -328,12 +333,14 @@ class _SubscreenShell extends StatelessWidget {
     required this.embedded,
     required this.children,
     this.topPadding = 8,
+    this.trailingAction,
   });
 
   final String title;
   final bool embedded;
   final List<Widget> children;
   final double topPadding;
+  final Widget? trailingAction;
 
   @override
   Widget build(BuildContext context) {
@@ -349,12 +356,19 @@ class _SubscreenShell extends StatelessWidget {
           ),
           children: [
             if (embedded) ...[
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  ?trailingAction,
+                ],
               ),
               const SizedBox(height: 16),
             ],
@@ -366,7 +380,16 @@ class _SubscreenShell extends StatelessWidget {
 
     if (embedded) return list;
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          if (trailingAction != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: trailingAction!,
+            ),
+        ],
+      ),
       body: list,
     );
   }
@@ -1110,9 +1133,18 @@ class AboutScreen extends StatelessWidget {
                 color: cardBg,
                 borderRadius: BorderRadius.circular(24),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset('assets/images/axiom_logo.png'),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: scheme.onSurface.withValues(alpha: 0.08),
+                    width: 0.7,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(13.5),
+                  child: Image.asset('assets/images/axiom_logo.png'),
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -1189,6 +1221,245 @@ class _AboutPill extends StatelessWidget {
           fontSize: 12,
           fontWeight: FontWeight.w700,
           color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// 6. Resources (`资源` — Geo / SRS rule-sets & auto-update)
+// =============================================================================
+
+class ResourcesSettingsScreen extends ConsumerWidget {
+  const ResourcesSettingsScreen({super.key, this.embedded = false});
+
+  final bool embedded;
+
+  static String _relativeTime(DateTime? dt) {
+    if (dt == null) return '内置';
+    final diff = DateTime.now().difference(dt);
+    if (diff.isNegative || diff.inMinutes < 2) return '刚刚';
+    if (diff.inHours < 1) return '${diff.inMinutes} 分钟前';
+    if (diff.inDays < 1) return '${diff.inHours} 小时前';
+    return '${diff.inDays} 天前';
+  }
+
+  static String _compactSize(int bytes) {
+    if (bytes <= 0) return '0 KB';
+    return formatBytes(bytes).replaceAll(' ', '');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ui = ref.watch(uiCoreStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+    final settings = ui.data.settings;
+    final routing = ui.data.routing;
+    final status = ui.rulesetStatus;
+    final progress = ui.rulesetUpdateProgress;
+    final isConnected = ui.connectionState == VpnConnectionState.connected;
+    final scheme = Theme.of(context).colorScheme;
+
+    Future<void> runUpdate({String? tagPrefix, String label = '全部资源'}) async {
+      final res = await notifier.updateRulesetsOnline(tagPrefix: tagPrefix);
+      if (!context.mounted) return;
+      final msg = res.failed == 0
+          ? '$label已更新 (${res.succeeded})'
+          : '已更新 ${res.succeeded} 份，${res.failed} 份失败';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+
+    final refreshButton = Tooltip(
+      message: progress != null
+          ? '更新中 ${progress.completed}/${progress.total}'
+          : '全部更新',
+      child: Material(
+        color: MifanSurfaceLevel.card.colorOf(scheme),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: progress != null ? null : () => runUpdate(),
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Center(
+              child: progress != null
+                  ? SizedBox(
+                      width: 17,
+                      height: 17,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        value: progress.total > 0
+                            ? progress.completed / progress.total
+                            : null,
+                      ),
+                    )
+                  : Icon(
+                      Icons.sync_rounded,
+                      size: 20,
+                      color: scheme.onSurface,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final geoipCount = status?.geoipCount ??
+        RulesetManager.allRuleSetTags
+            .where((t) => t.startsWith('geoip-'))
+            .length;
+    final geositeCount = status?.geositeCount ??
+        RulesetManager.allRuleSetTags
+            .where((t) => t.startsWith('geosite-'))
+            .length;
+
+    return _SubscreenShell(
+      title: '资源',
+      embedded: embedded,
+      trailingAction: refreshButton,
+      children: [
+        SettingsSection(
+          dividerIndent: 16,
+          children: [
+            SettingsSwitchRow(
+              title: '自动更新',
+              value: settings.autoUpdateRulesets,
+              onChanged: (v) => notifier.updateSettings(
+                settings.copyWith(autoUpdateRulesets: v),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
+          title: 'Geo',
+          dividerIndent: 16,
+          children: [
+            _GeoResourceRow(
+              title: 'GEOIP',
+              subtitle:
+                  '${_relativeTime(status?.geoipUpdatedAt)} · $geoipCount 份',
+              sizeText: _compactSize(status?.geoipBytes ?? 0),
+              enabled: progress == null,
+              onTap: () => runUpdate(tagPrefix: 'geoip-', label: 'GEOIP'),
+            ),
+            _GeoResourceRow(
+              title: 'GEOSITE',
+              subtitle:
+                  '${_relativeTime(status?.geositeUpdatedAt)} · $geositeCount 份',
+              sizeText: _compactSize(status?.geositeBytes ?? 0),
+              enabled: progress == null,
+              onTap: () => runUpdate(tagPrefix: 'geosite-', label: 'GEOSITE'),
+            ),
+            _GeoResourceRow(
+              title: 'CACHE',
+              subtitle: status != null && status.cacheDbBytes > 0
+                  ? '${_relativeTime(status.cacheDbUpdatedAt)} · cache.db'
+                  : 'cache.db',
+              sizeText: _compactSize(status?.cacheDbBytes ?? 0),
+              enabled: !isConnected && (status?.cacheDbBytes ?? 0) > 0,
+              onTap: () async {
+                final ok = await notifier.clearRulesetCacheDb();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(ok ? '已清理路由缓存' : '请先断开代理后再清理缓存'),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        if (routing.customRemoteRuleSets.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          SettingsSection(
+            title: '远程规则集',
+            dividerIndent: 16,
+            children: [
+              for (final rs in routing.customRemoteRuleSets)
+                _GeoResourceRow(
+                  title: rs.tag,
+                  subtitle: rs.format == 'binary' ? 'SRS' : 'JSON',
+                  sizeText: rs.action.displayName,
+                  enabled: false,
+                  onTap: null,
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _GeoResourceRow extends StatelessWidget {
+  const _GeoResourceRow({
+    required this.title,
+    required this.subtitle,
+    required this.sizeText,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final String sizeText;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 62),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                sizeText,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -8,6 +8,7 @@ import '../../app/providers.dart';
 import '../../core/parser/node_display_cleaner.dart';
 import '../../core/parser/profile_structure_parser.dart';
 import '../../core/parser/uri_parser.dart';
+import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
@@ -468,6 +469,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             selectedNodeId: selectedNodeId,
             testingNodeIds: ui.testingNodeIds,
             sourceNamesById: sourceNamesById,
+            nodeListLayout: ui.data.settings.nodeListLayout,
             onToggleExpand: () {
               setState(() {
                 if (isExpanded) {
@@ -633,8 +635,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           }
 
                           final maxW = constraints.maxWidth;
-                          final cols =
-                              maxW >= 860 ? 4 : (maxW >= 560 ? 3 : 2);
+                          final isSpacious = ui.data.settings.nodeListLayout ==
+                              NodeListLayout.spacious;
+                          final cols = isSpacious
+                              ? 1
+                              : (maxW >= 860 ? 4 : (maxW >= 560 ? 3 : 2));
                           const gap = 8.0;
                           final tileWidth =
                               ((maxW - gap * (cols - 1)) / cols)
@@ -659,6 +664,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                     final tile = UnifiedNodeGridTile(
                                       width: tileWidth,
                                       label: member,
+                                      customSubLabel: (isSpacious &&
+                                              memberNode != null)
+                                          ? memberNode.protocol.displayName
+                                          : null,
                                       memberNode: memberNode,
                                       isPolicyGroup:
                                           groupNameSet.contains(member),
@@ -666,6 +675,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                       isTesting: isTestingMember,
                                       delayMs: memberDelay,
                                       nestedInCard: true,
+                                      spacious: isSpacious,
                                       onTap: pg.isSelectable
                                           ? () {
                                               HapticFeedback.selectionClick();
@@ -785,9 +795,58 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final selectedId = isAutoSelected ? null : ui.activeNode?.id;
     final activeGroup = ui.activeGroup;
     final showSrc = ui.data.settings.showNodeSource && activeGroup.isAggregated;
+    final isSpacious =
+        ui.data.settings.nodeListLayout == NodeListLayout.spacious;
     final sourceNamesById = showSrc
         ? {for (final s in activeGroup.sources) s.id: s.name}
         : const <String, String>{};
+
+    if (isSpacious) {
+      return SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: hPad),
+        sliver: SliverList.separated(
+          itemCount: nodes.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (context, idx) {
+            final node = nodes[idx];
+            final delay = node.latencyMs ?? node.tcpPingMs;
+            final srcLabel = showSrc && node.sourceId != null
+                ? sourceNamesById[node.sourceId]
+                : null;
+            final rawSub = srcLabel != null && srcLabel.isNotEmpty
+                ? '$srcLabel · ${node.protocol.displayName}'
+                : node.protocol.displayName;
+            final tile = UnifiedNodeGridTile(
+              width: double.infinity,
+              label: node.name,
+              customSubLabel: rawSub,
+              memberNode: node,
+              sourceLabel: srcLabel,
+              selected: node.id == selectedId,
+              isTesting: ui.testingNodeIds.contains(node.id),
+              delayMs: delay,
+              nestedInCard: false,
+              showProtocolIcon: true,
+              spacious: true,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                notifier.selectNode(node.id);
+              },
+            );
+            return GestureDetector(
+              onSecondaryTapUp: (d) =>
+                  _showNodeContextMenu(context, d.globalPosition, node),
+              onLongPressStart: (d) {
+                HapticFeedback.mediumImpact();
+                _showNodeContextMenu(context, d.globalPosition, node);
+              },
+              child: tile,
+            );
+          },
+        ),
+      );
+    }
+
     final contentW =
         MediaQuery.sizeOf(context).width - (isWide ? 248.0 : 0.0) - hPad * 2;
     final cols = contentW >= 1120

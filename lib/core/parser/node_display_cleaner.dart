@@ -104,6 +104,11 @@ class NodeDisplayCleaner {
     r'([\u4e00-\u9fff])(\d{1,3})$',
   );
 
+  static final RegExp _jmsNodeRegex = RegExp(
+    r'^JMS-\d+@([a-z0-9\-]+)\.',
+    caseSensitive: false,
+  );
+
   static const Map<String, String> _regionNames = <String, String>{
     'HK': '香港',
     'TW': '台湾',
@@ -138,6 +143,36 @@ class NodeDisplayCleaner {
     'PL': '波兰',
     'AE': '阿联酋',
     'CN': '中国',
+    'LU': '卢森堡',
+    'KP': '朝鲜',
+    'AQ': '南极洲',
+    'AT': '奥地利',
+    'BE': '比利时',
+    'UA': '乌克兰',
+    'CZ': '捷克',
+    'HU': '匈牙利',
+    'RO': '罗马尼亚',
+    'BG': '保加利亚',
+    'GR': '希腊',
+    'PT': '葡萄牙',
+    'DK': '丹麦',
+    'IS': '冰岛',
+    'IL': '以色列',
+    'SA': '沙特',
+    'ZA': '南非',
+    'EG': '埃及',
+    'NG': '尼日利亚',
+    'MX': '墨西哥',
+    'CL': '智利',
+    'CO': '哥伦比亚',
+    'PE': '秘鲁',
+    'NZ': '新西兰',
+    'KH': '柬埔寨',
+    'PK': '巴基斯坦',
+    'KZ': '哈萨克斯坦',
+    'EE': '爱沙尼亚',
+    'LV': '拉脱维亚',
+    'LT': '立陶宛',
   };
 
   static final List<(String, RegExp)> _regionMatchers = <(String, RegExp)>[
@@ -173,6 +208,20 @@ class NodeDisplayCleaner {
     ('ES', RegExp(r'西班牙|马德里|\bESP\b|Spain|Madrid', caseSensitive: false)),
     ('PL', RegExp(r'波兰|华沙|\bPOL\b|Poland|Warsaw', caseSensitive: false)),
     ('AE', RegExp(r'阿联酋|迪拜|\bARE\b|\bUAE\b|Dubai', caseSensitive: false)),
+    ('LU', RegExp(r'卢森堡|\bLUX\b|Luxembourg', caseSensitive: false)),
+    ('KP', RegExp(r'朝鲜|\bPRK\b|North\s*Korea', caseSensitive: false)),
+    ('AQ', RegExp(r'南极|Antarctica', caseSensitive: false)),
+    ('AT', RegExp(r'奥地利|维也纳|\bAUT\b|Austria|Vienna', caseSensitive: false)),
+    ('BE', RegExp(r'比利时|布鲁塞尔|\bBEL\b|Belgium', caseSensitive: false)),
+    ('UA', RegExp(r'乌克兰|基辅|\bUKR\b|Ukraine', caseSensitive: false)),
+    ('CZ', RegExp(r'捷克|布拉格|\bCZE\b|Czech', caseSensitive: false)),
+    ('HU', RegExp(r'匈牙利|布达佩斯|\bHUN\b|Hungary', caseSensitive: false)),
+    ('RO', RegExp(r'罗马尼亚|\bROU\b|Romania', caseSensitive: false)),
+    ('DK', RegExp(r'丹麦|哥本哈根|\bDNK\b|Denmark', caseSensitive: false)),
+    ('IS', RegExp(r'冰岛|\bISL\b|Iceland', caseSensitive: false)),
+    ('IL', RegExp(r'以色列|\bISR\b|Israel', caseSensitive: false)),
+    ('NZ', RegExp(r'新西兰|\bNZL\b|New\s*Zealand', caseSensitive: false)),
+    ('MX', RegExp(r'墨西哥|\bMEX\b|Mexico', caseSensitive: false)),
     ('CN', RegExp(r'中国大陆|深圳|上海|北京|广州', caseSensitive: false)),
   ];
 
@@ -303,6 +352,12 @@ class NodeDisplayCleaner {
         return '';
       },
     ).trim();
+
+    // Simplify verbose JustMySocks hostnames (`JMS-1373838@c65s4.domain:port` -> `JMS c65s4`)
+    final jmsMatch = _jmsNodeRegex.firstMatch(primary);
+    if (jmsMatch != null) {
+      primary = 'JMS ${jmsMatch.group(1)!}';
+    }
 
     // Add breathing space between CJK word and trailing number (`新加坡专线02` -> `新加坡专线 02`)
     primary = primary.replaceFirstMapped(

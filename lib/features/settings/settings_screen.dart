@@ -12,7 +12,7 @@ import '../connections_logs/connections_logs_screen.dart';
 import '../theme/theme_screen.dart';
 import 'settings_subscreens.dart';
 
-enum _SettingsPane { theme, network, core, desktop, backup, about }
+enum _SettingsPane { theme, network, core, resources, desktop, backup, about }
 
 /// FlClash Tools-inspired minimalist grouped Settings screen:
 /// - Mobile (`width < 820`): clean grouped rows pushing sub-screens.
@@ -126,6 +126,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     trailingValue: 'sing-box',
                     onTap: () => pushPage(const CoreSettingsScreen()),
                   ),
+                  SettingsNavRow(
+                    icon: Icons.folder_zip_outlined,
+                    title: '资源',
+                    trailingValue: (ui.rulesetStatus != null &&
+                            ui.rulesetStatus!.totalBytes > 0)
+                        ? formatBytes(ui.rulesetStatus!.totalBytes)
+                            .replaceAll(' ', '')
+                        : '${ui.rulesetStatus?.installedCount ?? 0} 份',
+                    onTap: () => pushPage(const ResourcesSettingsScreen()),
+                  ),
                   if (Platform.isWindows)
                     SettingsNavRow(
                       icon: Icons.desktop_windows_outlined,
@@ -198,6 +208,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: '内核',
         trailing: null,
       ),
+      (
+        pane: _SettingsPane.resources,
+        icon: Icons.folder_zip_outlined,
+        title: '资源',
+        trailing: null,
+      ),
       if (Platform.isWindows)
         (
           pane: _SettingsPane.desktop,
@@ -227,6 +243,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsPane.theme => const ThemeScreen(embedded: true),
       _SettingsPane.network => const NetworkSettingsScreen(embedded: true),
       _SettingsPane.core => const CoreSettingsScreen(embedded: true),
+      _SettingsPane.resources => const ResourcesSettingsScreen(embedded: true),
       _SettingsPane.desktop => const DesktopSettingsScreen(embedded: true),
       _SettingsPane.backup => const BackupRestoreScreen(embedded: true),
       _SettingsPane.about => const AboutScreen(embedded: true),

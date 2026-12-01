@@ -48,28 +48,24 @@ class HeroConnectionCard extends ConsumerWidget {
     final isChainedActive =
         !group.isFullProfile && (activeNode?.isChained ?? false);
 
+    final isSpacious = ui.data.settings.nodeListLayout == NodeListLayout.spacious;
     final String activeTitle;
     final String activeSubtitle;
-    final String activeCountryCode;
 
     if (group.isFullProfile) {
       activeTitle = ui.activeDisplayNodeName;
       activeSubtitle = '${group.name} · 配置档分流';
-      activeCountryCode = '';
     } else if (ui.isAutoFastestSelected) {
       activeTitle = ui.activeDisplayNodeName;
       activeSubtitle = '${group.name} · 自动最低延迟';
-      activeCountryCode = ui.exitIp?.normalizedCountryCode ?? '';
     } else if (cleanedActive != null) {
-      activeTitle = cleanedActive.fullCleanTitle;
-      activeSubtitle = cleanedActive.heroSubtitle;
-      activeCountryCode = cleanedActive.countryCode.isNotEmpty
-          ? cleanedActive.countryCode
-          : (ui.exitIp?.normalizedCountryCode ?? '');
+      activeTitle = isSpacious ? activeNode!.name : cleanedActive.fullCleanTitle;
+      activeSubtitle = isSpacious
+          ? activeNode!.protocol.displayName
+          : cleanedActive.heroSubtitle;
     } else {
       activeTitle = '未选择节点';
       activeSubtitle = '${group.name} · $nodeCount 个节点';
-      activeCountryCode = '';
     }
 
     final activeDelay = (!group.isFullProfile && !ui.isAutoFastestSelected)
@@ -94,7 +90,6 @@ class HeroConnectionCard extends ConsumerWidget {
         nodeCount: nodeCount,
         activeTitle: activeTitle,
         activeSubtitle: activeSubtitle,
-        activeCountryCode: activeCountryCode,
         activeDelay: activeDelay,
         selectionMode: selectionMode,
         isChainedActive: isChainedActive,
@@ -195,32 +190,16 @@ class HeroConnectionCard extends ConsumerWidget {
                     ),
                     const SizedBox(height: 11),
 
-                    // 2. Flag + Clean Node Title + Subtitle
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        if (activeCountryCode.isNotEmpty) ...[
-                          CountryFlagIcon(
-                            countryCode: activeCountryCode,
-                            width: 24,
-                            height: 17,
-                            borderRadius: 4,
-                          ),
-                          const SizedBox(width: 9),
-                        ],
-                        Expanded(
-                          child: Text(
-                            activeTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 18.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ),
-                      ],
+                    // 2. Clean Node Title + Subtitle (single flag lives on Exit IP row to avoid duplication)
+                    Text(
+                      activeTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -350,7 +329,6 @@ class HeroConnectionCard extends ConsumerWidget {
     required int nodeCount,
     required String activeTitle,
     required String activeSubtitle,
-    required String activeCountryCode,
     required int? activeDelay,
     required NodeSelectionMode selectionMode,
     required bool isChainedActive,
@@ -376,15 +354,6 @@ class HeroConnectionCard extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 12),
-          if (activeCountryCode.isNotEmpty) ...[
-            CountryFlagIcon(
-              countryCode: activeCountryCode,
-              width: 22,
-              height: 15.5,
-              borderRadius: 3.5,
-            ),
-            const SizedBox(width: 9),
-          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,58 +1159,65 @@ class GroupPickerBar extends StatelessWidget {
                         color: scheme.primary,
                       ),
                       const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          activeGroup.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: blockBg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '$nodeCount',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                      if (packageSummary.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            packageSummary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: scheme.onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                activeGroup.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: blockBg,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$nodeCount',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (packageSummary.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  packageSummary,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: scheme.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                      ] else
-                        const Spacer(),
+                      ),
                       if (groupCount > 1) ...[
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 6),
                         Icon(
                           Icons.keyboard_arrow_down_rounded,
                           size: 20,
@@ -1387,6 +1363,7 @@ class RegionalNodeSectionCard extends StatelessWidget {
     required this.selectedNodeId,
     required this.testingNodeIds,
     required this.sourceNamesById,
+    this.nodeListLayout = NodeListLayout.standard,
     required this.onToggleExpand,
     required this.onSelectNode,
     required this.onNodeContextMenu,
@@ -1397,6 +1374,7 @@ class RegionalNodeSectionCard extends StatelessWidget {
   final String? selectedNodeId;
   final Set<String> testingNodeIds;
   final Map<String, String> sourceNamesById;
+  final NodeListLayout nodeListLayout;
   final VoidCallback onToggleExpand;
   final ValueChanged<ProxyNode> onSelectNode;
   final void Function(Offset globalPosition, ProxyNode node) onNodeContextMenu;
@@ -1417,82 +1395,117 @@ class RegionalNodeSectionCard extends StatelessWidget {
 
     final headerRow = Row(
       children: [
-        Container(
-          constraints: const BoxConstraints(minWidth: 32),
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-          decoration: BoxDecoration(
-            color: hasActive
-                ? scheme.primary.withValues(alpha: 0.12)
-                : blockBg,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            codeLabel,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: hasActive ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        if (bucket.countryCode.isNotEmpty) ...[
-          const SizedBox(width: 8),
-          CountryFlagIcon(
-            countryCode: bucket.countryCode,
-            width: 20,
-            height: 14,
-            borderRadius: 3,
-          ),
-        ],
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            bucket.regionName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          '${bucket.items.length}',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurfaceVariant,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        if (!expanded && activeItem != null) ...[
-          const SizedBox(width: 8),
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.11),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                activeItem.regionalShortTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.primary,
+        Expanded(
+          child: Row(
+            children: [
+              SizedBox(
+                width: 36,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: hasActive
+                        ? scheme.primary.withValues(alpha: 0.12)
+                        : blockBg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    codeLabel,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color:
+                          hasActive ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              if (bucket.countryCode.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                CountryFlagIcon(
+                  countryCode: bucket.countryCode,
+                  width: 20,
+                  height: 14,
+                  borderRadius: 3,
+                ),
+              ],
+              const SizedBox(width: 8),
+              if (!expanded && activeItem != null) ...[
+                Text(
+                  bucket.regionName,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${bucket.items.length}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.11),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(
+                      nodeListLayout == NodeListLayout.spacious
+                          ? activeItem.node.name
+                          : activeItem.regionalShortTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                Flexible(
+                  child: Text(
+                    bucket.regionName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${bucket.items.length}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
-        const Spacer(),
+        ),
+        const SizedBox(width: 10),
         if (fastest != null && fastest > 0)
           Text(
             '最快 ${formatLatency(fastest)}',
+            textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -1567,9 +1580,12 @@ class RegionalNodeSectionCard extends StatelessWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
-                final cols = w >= 980
-                    ? 5
-                    : (w >= 720 ? 4 : (w >= 500 ? 3 : 2));
+                final isSpacious = nodeListLayout == NodeListLayout.spacious;
+                final cols = isSpacious
+                    ? 1
+                    : (w >= 980
+                        ? 5
+                        : (w >= 720 ? 4 : (w >= 500 ? 3 : 2)));
                 const gap = 8.0;
                 final tileWidth = (w - gap * (cols - 1)) / cols;
 
@@ -1578,7 +1594,7 @@ class RegionalNodeSectionCard extends StatelessWidget {
                   runSpacing: gap,
                   children: [
                     for (final cleaned in bucket.items)
-                      _buildRegionalTile(cleaned, tileWidth),
+                      _buildRegionalTile(cleaned, tileWidth, isSpacious),
                   ],
                 );
               },
@@ -1589,21 +1605,31 @@ class RegionalNodeSectionCard extends StatelessWidget {
     );
   }
 
-  Widget _buildRegionalTile(CleanedNodeDisplay cleaned, double width) {
+  Widget _buildRegionalTile(
+    CleanedNodeDisplay cleaned,
+    double width,
+    bool isSpacious,
+  ) {
     final node = cleaned.node;
     final delay = node.latencyMs ?? node.tcpPingMs;
     final srcLabel =
         node.sourceId != null ? sourceNamesById[node.sourceId] : null;
+    final rawSub = srcLabel != null && srcLabel.isNotEmpty
+        ? '$srcLabel · ${node.protocol.displayName}'
+        : node.protocol.displayName;
+
     final tile = UnifiedNodeGridTile(
       width: width,
-      label: cleaned.regionalShortTitle,
-      customSubLabel: cleaned.buildSubtitle(sourceLabel: srcLabel),
+      label: isSpacious ? node.name : cleaned.regionalShortTitle,
+      customSubLabel:
+          isSpacious ? rawSub : cleaned.buildSubtitle(sourceLabel: srcLabel),
       memberNode: node,
       selected: node.id == selectedNodeId,
       isTesting: testingNodeIds.contains(node.id),
       delayMs: delay,
       nestedInCard: true,
       showProtocolIcon: true,
+      spacious: isSpacious,
       onTap: () {
         HapticFeedback.selectionClick();
         onSelectNode(node);
@@ -1849,6 +1875,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
     this.delayMs,
     this.nestedInCard = true,
     this.showProtocolIcon = false,
+    this.spacious = false,
     this.onTap,
   });
 
@@ -1864,6 +1891,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
   final int? delayMs;
   final bool nestedInCard;
   final bool showProtocolIcon;
+  final bool spacious;
   final VoidCallback? onTap;
 
   static IconData _protocolIcon(ProxyNode node) {
@@ -1922,9 +1950,12 @@ class UnifiedNodeGridTile extends StatelessWidget {
         : restingFill;
 
     final Widget tileBody = Column(
+      mainAxisSize: spacious ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          crossAxisAlignment:
+              spacious ? CrossAxisAlignment.start : CrossAxisAlignment.center,
           children: [
             if (isAutoFastest) ...[
               Icon(
@@ -1937,27 +1968,28 @@ class UnifiedNodeGridTile extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: spacious ? 3 : 1,
+                softWrap: spacious,
+                overflow: spacious ? TextOverflow.visible : TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13,
-                  height: 1.2,
+                  fontSize: spacious ? 13.5 : 13,
+                  height: 1.25,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                   color: selected ? scheme.primary : scheme.onSurface,
                 ),
               ),
             ),
             if (selected) ...[
-              const SizedBox(width: 4),
+              const SizedBox(width: 6),
               Icon(
                 Icons.check_circle_rounded,
-                size: 14.5,
+                size: 15,
                 color: scheme.primary,
               ),
             ],
           ],
         ),
-        const Spacer(),
+        if (spacious) const SizedBox(height: 6) else const Spacer(),
         Row(
           children: [
             Expanded(
@@ -2004,44 +2036,59 @@ class UnifiedNodeGridTile extends StatelessWidget {
       ],
     );
 
+    final card = Material(
+      color: bgColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: selected
+            ? BorderSide(
+                color: scheme.primary.withValues(alpha: isDark ? 0.72 : 0.55),
+                width: 1.2,
+              )
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: spacious ? 12 : 10,
+            vertical: spacious ? 10 : 7.5,
+          ),
+          child: (showProtocolIcon && memberNode != null)
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(
+                      _protocolIcon(memberNode!),
+                      size: 17,
+                      color:
+                          selected ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(child: tileBody),
+                  ],
+                )
+              : tileBody,
+        ),
+      ),
+    );
+
+    if (spacious) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: width,
+          maxWidth: width,
+          minHeight: 58,
+        ),
+        child: card,
+      );
+    }
+
     return SizedBox(
       width: width,
       height: 58,
-      child: Material(
-        color: bgColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: selected
-              ? BorderSide(
-                  color: scheme.primary.withValues(alpha: isDark ? 0.72 : 0.55),
-                  width: 1.2,
-                )
-              : BorderSide.none,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7.5),
-            child: (showProtocolIcon && memberNode != null)
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Icon(
-                        _protocolIcon(memberNode!),
-                        size: 17,
-                        color: selected
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: tileBody),
-                    ],
-                  )
-                : tileBody,
-          ),
-        ),
-      ),
+      child: card,
     );
   }
 }

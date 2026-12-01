@@ -15,6 +15,7 @@ import 'package:mifan/core/parser/node_display_cleaner.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
+import 'package:mifan/core/storage/ruleset_manager.dart';
 import 'package:mifan/features/chain_proxy/chain_proxy_screen.dart';
 import 'package:mifan/features/dashboard/dashboard_screen.dart';
 import 'package:mifan/features/routing_dns/routing_dns_screen.dart';
@@ -192,13 +193,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('添加订阅'), findsOneWidget);
 
-    // 6. Switch to Settings and verify FlClash deduplicated grouped rows
+    // 6. Switch to Settings and verify FlClash deduplicated grouped rows + 资源
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('连接与日志'), findsOneWidget);
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('网络'), findsOneWidget);
     expect(find.text('内核'), findsOneWidget);
+    expect(find.text('资源'), findsOneWidget);
     expect(find.text('备份与恢复'), findsOneWidget);
     expect(find.text('关于'), findsOneWidget);
     expect(find.text('液态玻璃界面 (Liquid Glass)'), findsNothing);
@@ -1387,8 +1389,11 @@ rules:
     final finalCardY = tester.getTopLeft(find.text('漏网之鱼')).dy;
     expect(finalCardY, greaterThan(lastGroupY));
 
+    // Duplicate `分流模式` must NOT appear in RoutingDnsScreen (now lives on Dashboard).
+    expect(find.text('分流模式'), findsNothing);
+
     // Searching `漏网` inside `搜索规则` surfaces `漏网之鱼` directly.
-    await tester.scrollUntilVisible(find.text('分流模式'), -400, scrollable: scrollable);
+    await tester.scrollUntilVisible(find.text('内置规则'), -400, scrollable: scrollable);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '漏网');
     await tester.pumpAndSettle();
@@ -2040,6 +2045,146 @@ rules:
       ),
     );
     expect(ui.nodesForGroup('g1').map((n) => n.id).toList(), ['sg_raw']);
+
+    // JustMySocks verbose hostnames are simplified cleanly in standard mode
+    const jmsNode = ProxyNode(
+      id: 'jms1',
+      groupId: 'g1',
+      name: 'JMS-1373838@c65s4.portablesubmarines.com:12345',
+      protocol: ProxyProtocol.vless,
+      server: 'c65s4.portablesubmarines.com',
+      port: 12345,
+    );
+    expect(NodeDisplayCleaner.clean(jmsNode).fullCleanTitle, 'JMS c65s4');
+  });
+
+  testWidgets(
+      'ResourcesSettingsScreen displays Geo sizes & auto-update, and NodeListLayout switches standard 2-col vs spacious 1-col raw names',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 1. Settings JSON roundtrip for autoUpdateRulesets & nodeListLayout
+    const customSettings = AppSettings(
+      autoUpdateRulesets: true,
+      nodeListLayout: NodeListLayout.spacious,
+    );
+    final roundtrip = AppSettings.fromJson(customSettings.toJson());
+    expect(roundtrip.autoUpdateRulesets, isTrue);
+    expect(roundtrip.nodeListLayout, NodeListLayout.spacious);
+
+    // 2. ResourcesSettingsScreen renders 自动更新 + Geo (GEOIP / GEOSITE / CACHE)
+    const rawName1 = '🇸🇬新加坡专线02|BGP|流媒体|0.1x';
+    const rawName2 = 'JMS-1373838@c65s4.portablesubmarines.com:12345';
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(id: 'sub1', name: '良心云', url: 'https://a.com'),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n1',
+          groupId: 'sub1',
+          name: rawName1,
+          protocol: ProxyProtocol.hysteria2,
+          server: 'sg.example.com',
+          port: 443,
+          latencyMs: 160,
+        ),
+        ProxyNode(
+          id: 'n2',
+          groupId: 'sub1',
+          name: rawName2,
+          protocol: ProxyProtocol.vless,
+          server: 'c65s4.example.com',
+          port: 443,
+          latencyMs: 280,
+        ),
+      ],
+      settings: const AppSettings(
+        selectedGroupId: 'sub1',
+        selectedNodeId: 'n1',
+        nodeListLayout: NodeListLayout.standard,
+      ),
+    );
+    final initUi = AppUiState(
+      data: snap,
+      initialized: true,
+      connectionState: VpnConnectionState.connected,
+      exitIp: ExitIpInfo(
+        ip: '52.220.87.47',
+        countryCode: 'SG',
+        probedAt: DateTime(2026, 12, 1),
+      ),
+      rulesetStatus: RulesetStatusInfo(
+        installedCount: 75,
+        totalCount: 75,
+        geoipCount: 7,
+        geoipBytes: 420 * 1024,
+        geoipUpdatedAt: DateTime.now().subtract(const Duration(days: 1)),
+        geositeCount: 68,
+        geositeBytes: 1850 * 1024,
+        geositeUpdatedAt: DateTime.now().subtract(const Duration(days: 1)),
+        cacheDbBytes: 64 * 1024,
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(() => _CustomUiStateNotifier(initUi)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: snap.settings),
+          home: const ResourcesSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('资源'), findsOneWidget);
+    expect(find.text('自动更新'), findsOneWidget);
+    expect(find.text('Geo'), findsOneWidget);
+    expect(find.text('GEOIP'), findsOneWidget);
+    expect(find.text('GEOSITE'), findsOneWidget);
+    expect(find.text('CACHE'), findsOneWidget);
+
+    await tester.tap(find.text('自动更新'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(appStateProvider).data.settings.autoUpdateRulesets,
+      isTrue,
+    );
+
+    // 3. Dashboard in standard mode: single flag in Hero (never duplicated!) + cleaned names
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: snap.settings),
+          home: const DashboardScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('新加坡专线 02'), findsOneWidget);
+    expect(find.text('JMS c65s4'), findsOneWidget);
+
+    // 4. Switch to spacious (宽松): 1-col raw full untouched names!
+    await container.read(appStateProvider.notifier).updateSettings(
+          container
+              .read(appStateProvider)
+              .data
+              .settings
+              .copyWith(nodeListLayout: NodeListLayout.spacious),
+        );
+    await tester.pumpAndSettle();
+    expect(find.text(rawName1), findsAtLeastNWidgets(1));
+    expect(find.text(rawName2), findsOneWidget);
   });
 }
 

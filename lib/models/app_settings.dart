@@ -39,6 +39,26 @@ enum NodeSelectionMode {
   }
 }
 
+/// Dashboard node list density & naming presentation.
+/// - [standard]: 2-column compact grid with cleaned display names.
+/// - [spacious]: 1-column full-width list showing raw untouched node names.
+enum NodeListLayout {
+  standard,
+  spacious;
+
+  String get shortLabel => switch (this) {
+        NodeListLayout.standard => '标准',
+        NodeListLayout.spacious => '宽松',
+      };
+
+  static NodeListLayout fromString(String? value) {
+    return NodeListLayout.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => NodeListLayout.standard,
+    );
+  }
+}
+
 enum InboundTakeoverMode {
   tun,
   systemProxy,
@@ -212,10 +232,12 @@ class AppSettings {
     this.updateSubOnlyWhenConnected = false,
     this.autoUpdateSubscriptions = false,
     this.autoUpdateIntervalHours = 24,
+    this.autoUpdateRulesets = false,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.nodeSelectionMode = NodeSelectionMode.manual,
     this.dashboardNodesCollapsed = false,
+    this.nodeListLayout = NodeListLayout.standard,
     this.logLevel = 'info',
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
@@ -250,10 +272,12 @@ class AppSettings {
   final bool updateSubOnlyWhenConnected;
   final bool autoUpdateSubscriptions;
   final int autoUpdateIntervalHours;
+  final bool autoUpdateRulesets;
   final String selectedGroupId;
   final String? selectedNodeId;
   final NodeSelectionMode nodeSelectionMode;
   final bool dashboardNodesCollapsed;
+  final NodeListLayout nodeListLayout;
   final String logLevel;
 
   /// Effective Liquid Glass mode (honors legacy bool constructor override if passed).
@@ -305,11 +329,13 @@ class AppSettings {
     bool? updateSubOnlyWhenConnected,
     bool? autoUpdateSubscriptions,
     int? autoUpdateIntervalHours,
+    bool? autoUpdateRulesets,
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
     NodeSelectionMode? nodeSelectionMode,
     bool? dashboardNodesCollapsed,
+    NodeListLayout? nodeListLayout,
     String? logLevel,
   }) {
     final LiquidGlassMode nextGlassMode;
@@ -362,12 +388,14 @@ class AppSettings {
           autoUpdateSubscriptions ?? this.autoUpdateSubscriptions,
       autoUpdateIntervalHours:
           autoUpdateIntervalHours ?? this.autoUpdateIntervalHours,
+      autoUpdateRulesets: autoUpdateRulesets ?? this.autoUpdateRulesets,
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
       nodeSelectionMode: nodeSelectionMode ?? this.nodeSelectionMode,
       dashboardNodesCollapsed:
           dashboardNodesCollapsed ?? this.dashboardNodesCollapsed,
+      nodeListLayout: nodeListLayout ?? this.nodeListLayout,
       logLevel: logLevel ?? this.logLevel,
     );
   }
@@ -404,10 +432,12 @@ class AppSettings {
         'updateSubOnlyWhenConnected': updateSubOnlyWhenConnected,
         'autoUpdateSubscriptions': autoUpdateSubscriptions,
         'autoUpdateIntervalHours': autoUpdateIntervalHours,
+        'autoUpdateRulesets': autoUpdateRulesets,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
         'nodeSelectionMode': nodeSelectionMode.name,
         'dashboardNodesCollapsed': dashboardNodesCollapsed,
+        'nodeListLayout': nodeListLayout.name,
         'logLevel': logLevel,
       };
 
@@ -474,6 +504,7 @@ class AppSettings {
       autoUpdateIntervalHours:
           ((json['autoUpdateIntervalHours'] as num?)?.toInt() ?? 24)
               .clamp(1, 720),
+      autoUpdateRulesets: json['autoUpdateRulesets'] == true,
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
       nodeSelectionMode: json['nodeSelectionMode'] != null
@@ -482,6 +513,8 @@ class AppSettings {
               ? NodeSelectionMode.auto
               : NodeSelectionMode.manual),
       dashboardNodesCollapsed: json['dashboardNodesCollapsed'] == true,
+      nodeListLayout:
+          NodeListLayout.fromString(json['nodeListLayout']?.toString()),
       logLevel: json['logLevel']?.toString() ?? 'info',
     );
   }

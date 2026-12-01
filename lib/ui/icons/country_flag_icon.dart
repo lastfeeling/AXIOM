@@ -130,6 +130,23 @@ class _FlagPainter extends CustomPainter {
     'NO',
     'ES',
     'AE',
+    'LU',
+    'KP',
+    'AT',
+    'BE',
+    'UA',
+    'HU',
+    'RO',
+    'BG',
+    'EE',
+    'LV',
+    'LT',
+    'CO',
+    'PE',
+    'NG',
+    'DK',
+    'IS',
+    'CZ',
   };
 
   @override
@@ -529,6 +546,92 @@ class _FlagPainter extends CustomPainter {
         hBands(const [Color(0xFF00732F), Color(0xFFFFFFFF), Color(0xFF000000)]);
         p.color = const Color(0xFFFF0000);
         canvas.drawRect(Rect.fromLTWH(0, 0, w * 0.26, h), p);
+
+      case 'LU':
+        hBands(const [Color(0xFFED2939), Color(0xFFFFFFFF), Color(0xFF00A1DE)]);
+
+      case 'KP':
+        fillBg(const Color(0xFF024FA2));
+        p.color = Colors.white;
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.18, w, h * 0.64), p);
+        p.color = const Color(0xFFED1C27);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.23, w, h * 0.54), p);
+        p.color = Colors.white;
+        canvas.drawCircle(Offset(w * 0.34, h * 0.50), h * 0.19, p);
+        _drawStar(
+          canvas,
+          Offset(w * 0.34, h * 0.50),
+          h * 0.16,
+          h * 0.065,
+          5,
+          const Color(0xFFED1C27),
+        );
+
+      case 'AT':
+        hBands(const [Color(0xFFED2939), Color(0xFFFFFFFF), Color(0xFFED2939)]);
+
+      case 'BE':
+        vBands(const [Color(0xFF000000), Color(0xFFFAE042), Color(0xFFED2939)]);
+
+      case 'UA':
+        hBands(const [Color(0xFF0057B7), Color(0xFFFFDD00)]);
+
+      case 'HU':
+        hBands(const [Color(0xFFCD2A3E), Color(0xFFFFFFFF), Color(0xFF436F4D)]);
+
+      case 'RO':
+        vBands(const [Color(0xFF002B7F), Color(0xFFFCD116), Color(0xFFCE1126)]);
+
+      case 'BG':
+        hBands(const [Color(0xFFFFFFFF), Color(0xFF00966E), Color(0xFFD62612)]);
+
+      case 'EE':
+        hBands(const [Color(0xFF0072CE), Color(0xFF000000), Color(0xFFFFFFFF)]);
+
+      case 'LV':
+        fillBg(const Color(0xFF9E3039));
+        p.color = Colors.white;
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.40, w, h * 0.20), p);
+
+      case 'LT':
+        hBands(const [Color(0xFFFDB913), Color(0xFF006A44), Color(0xFFC1272D)]);
+
+      case 'CO':
+        fillBg(const Color(0xFFFCD116));
+        p.color = const Color(0xFF003893);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.50, w, h * 0.25), p);
+        p.color = const Color(0xFFCE1126);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.75, w, h * 0.25), p);
+
+      case 'PE':
+        vBands(const [Color(0xFFD91023), Color(0xFFFFFFFF), Color(0xFFD91023)]);
+
+      case 'NG':
+        vBands(const [Color(0xFF008751), Color(0xFFFFFFFF), Color(0xFF008751)]);
+
+      case 'DK':
+        fillBg(const Color(0xFFC8102E));
+        p.color = Colors.white;
+        canvas.drawRect(Rect.fromLTWH(w * 0.28, 0, w * 0.13, h), p);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.40, w, h * 0.20), p);
+
+      case 'IS':
+        fillBg(const Color(0xFF02529C));
+        p.color = Colors.white;
+        canvas.drawRect(Rect.fromLTWH(w * 0.26, 0, w * 0.18, h), p);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.34, w, h * 0.32), p);
+        p.color = const Color(0xFFDC1E35);
+        canvas.drawRect(Rect.fromLTWH(w * 0.30, 0, w * 0.10, h), p);
+        canvas.drawRect(Rect.fromLTWH(0, h * 0.41, w, h * 0.18), p);
+
+      case 'CZ':
+        hBands(const [Color(0xFFFFFFFF), Color(0xFFD7141A)]);
+        final tri = Path()
+          ..moveTo(0, 0)
+          ..lineTo(w * 0.48, h * 0.50)
+          ..lineTo(0, h)
+          ..close();
+        canvas.drawPath(tri, p..color = const Color(0xFF11457E));
     }
   }
 
