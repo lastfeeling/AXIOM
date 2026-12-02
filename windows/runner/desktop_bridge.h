@@ -5,7 +5,6 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
-#include <shobjidl.h>
 
 #include <atomic>
 #include <memory>
@@ -66,8 +65,6 @@ class DesktopBridge {
   void RegisterMethodChannel();
   void LoadStatusIcons();
   void DestroyStatusIcons();
-  bool EnsureTaskbarList();
-  static bool AreTaskbarBadgesEnabled();
   HICON CurrentTrayIcon() const;
   void ApplyVisualStatus(bool force = false);
   void SetupTrayIcon();
@@ -109,7 +106,6 @@ class DesktopBridge {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
   UINT wm_taskbar_created_ = 0;
-  UINT wm_taskbar_button_created_ = 0;
   bool auto_connect_requested_ = false;
   std::string initial_deep_link_;
   bool close_to_tray_ = true;
@@ -126,16 +122,14 @@ class DesktopBridge {
   NOTIFYICONDATAW nid_{};
   std::wstring last_tooltip_ = L"AXIOM \u00B7 \u672A\u8FDE\u63A5";
 
-  ITaskbarList3* taskbar_list_ = nullptr;
   HICON app_big_icon_ = nullptr;
   HICON app_small_icon_ = nullptr;
+  HICON disconnected_big_icon_ = nullptr;
   HICON tray_disconnected_icon_ = nullptr;
   HICON tray_connecting_icon_ = nullptr;
   HICON tray_connected_icon_ = nullptr;
   HICON connecting_big_icon_ = nullptr;
   HICON connected_big_icon_ = nullptr;
-  HICON overlay_connecting_icon_ = nullptr;
-  HICON overlay_connected_icon_ = nullptr;
 
   std::mutex proc_mutex_;
   ManagedProcess main_core_{};

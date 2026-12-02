@@ -192,7 +192,6 @@ DesktopBridge::DesktopBridge(HWND hwnd,
       initial_deep_link_(initial_deep_link),
       log_state_(std::make_shared<SharedLogQueue>()) {
   wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
-  wm_taskbar_button_created_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (hwnd_ != nullptr) {
     ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
                                 nullptr);
@@ -200,10 +199,6 @@ DesktopBridge::DesktopBridge(HWND hwnd,
     if (wm_taskbar_created_ != 0) {
       ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
                                   nullptr);
-    }
-    if (wm_taskbar_button_created_ != 0) {
-      ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_button_created_,
-                                  MSGFLT_ALLOW, nullptr);
     }
   }
   RegisterUrlProtocolsNative();
@@ -224,13 +219,6 @@ void DesktopBridge::ShutdownCleanup() {
   if (hotkey_registered_ && hwnd_ != nullptr) {
     UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
     hotkey_registered_ = false;
-  }
-  if (taskbar_list_ != nullptr) {
-    if (hwnd_ != nullptr && IsWindow(hwnd_)) {
-      taskbar_list_->SetOverlayIcon(hwnd_, nullptr, L"");
-    }
-    taskbar_list_->Release();
-    taskbar_list_ = nullptr;
   }
   RemoveTrayIcon();
   DestroyStatusIcons();
@@ -552,13 +540,12 @@ void DesktopBridge::LoadStatusIcons() {
 
   app_big_icon_ = load_icon(IDI_APP_ICON, lg_cx, lg_cy);
   app_small_icon_ = load_icon(IDI_APP_ICON, sm_cx, sm_cy);
+  disconnected_big_icon_ = load_icon(IDI_TRAY_DISCONNECTED, lg_cx, lg_cy);
   tray_disconnected_icon_ = load_icon(IDI_TRAY_DISCONNECTED, sm_cx, sm_cy);
   tray_connecting_icon_ = load_icon(IDI_TRAY_CONNECTING, sm_cx, sm_cy);
   tray_connected_icon_ = load_icon(IDI_TRAY_CONNECTED, sm_cx, sm_cy);
   connecting_big_icon_ = load_icon(IDI_TRAY_CONNECTING, lg_cx, lg_cy);
   connected_big_icon_ = load_icon(IDI_TRAY_CONNECTED, lg_cx, lg_cy);
-  overlay_connecting_icon_ = load_icon(IDI_OVERLAY_CONNECTING, sm_cx, sm_cy);
-  overlay_connected_icon_ = load_icon(IDI_OVERLAY_CONNECTED, sm_cx, sm_cy);
 }
 
 void DesktopBridge::DestroyStatusIcons() {
@@ -570,43 +557,12 @@ void DesktopBridge::DestroyStatusIcons() {
   };
   release_icon(app_big_icon_);
   release_icon(app_small_icon_);
+  release_icon(disconnected_big_icon_);
   release_icon(tray_disconnected_icon_);
   release_icon(tray_connecting_icon_);
   release_icon(tray_connected_icon_);
   release_icon(connecting_big_icon_);
   release_icon(connected_big_icon_);
-  release_icon(overlay_connecting_icon_);
-  release_icon(overlay_connected_icon_);
-}
-
-bool DesktopBridge::EnsureTaskbarList() {
-  if (taskbar_list_ != nullptr) return true;
-  ITaskbarList3* list = nullptr;
-  HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr,
-                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list));
-  if (FAILED(hr) || list == nullptr) {
-    return false;
-  }
-  hr = list->HrInit();
-  if (FAILED(hr)) {
-    list->Release();
-    return false;
-  }
-  taskbar_list_ = list;
-  return true;
-}
-
-bool DesktopBridge::AreTaskbarBadgesEnabled() {
-  DWORD val = 1;
-  DWORD sz = sizeof(val);
-  if (RegGetValueW(
-          HKEY_CURRENT_USER,
-          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-          L"TaskbarBadges", RRF_RT_REG_DWORD, nullptr, &val,
-          &sz) == ERROR_SUCCESS) {
-    return val != 0;
-  }
-  return true;
 }
 
 HICON DesktopBridge::CurrentTrayIcon() const {
@@ -635,7 +591,7 @@ void DesktopBridge::ApplyVisualStatus(bool force) {
   visual_status_initialized_ = true;
   applied_visual_state_ = visual_state_;
 
-  // 1. Update System Tray icon (greyscale standby / amber connecting / emerald active)
+  // 1. Update System Tray icon: cool-mist gray standby -> soft half-lit -> vivid full-color (zero badges)
   if (tray_added_) {
     nid_.hIcon = CurrentTrayIcon();
     wcsncpy_s(nid_.szTip, last_tooltip_.c_str(), _TRUNCATE);
@@ -643,52 +599,32 @@ void DesktopBridge::ApplyVisualStatus(bool force) {
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
   }
 
-  // 2. Update Windows Taskbar button badge (works for both pinned & unpinned icons)
+  // 2. Update running Window / Taskbar icon in matching pure color state (zero overlay badges)
   if (hwnd_ == nullptr || !IsWindow(hwnd_)) return;
 
-  const bool use_overlay = AreTaskbarBadgesEnabled() && EnsureTaskbarList();
-  if (use_overlay) {
-    HICON overlay = nullptr;
-    const wchar_t* desc = L"";
-    if (visual_state_ == ProxyVisualState::kConnected) {
-      overlay = overlay_connected_icon_;
-      desc = L"AXIOM \u4EE3\u7406\u5DF2\u542F\u7528";
-    } else if (visual_state_ == ProxyVisualState::kConnecting) {
-      overlay = overlay_connecting_icon_;
-      desc = L"AXIOM \u6B63\u5728\u8FDE\u63A5";
-    }
-    taskbar_list_->SetOverlayIcon(hwnd_, overlay, desc);
-    if (app_big_icon_ != nullptr) {
-      SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
-                   reinterpret_cast<LPARAM>(app_big_icon_));
-    }
-    if (app_small_icon_ != nullptr) {
-      SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
-                   reinterpret_cast<LPARAM>(app_small_icon_));
-    }
-  } else {
-    // Fallback when Windows "Show badges on taskbar apps" is turned off:
-    // swap the running window icon directly so status remains visible.
-    if (taskbar_list_ != nullptr) {
-      taskbar_list_->SetOverlayIcon(hwnd_, nullptr, L"");
-    }
-    HICON big_icon = app_big_icon_;
-    HICON small_icon = app_small_icon_;
-    if (visual_state_ == ProxyVisualState::kConnected) {
+  HICON big_icon = app_big_icon_;
+  HICON small_icon = app_small_icon_;
+  switch (visual_state_) {
+    case ProxyVisualState::kConnected:
       if (connected_big_icon_ != nullptr) big_icon = connected_big_icon_;
       if (tray_connected_icon_ != nullptr) small_icon = tray_connected_icon_;
-    } else if (visual_state_ == ProxyVisualState::kConnecting) {
+      break;
+    case ProxyVisualState::kConnecting:
       if (connecting_big_icon_ != nullptr) big_icon = connecting_big_icon_;
       if (tray_connecting_icon_ != nullptr) small_icon = tray_connecting_icon_;
-    }
-    if (big_icon != nullptr) {
-      SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
-                   reinterpret_cast<LPARAM>(big_icon));
-    }
-    if (small_icon != nullptr) {
-      SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
-                   reinterpret_cast<LPARAM>(small_icon));
-    }
+      break;
+    case ProxyVisualState::kDisconnected:
+      if (disconnected_big_icon_ != nullptr) big_icon = disconnected_big_icon_;
+      if (tray_disconnected_icon_ != nullptr) small_icon = tray_disconnected_icon_;
+      break;
+  }
+  if (big_icon != nullptr) {
+    SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
+                 reinterpret_cast<LPARAM>(big_icon));
+  }
+  if (small_icon != nullptr) {
+    SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
+                 reinterpret_cast<LPARAM>(small_icon));
   }
 }
 
@@ -815,12 +751,8 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
                                         WPARAM wparam,
                                         LPARAM lparam,
                                         LRESULT* out_result) {
-  // Restore tray icon & taskbar overlay automatically if Windows Explorer restarts
+  // Restore tray & window status icons automatically if Windows Explorer restarts
   if (wm_taskbar_created_ != 0 && message == wm_taskbar_created_) {
-    if (taskbar_list_ != nullptr) {
-      taskbar_list_->Release();
-      taskbar_list_ = nullptr;
-    }
     tray_added_ = false;
     SetupTrayIcon();
     ApplyVisualStatus(true);
@@ -828,16 +760,8 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
     return true;
   }
 
-  // Apply taskbar overlay badge as soon as Windows creates the taskbar button
-  if (wm_taskbar_button_created_ != 0 &&
-      message == wm_taskbar_button_created_) {
-    ApplyVisualStatus(true);
-    *out_result = 0;
-    return true;
-  }
-
   switch (message) {
-    case 0x02E0: {  // WM_DPICHANGED: reload DPI-matched tray/overlay icons
+    case 0x02E0: {  // WM_DPICHANGED: reload DPI-matched status icons
       LoadStatusIcons();
       ApplyVisualStatus(true);
       return false;

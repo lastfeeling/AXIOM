@@ -56,8 +56,6 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 IDI_TRAY_DISCONNECTED   ICON                    "resources\\tray_disconnected.ico"
 IDI_TRAY_CONNECTING     ICON                    "resources\\tray_connecting.ico"
 IDI_TRAY_CONNECTED      ICON                    "resources\\tray_connected.ico"
-IDI_OVERLAY_CONNECTING  ICON                    "resources\\overlay_connecting.ico"
-IDI_OVERLAY_CONNECTED   ICON                    "resources\\overlay_connected.ico"
 
 
 /////////////////////////////////////////////////////////////////////////////
