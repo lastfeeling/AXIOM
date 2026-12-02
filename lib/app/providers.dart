@@ -555,6 +555,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   bool _smartPatrolInFlight = false;
   DateTime _lastTraySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastTrayTooltip = '';
+  String _lastTrayStatus = '';
 
   @override
   AppUiState build() {
@@ -889,25 +890,42 @@ class AppStateNotifier extends Notifier<AppUiState> {
   void _syncWindowsTray({String? speedLine}) {
     if (!Platform.isWindows) return;
     final now = DateTime.now();
+    final vpnState = state.connectionState;
+    final connected = vpnState == VpnConnectionState.connected;
+    final statusName = switch (vpnState) {
+      VpnConnectionState.connected => 'connected',
+      VpnConnectionState.connecting => 'connecting',
+      _ => 'disconnected',
+    };
     if (speedLine != null &&
+        statusName == _lastTrayStatus &&
         now.difference(_lastTraySyncAt) < const Duration(seconds: 3)) {
       return;
     }
-    final connected = state.connectionState == VpnConnectionState.connected;
     final settings = state.data.settings;
     final mode = settings.takeoverMode;
     final port = settings.mixedPort;
     final allowLan = settings.allowLan;
     final node = state.activeDisplayNodeName;
-    final tip = connected
-        ? 'AXIOM · ${mode.shortLabel} [mixed:$port]\n$node${speedLine != null ? '\n$speedLine' : ''}'
-        : 'AXIOM · 未连接 (${mode.shortLabel} · mixed:$port)';
-    if (tip == _lastTrayTooltip && speedLine != null) return;
+    final tip = switch (vpnState) {
+      VpnConnectionState.connected =>
+        'AXIOM · 已连接 (${mode.shortLabel} · mixed:$port)\n$node${speedLine != null ? '\n$speedLine' : ''}',
+      VpnConnectionState.connecting =>
+        'AXIOM · 连接中 (${mode.shortLabel} · mixed:$port)',
+      _ => 'AXIOM · 未连接 (${mode.shortLabel} · mixed:$port)',
+    };
+    if (tip == _lastTrayTooltip &&
+        statusName == _lastTrayStatus &&
+        speedLine != null) {
+      return;
+    }
     _lastTrayTooltip = tip;
+    _lastTrayStatus = statusName;
     _lastTraySyncAt = now;
     unawaited(
       WindowsDesktopBridge.updateTrayStatus(
         connected: connected,
+        status: statusName,
         mode: mode.name,
         tooltip: tip,
         mixedPort: port,
@@ -941,6 +959,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           clearExitIpError: true,
         );
       }
+      _syncWindowsTray();
     });
 
     _bootstrapLogSub = adapter.bootstrapLogStream.listen(_appendLog);
@@ -1134,12 +1153,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
           connectionState: VpnConnectionState.disconnected,
           lastError: '已取消 UAC 管理员授权；您也可以切换为免管理员的「系统代理」模式直接连接',
         );
+        _syncWindowsTray();
       }
     } catch (e) {
       state = state.copyWith(
         connectionState: VpnConnectionState.error,
         lastError: e.toString(),
       );
+      _syncWindowsTray();
       _appendLog(
         CoreLogEntry(
           timestamp: DateTime.now(),
@@ -1167,6 +1188,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       clearExitIpError: true,
     );
     _lastTrayTooltip = '';
+    _lastTrayStatus = '';
     _syncWindowsTray();
   }
 

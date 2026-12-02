@@ -172,6 +172,7 @@ class WindowsDesktopBridge {
     required bool connected,
     required String mode,
     required String tooltip,
+    String? status,
     int mixedPort = 10808,
     bool allowLan = false,
   }) async {
@@ -179,6 +180,7 @@ class WindowsDesktopBridge {
     try {
       await _channel.invokeMethod<bool>('updateTrayStatus', {
         'connected': connected,
+        'status': status ?? (connected ? 'connected' : 'disconnected'),
         'mode': mode,
         'tooltip': tooltip,
         'mixedPort': mixedPort,

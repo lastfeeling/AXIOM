@@ -5,6 +5,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
+#include <shobjidl.h>
 
 #include <atomic>
 #include <memory>
@@ -56,7 +57,19 @@ class DesktopBridge {
     DWORD pid = 0;
   };
 
+  enum class ProxyVisualState {
+    kDisconnected = 0,
+    kConnecting = 1,
+    kConnected = 2,
+  };
+
   void RegisterMethodChannel();
+  void LoadStatusIcons();
+  void DestroyStatusIcons();
+  bool EnsureTaskbarList();
+  static bool AreTaskbarBadgesEnabled();
+  HICON CurrentTrayIcon() const;
+  void ApplyVisualStatus(bool force = false);
   void SetupTrayIcon();
   void RemoveTrayIcon();
   void UpdateTrayTooltip(const std::wstring& tooltip);
@@ -96,10 +109,14 @@ class DesktopBridge {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
   UINT wm_taskbar_created_ = 0;
+  UINT wm_taskbar_button_created_ = 0;
   bool auto_connect_requested_ = false;
   std::string initial_deep_link_;
   bool close_to_tray_ = true;
   bool is_connected_ = false;
+  ProxyVisualState visual_state_ = ProxyVisualState::kDisconnected;
+  ProxyVisualState applied_visual_state_ = ProxyVisualState::kDisconnected;
+  bool visual_status_initialized_ = false;
   std::string current_mode_ = "systemProxy";
   int32_t mixed_port_ = 10808;
   bool allow_lan_ = false;
@@ -108,6 +125,17 @@ class DesktopBridge {
   std::wstring hotkey_label_;
   NOTIFYICONDATAW nid_{};
   std::wstring last_tooltip_ = L"AXIOM \u00B7 \u672A\u8FDE\u63A5";
+
+  ITaskbarList3* taskbar_list_ = nullptr;
+  HICON app_big_icon_ = nullptr;
+  HICON app_small_icon_ = nullptr;
+  HICON tray_disconnected_icon_ = nullptr;
+  HICON tray_connecting_icon_ = nullptr;
+  HICON tray_connected_icon_ = nullptr;
+  HICON connecting_big_icon_ = nullptr;
+  HICON connected_big_icon_ = nullptr;
+  HICON overlay_connecting_icon_ = nullptr;
+  HICON overlay_connected_icon_ = nullptr;
 
   std::mutex proc_mutex_;
   ManagedProcess main_core_{};

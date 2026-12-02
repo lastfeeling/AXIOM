@@ -192,6 +192,7 @@ DesktopBridge::DesktopBridge(HWND hwnd,
       initial_deep_link_(initial_deep_link),
       log_state_(std::make_shared<SharedLogQueue>()) {
   wm_taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+  wm_taskbar_button_created_ = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (hwnd_ != nullptr) {
     ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
                                 nullptr);
@@ -200,10 +201,16 @@ DesktopBridge::DesktopBridge(HWND hwnd,
       ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
                                   nullptr);
     }
+    if (wm_taskbar_button_created_ != 0) {
+      ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_button_created_,
+                                  MSGFLT_ALLOW, nullptr);
+    }
   }
   RegisterUrlProtocolsNative();
   RegisterMethodChannel();
+  LoadStatusIcons();
   SetupTrayIcon();
+  ApplyVisualStatus(true);
 }
 
 DesktopBridge::~DesktopBridge() {
@@ -218,7 +225,15 @@ void DesktopBridge::ShutdownCleanup() {
     UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
     hotkey_registered_ = false;
   }
+  if (taskbar_list_ != nullptr) {
+    if (hwnd_ != nullptr && IsWindow(hwnd_)) {
+      taskbar_list_->SetOverlayIcon(hwnd_, nullptr, L"");
+    }
+    taskbar_list_->Release();
+    taskbar_list_ = nullptr;
+  }
   RemoveTrayIcon();
+  DestroyStatusIcons();
   StopHiddenProcess(false);
   StopHiddenProcess(true);
   if (IsSystemProxyManagedByAxiom()) {
@@ -345,6 +360,20 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* c = GetBoolArg(*args, "connected")) {
               is_connected_ = *c;
             }
+            if (const auto* s = GetStringArg(*args, "status")) {
+              if (*s == "connected") {
+                visual_state_ = ProxyVisualState::kConnected;
+                is_connected_ = true;
+              } else if (*s == "connecting") {
+                visual_state_ = ProxyVisualState::kConnecting;
+              } else {
+                visual_state_ = ProxyVisualState::kDisconnected;
+                is_connected_ = false;
+              }
+            } else {
+              visual_state_ = is_connected_ ? ProxyVisualState::kConnected
+                                            : ProxyVisualState::kDisconnected;
+            }
             if (const auto* m = GetStringArg(*args, "mode")) {
               current_mode_ = *m;
             }
@@ -359,6 +388,7 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* t = GetStringArg(*args, "tooltip")) {
               UpdateTrayTooltip(WideFromUtf8(*t));
             }
+            ApplyVisualStatus();
           }
           result->Success(flutter::EncodableValue(true));
           return;
@@ -492,6 +522,176 @@ void DesktopBridge::RegisterMethodChannel() {
       });
 }
 
+void DesktopBridge::LoadStatusIcons() {
+  DestroyStatusIcons();
+  HINSTANCE inst = GetModuleHandleW(nullptr);
+  if (inst == nullptr) return;
+
+  int sm_cx = GetSystemMetrics(SM_CXSMICON);
+  int sm_cy = GetSystemMetrics(SM_CYSMICON);
+  int lg_cx = GetSystemMetrics(SM_CXICON);
+  int lg_cy = GetSystemMetrics(SM_CYICON);
+  if (hwnd_ != nullptr) {
+    const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd_);
+    if (dpi > 0) {
+      sm_cx = MulDiv(16, static_cast<int>(dpi), 96);
+      sm_cy = sm_cx;
+      lg_cx = MulDiv(32, static_cast<int>(dpi), 96);
+      lg_cy = lg_cx;
+    }
+  }
+  if (sm_cx <= 0) sm_cx = 16;
+  if (sm_cy <= 0) sm_cy = 16;
+  if (lg_cx <= 0) lg_cx = 32;
+  if (lg_cy <= 0) lg_cy = 32;
+
+  auto load_icon = [inst](WORD id, int cx, int cy) -> HICON {
+    return static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(id), IMAGE_ICON,
+                                         cx, cy, LR_DEFAULTCOLOR));
+  };
+
+  app_big_icon_ = load_icon(IDI_APP_ICON, lg_cx, lg_cy);
+  app_small_icon_ = load_icon(IDI_APP_ICON, sm_cx, sm_cy);
+  tray_disconnected_icon_ = load_icon(IDI_TRAY_DISCONNECTED, sm_cx, sm_cy);
+  tray_connecting_icon_ = load_icon(IDI_TRAY_CONNECTING, sm_cx, sm_cy);
+  tray_connected_icon_ = load_icon(IDI_TRAY_CONNECTED, sm_cx, sm_cy);
+  connecting_big_icon_ = load_icon(IDI_TRAY_CONNECTING, lg_cx, lg_cy);
+  connected_big_icon_ = load_icon(IDI_TRAY_CONNECTED, lg_cx, lg_cy);
+  overlay_connecting_icon_ = load_icon(IDI_OVERLAY_CONNECTING, sm_cx, sm_cy);
+  overlay_connected_icon_ = load_icon(IDI_OVERLAY_CONNECTED, sm_cx, sm_cy);
+}
+
+void DesktopBridge::DestroyStatusIcons() {
+  auto release_icon = [](HICON& icon) {
+    if (icon != nullptr) {
+      DestroyIcon(icon);
+      icon = nullptr;
+    }
+  };
+  release_icon(app_big_icon_);
+  release_icon(app_small_icon_);
+  release_icon(tray_disconnected_icon_);
+  release_icon(tray_connecting_icon_);
+  release_icon(tray_connected_icon_);
+  release_icon(connecting_big_icon_);
+  release_icon(connected_big_icon_);
+  release_icon(overlay_connecting_icon_);
+  release_icon(overlay_connected_icon_);
+}
+
+bool DesktopBridge::EnsureTaskbarList() {
+  if (taskbar_list_ != nullptr) return true;
+  ITaskbarList3* list = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list));
+  if (FAILED(hr) || list == nullptr) {
+    return false;
+  }
+  hr = list->HrInit();
+  if (FAILED(hr)) {
+    list->Release();
+    return false;
+  }
+  taskbar_list_ = list;
+  return true;
+}
+
+bool DesktopBridge::AreTaskbarBadgesEnabled() {
+  DWORD val = 1;
+  DWORD sz = sizeof(val);
+  if (RegGetValueW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          L"TaskbarBadges", RRF_RT_REG_DWORD, nullptr, &val,
+          &sz) == ERROR_SUCCESS) {
+    return val != 0;
+  }
+  return true;
+}
+
+HICON DesktopBridge::CurrentTrayIcon() const {
+  HICON chosen = nullptr;
+  switch (visual_state_) {
+    case ProxyVisualState::kConnected:
+      chosen = tray_connected_icon_;
+      break;
+    case ProxyVisualState::kConnecting:
+      chosen = tray_connecting_icon_;
+      break;
+    case ProxyVisualState::kDisconnected:
+      chosen = tray_disconnected_icon_;
+      break;
+  }
+  if (chosen != nullptr) return chosen;
+  if (app_small_icon_ != nullptr) return app_small_icon_;
+  return LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+}
+
+void DesktopBridge::ApplyVisualStatus(bool force) {
+  if (!force && visual_status_initialized_ &&
+      applied_visual_state_ == visual_state_) {
+    return;
+  }
+  visual_status_initialized_ = true;
+  applied_visual_state_ = visual_state_;
+
+  // 1. Update System Tray icon (greyscale standby / amber connecting / emerald active)
+  if (tray_added_) {
+    nid_.hIcon = CurrentTrayIcon();
+    wcsncpy_s(nid_.szTip, last_tooltip_.c_str(), _TRUNCATE);
+    nid_.uFlags = NIF_ICON | NIF_TIP;
+    Shell_NotifyIconW(NIM_MODIFY, &nid_);
+  }
+
+  // 2. Update Windows Taskbar button badge (works for both pinned & unpinned icons)
+  if (hwnd_ == nullptr || !IsWindow(hwnd_)) return;
+
+  const bool use_overlay = AreTaskbarBadgesEnabled() && EnsureTaskbarList();
+  if (use_overlay) {
+    HICON overlay = nullptr;
+    const wchar_t* desc = L"";
+    if (visual_state_ == ProxyVisualState::kConnected) {
+      overlay = overlay_connected_icon_;
+      desc = L"AXIOM \u4EE3\u7406\u5DF2\u542F\u7528";
+    } else if (visual_state_ == ProxyVisualState::kConnecting) {
+      overlay = overlay_connecting_icon_;
+      desc = L"AXIOM \u6B63\u5728\u8FDE\u63A5";
+    }
+    taskbar_list_->SetOverlayIcon(hwnd_, overlay, desc);
+    if (app_big_icon_ != nullptr) {
+      SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
+                   reinterpret_cast<LPARAM>(app_big_icon_));
+    }
+    if (app_small_icon_ != nullptr) {
+      SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
+                   reinterpret_cast<LPARAM>(app_small_icon_));
+    }
+  } else {
+    // Fallback when Windows "Show badges on taskbar apps" is turned off:
+    // swap the running window icon directly so status remains visible.
+    if (taskbar_list_ != nullptr) {
+      taskbar_list_->SetOverlayIcon(hwnd_, nullptr, L"");
+    }
+    HICON big_icon = app_big_icon_;
+    HICON small_icon = app_small_icon_;
+    if (visual_state_ == ProxyVisualState::kConnected) {
+      if (connected_big_icon_ != nullptr) big_icon = connected_big_icon_;
+      if (tray_connected_icon_ != nullptr) small_icon = tray_connected_icon_;
+    } else if (visual_state_ == ProxyVisualState::kConnecting) {
+      if (connecting_big_icon_ != nullptr) big_icon = connecting_big_icon_;
+      if (tray_connecting_icon_ != nullptr) small_icon = tray_connecting_icon_;
+    }
+    if (big_icon != nullptr) {
+      SendMessageW(hwnd_, WM_SETICON, ICON_BIG,
+                   reinterpret_cast<LPARAM>(big_icon));
+    }
+    if (small_icon != nullptr) {
+      SendMessageW(hwnd_, WM_SETICON, ICON_SMALL,
+                   reinterpret_cast<LPARAM>(small_icon));
+    }
+  }
+}
+
 void DesktopBridge::SetupTrayIcon() {
   if (hwnd_ == nullptr || tray_added_) return;
   ZeroMemory(&nid_, sizeof(nid_));
@@ -500,8 +700,7 @@ void DesktopBridge::SetupTrayIcon() {
   nid_.uID = 1;
   nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   nid_.uCallbackMessage = kWmTrayCallback;
-  nid_.hIcon =
-      LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  nid_.hIcon = CurrentTrayIcon();
   wcsncpy_s(nid_.szTip, last_tooltip_.c_str(), _TRUNCATE);
   if (Shell_NotifyIconW(NIM_ADD, &nid_)) {
     tray_added_ = true;
@@ -533,6 +732,7 @@ void DesktopBridge::RestoreMainWindow() {
     ShowWindow(hwnd_, SW_RESTORE);
   }
   SetForegroundWindow(hwnd_);
+  ApplyVisualStatus(true);
 }
 
 void DesktopBridge::ShowTrayContextMenu() {
@@ -542,7 +742,19 @@ void DesktopBridge::ShowTrayContextMenu() {
 
   const bool is_admin = IsRunningAsAdminNative();
   const std::wstring port_str = std::to_wstring(mixed_port_);
-  std::wstring local_info = L"\u672C\u5730:[mixed:" + port_str + L"]";
+  std::wstring status_text;
+  switch (visual_state_) {
+    case ProxyVisualState::kConnected:
+      status_text = L"\u72B6\u6001\uFF1A\u5DF2\u8FDE\u63A5  ";
+      break;
+    case ProxyVisualState::kConnecting:
+      status_text = L"\u72B6\u6001\uFF1A\u8FDE\u63A5\u4E2D  ";
+      break;
+    case ProxyVisualState::kDisconnected:
+      status_text = L"\u72B6\u6001\uFF1A\u672A\u8FDE\u63A5  ";
+      break;
+  }
+  std::wstring local_info = status_text + L"\u672C\u5730:[mixed:" + port_str + L"]";
   if (allow_lan_) {
     local_info += L"  \u5C40\u57DF\u7F51:[mixed:" + port_str + L"]";
   }
@@ -603,15 +815,34 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
                                         WPARAM wparam,
                                         LPARAM lparam,
                                         LRESULT* out_result) {
-  // Restore tray icon automatically if Windows Explorer restarts
+  // Restore tray icon & taskbar overlay automatically if Windows Explorer restarts
   if (wm_taskbar_created_ != 0 && message == wm_taskbar_created_) {
+    if (taskbar_list_ != nullptr) {
+      taskbar_list_->Release();
+      taskbar_list_ = nullptr;
+    }
     tray_added_ = false;
     SetupTrayIcon();
+    ApplyVisualStatus(true);
+    *out_result = 0;
+    return true;
+  }
+
+  // Apply taskbar overlay badge as soon as Windows creates the taskbar button
+  if (wm_taskbar_button_created_ != 0 &&
+      message == wm_taskbar_button_created_) {
+    ApplyVisualStatus(true);
     *out_result = 0;
     return true;
   }
 
   switch (message) {
+    case 0x02E0: {  // WM_DPICHANGED: reload DPI-matched tray/overlay icons
+      LoadStatusIcons();
+      ApplyVisualStatus(true);
+      return false;
+    }
+
     case WM_GETMINMAXINFO: {
       auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
       if (mmi != nullptr) {
@@ -757,6 +988,9 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
         }
       }
       if (was_active_main) {
+        is_connected_ = false;
+        visual_state_ = ProxyVisualState::kDisconnected;
+        ApplyVisualStatus(true);
         if (IsSystemProxyManagedByAxiom()) {
           DisableSystemProxyNative();
         }
