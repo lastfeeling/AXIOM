@@ -556,6 +556,26 @@ class AppStateNotifier extends Notifier<AppUiState> {
   DateTime _lastTraySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastTrayTooltip = '';
   String _lastTrayStatus = '';
+  String? _runningGroupId;
+  int? _activeProbePort;
+
+  static Future<int> _allocateFreeLoopbackPort({
+    Set<int> avoidPorts = const {},
+  }) async {
+    for (int i = 0; i < 4; i++) {
+      try {
+        final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final p = s.port;
+        await s.close();
+        if (p > 0 && !avoidPorts.contains(p)) {
+          return p;
+        }
+      } catch (_) {
+        break;
+      }
+    }
+    return 0;
+  }
 
   @override
   AppUiState build() {
@@ -938,6 +958,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
     return SingBoxCoreAdapter()..ensureAndroidEventStreamAttached();
   }
 
+  @visibleForTesting
+  void attachTestAdapter(ProxyCoreAdapter adapter) {
+    _coreAdapter = adapter;
+    _attachCoreStreams();
+  }
+
   void _attachCoreStreams() {
     _stateSub?.cancel();
     _bootstrapLogSub?.cancel();
@@ -947,6 +973,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _stateSub = adapter.stateStream.listen((vpnState) {
       state = state.copyWith(connectionState: vpnState);
       if (vpnState == VpnConnectionState.disconnected) {
+        _runningGroupId = null;
+        _activeProbePort = null;
         _detachTelemetryStreams();
         _stopSmartPatrolTimer();
         _cancelExitIpProbe();
@@ -992,11 +1020,19 @@ class AppStateNotifier extends Notifier<AppUiState> {
     AppDataSnapshot nextData, {
     bool immediate = false,
   }) async {
+    final prevData = state.data;
     state = state.copyWith(data: nextData);
+    final repo = _repository;
+    if (repo == null) return;
     if (immediate) {
-      unawaited(_repository?.save(nextData));
+      try {
+        await repo.save(nextData);
+      } catch (_) {
+        state = state.copyWith(data: prevData);
+        rethrow;
+      }
     } else {
-      unawaited(_repository?.saveDebounced(nextData));
+      unawaited(repo.saveDebounced(nextData));
     }
   }
 
@@ -1039,6 +1075,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final clashSecret = generateId('sec');
       final includeTun = settings.takeoverMode == InboundTakeoverMode.tun;
       final isAndroid = Platform.isAndroid;
+      final probePort = await _allocateFreeLoopbackPort(
+        avoidPorts: {settings.mixedPort, settings.clashApiPort},
+      );
 
       late final CompiledSingBoxConfig compiled;
       late final String displayName;
@@ -1063,6 +1102,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             selectedGroupOverrides: group.selectedGroupOverrides,
             extraChainedNodes: extraChainedNodes,
             allNodesById: allNodesById,
+            probePort: probePort,
           );
         } else {
           compiled = SingBoxConfigCompiler.compileRawSingBoxProfile(
@@ -1075,6 +1115,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             selectedGroupOverrides: group.selectedGroupOverrides,
             extraChainedNodes: extraChainedNodes,
             allNodesById: allNodesById,
+            probePort: probePort,
           );
         }
       } else {
@@ -1096,6 +1137,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           includeTun: includeTun,
           isAndroid: isAndroid,
           useAutoFastest: useAutoFastest,
+          probePort: probePort,
         );
       }
 
@@ -1128,6 +1170,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         port: compiled.clashApiPort,
         secret: compiled.clashSecret,
       );
+      _runningGroupId = group.id;
+      _activeProbePort = compiled.probePort > 0 ? compiled.probePort : null;
       _smartFailover.reset();
       _smartFailover.markSwitched();
       state = state.copyWith(
@@ -1172,6 +1216,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> disconnect() async {
+    _runningGroupId = null;
+    _activeProbePort = null;
     _detachTelemetryStreams();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
@@ -1346,7 +1392,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
           !_isAppForeground) {
         return;
       }
-      final port = state.data.settings.mixedPort;
+      final port = (_activeProbePort != null && _activeProbePort! > 0)
+          ? _activeProbePort!
+          : state.data.settings.mixedPort;
       final info = await ExitIpProber.probeViaProxy(
         proxyPort: port,
         timeout: const Duration(seconds: 6),
@@ -1654,6 +1702,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   // ==================== Group & Node Management ====================
 
   Future<void> selectGroup(String groupId) async {
+    final prevGroupId = state.data.settings.selectedGroupId;
     final groupNodes = state.nodesForGroup(groupId);
     final currentMode = state.effectiveNodeSelectionMode;
     final nextSelectedId = (currentMode == NodeSelectionMode.auto &&
@@ -1667,6 +1716,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
     await _persist(state.data.copyWith(settings: nextSettings));
     _smartFailover.reset();
+
+    if (state.connectionState == VpnConnectionState.connected &&
+        groupId != prevGroupId) {
+      final targetGroup = state.activeGroup;
+      final canConnectNewGroup = (targetGroup.isFullProfile &&
+              (targetGroup.rawContent?.trim().isNotEmpty ?? false)) ||
+          groupNodes.isNotEmpty;
+      if (canConnectNewGroup) {
+        await connect();
+        return;
+      }
+    }
     _syncSmartPatrolTimer();
   }
 
@@ -1710,15 +1771,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
 
     if (state.connectionState == VpnConnectionState.connected &&
-        concrete != null &&
-        _clashApi != null) {
-      try {
-        await _clashApi!.selectProxy('proxy', concrete.tag);
-        unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(concrete.name));
-        _syncWindowsTray();
-        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
-      } catch (_) {
+        concrete != null) {
+      if (_runningGroupId != group.id || _clashApi == null) {
         await connect();
+      } else {
+        try {
+          await _clashApi!.selectProxy('proxy', concrete.tag);
+          unawaited(
+            SingBoxCoreAdapter.updateAndroidActiveNodeName(concrete.name),
+          );
+          _syncWindowsTray();
+          scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+        } catch (_) {
+          await connect();
+        }
       }
     }
     _syncSmartPatrolTimer();
@@ -1741,18 +1807,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
     await _persist(state.data.copyWith(settings: nextSettings));
 
-    if (state.connectionState == VpnConnectionState.connected &&
-        hasMultiple &&
-        _clashApi != null) {
-      try {
-        await _clashApi!.selectProxy('proxy', kAutoFastestOutboundTag);
-        unawaited(
-          SingBoxCoreAdapter.updateAndroidActiveNodeName('自动选择（最低延迟）'),
-        );
-        _syncWindowsTray();
-        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
-      } catch (_) {
+    if (state.connectionState == VpnConnectionState.connected && hasMultiple) {
+      if (_runningGroupId != group.id || _clashApi == null) {
         await connect();
+      } else {
+        try {
+          await _clashApi!.selectProxy('proxy', kAutoFastestOutboundTag);
+          unawaited(
+            SingBoxCoreAdapter.updateAndroidActiveNodeName('自动选择（最低延迟）'),
+          );
+          _syncWindowsTray();
+          scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+        } catch (_) {
+          await connect();
+        }
       }
     }
   }
@@ -1777,25 +1845,31 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _stopSmartPatrolTimer();
     }
 
-    // Hot-switch node via Clash API if connected in Node Mode!
-    if (state.connectionState == VpnConnectionState.connected &&
-        !state.activeGroup.isFullProfile &&
-        _clashApi != null) {
-      try {
-        await _clashApi!.selectProxy('proxy', target.tag);
-        unawaited(SingBoxCoreAdapter.updateAndroidActiveNodeName(target.name));
-        _syncWindowsTray();
-        _appendLog(
-          CoreLogEntry(
-            timestamp: DateTime.now(),
-            level: 'info',
-            message: '已无感热切换节点至: ${target.name}',
-          ),
-        );
-        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
-      } catch (_) {
-        // Node might belong to another group not loaded in selector; restart smoothly
+    // Hot-switch node via Clash API if same group in Node Mode; otherwise reload core smoothly!
+    if (state.connectionState == VpnConnectionState.connected) {
+      if (state.activeGroup.isFullProfile ||
+          _runningGroupId != target.groupId ||
+          _clashApi == null) {
         await connect();
+      } else {
+        try {
+          await _clashApi!.selectProxy('proxy', target.tag);
+          unawaited(
+            SingBoxCoreAdapter.updateAndroidActiveNodeName(target.name),
+          );
+          _syncWindowsTray();
+          _appendLog(
+            CoreLogEntry(
+              timestamp: DateTime.now(),
+              level: 'info',
+              message: '已无感热切换节点至: ${target.name}',
+            ),
+          );
+          scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+        } catch (_) {
+          // Node belongs to another group or outbound not loaded in selector; reload smoothly
+          await connect();
+        }
       }
     }
     _syncSmartPatrolTimer();
@@ -2437,10 +2511,27 @@ class AppStateNotifier extends Notifier<AppUiState> {
     return out;
   }
 
-  Future<int> _refreshGroupCore(SubscriptionGroup group) async {
+  int? _resolveSubscriptionProxyPort(SubscriptionGroup group) {
     final settings = state.data.settings;
     final isConnected = state.connectionState == VpnConnectionState.connected;
-    final localProxy = isConnected ? settings.mixedPort : null;
+    final requireConnected = group.effectiveUpdateOnlyWhenConnected(
+      globalDefault: settings.updateSubOnlyWhenConnected,
+    );
+    if (requireConnected) {
+      if (!isConnected || settings.mixedPort <= 0) {
+        throw StateError('已开启仅连接更新');
+      }
+      return settings.mixedPort;
+    }
+    return (isConnected && settings.mixedPort > 0) ? settings.mixedPort : null;
+  }
+
+  Future<int> _refreshGroupCore(SubscriptionGroup group) async {
+    final requireConnected = group.effectiveUpdateOnlyWhenConnected(
+      globalDefault: state.data.settings.updateSubOnlyWhenConnected,
+    );
+    // Validate live connection state right before initiating any network I/O
+    _resolveSubscriptionProxyPort(group);
 
     if (group.isAggregated) {
       final activeSources = group.sources
@@ -2457,11 +2548,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
         while (queue.isNotEmpty) {
           final src = queue.removeFirst();
           try {
+            final liveProxy = _resolveSubscriptionProxyPort(group);
             final res = await SubscriptionParser.fetchRemote(
               url: src.url,
               groupId: group.id,
               userAgent: src.userAgent,
-              localProxyPort: localProxy,
+              localProxyPort: liveProxy,
+              requireProxy: requireConnected,
             );
             fetchedBySource[src.id] = res;
           } catch (e) {
@@ -2609,12 +2702,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
       return state.nodesForGroup(group.id).length;
     }
 
-    // Standard single remote subscription refresh
+    // Standard single remote subscription refresh (re-check live connection state right before request)
+    final liveProxy = _resolveSubscriptionProxyPort(group);
     final fetched = await SubscriptionParser.fetchRemote(
       url: group.url!,
       groupId: group.id,
       userAgent: group.userAgent,
-      localProxyPort: localProxy,
+      localProxyPort: liveProxy,
+      requireProxy: requireConnected,
     );
 
     final latestGroup =
@@ -2744,14 +2839,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final src = group.sources.where((s) => s.id == sourceId).firstOrNull;
     if (src == null || src.url.trim().isEmpty) return 0;
 
-    final settings = state.data.settings;
-    final isConnected = state.connectionState == VpnConnectionState.connected;
     final requireConnected = group.effectiveUpdateOnlyWhenConnected(
-      globalDefault: settings.updateSubOnlyWhenConnected,
+      globalDefault: state.data.settings.updateSubOnlyWhenConnected,
     );
-    if (requireConnected && !isConnected) {
-      throw StateError('已开启仅在连接时更新，请先连接代理');
-    }
+    final liveProxy = _resolveSubscriptionProxyPort(group);
 
     state = state.copyWith(isUpdatingSubscription: true, clearError: true);
     try {
@@ -2759,7 +2850,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         url: src.url,
         groupId: aggGroupId,
         userAgent: src.userAgent,
-        localProxyPort: isConnected ? settings.mixedPort : null,
+        localProxyPort: liveProxy,
+        requireProxy: requireConnected,
       );
       final now = DateTime.now();
       final latestGroup =
@@ -2878,8 +2970,6 @@ class AppStateNotifier extends Notifier<AppUiState> {
       refreshErrorsByGroupId: const {},
     );
 
-    final settings = state.data.settings;
-    final isConnected = state.connectionState == VpnConnectionState.connected;
     final queue = Queue<SubscriptionGroup>.from(remotes);
     final workerCount = remotes.length < 4 ? remotes.length : 4;
 
@@ -2887,10 +2977,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
       while (queue.isNotEmpty) {
         final group = queue.removeFirst();
         try {
+          final liveSettings = state.data.settings;
+          final liveConnected =
+              state.connectionState == VpnConnectionState.connected;
           final requireConnected = group.effectiveUpdateOnlyWhenConnected(
-            globalDefault: settings.updateSubOnlyWhenConnected,
+            globalDefault: liveSettings.updateSubOnlyWhenConnected,
           );
-          if (requireConnected && !isConnected) {
+          if (requireConnected &&
+              (!liveConnected || liveSettings.mixedPort <= 0)) {
             throw StateError('已开启仅连接更新');
           }
           await _refreshGroupCore(group);

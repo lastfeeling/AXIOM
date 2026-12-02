@@ -30,12 +30,18 @@ class CompiledSingBoxConfig {
     required this.clashSecret,
     required this.clashApiPort,
     required this.mixedPort,
+    this.probePort = 0,
   });
 
   final Map<String, dynamic> configMap;
   final String clashSecret;
   final int clashApiPort;
   final int mixedPort;
+
+  /// Dedicated loopback-only `mixed` inbound port routed straight to the active
+  /// proxy outbound so Exit IP probing always measures node exit IP even when
+  /// `漏网之鱼` (`route.final`) is `direct` or `reject`.
+  final int probePort;
 
   String toPrettyJson() => const JsonEncoder.withIndent('  ').convert(configMap);
 }
@@ -124,6 +130,8 @@ class SingBoxConfigCompiler {
     'uz.unnarsx.cherrygram',
     'it.octogram.android',
   ];
+  static const String kProbeInboundTag = 'axiom-probe-in';
+
   static CompiledSingBoxConfig compileNodeMode({
     required ProxyNode activeNode,
     required List<ProxyNode> allNodes,
@@ -135,6 +143,7 @@ class SingBoxConfigCompiler {
     required bool includeTun,
     required bool isAndroid,
     bool useAutoFastest = false,
+    int probePort = 0,
   }) {
     final byId = {for (final n in allNodes) n.id: n};
     final builtIns = routing.effectiveBuiltInPolicies;
@@ -245,6 +254,7 @@ class SingBoxConfigCompiler {
       routing: routing,
       includeTun: includeTun,
       isAndroid: isAndroid,
+      probePort: probePort,
     );
 
     final usedRuleSetTags = <String>{};
@@ -255,6 +265,7 @@ class SingBoxConfigCompiler {
       byId: byId,
       isAndroid: isAndroid,
       usedRuleSetTags: usedRuleSetTags,
+      probePort: probePort,
     );
     final dns = _buildDns(
       routing: routing,
@@ -262,6 +273,7 @@ class SingBoxConfigCompiler {
       rulesetPaths: rulesetPaths,
       usedRuleSetTags: usedRuleSetTags,
       isAndroid: isAndroid,
+      probePort: probePort,
     );
 
     // Ensure every rule_set referenced by DNS or Route is declared in route.rule_set
@@ -327,6 +339,7 @@ class SingBoxConfigCompiler {
       clashSecret: clashSecret,
       clashApiPort: settings.clashApiPort,
       mixedPort: settings.mixedPort,
+      probePort: probePort,
     );
   }
 
@@ -496,6 +509,7 @@ class SingBoxConfigCompiler {
     Map<String, String> selectedGroupOverrides = const {},
     List<ProxyNode> extraChainedNodes = const [],
     Map<String, ProxyNode> allNodesById = const {},
+    int probePort = 0,
   }) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
@@ -610,7 +624,58 @@ class SingBoxConfigCompiler {
       routing: routing,
       includeTun: includeTun,
       isAndroid: isAndroid,
+      probePort: probePort,
     );
+
+    if (probePort > 0) {
+      String? primaryOutTag;
+      if (config['outbounds'] is List) {
+        final outs = config['outbounds'] as List;
+        for (final item in outs) {
+          if (item is Map &&
+              item['type']?.toString().toLowerCase() == 'selector' &&
+              item['tag'] != null) {
+            primaryOutTag = item['tag'].toString();
+            break;
+          }
+        }
+        if (primaryOutTag == null) {
+          for (final item in outs) {
+            if (item is Map && item['tag'] != null) {
+              final t = item['type']?.toString().toLowerCase() ?? '';
+              if (t != 'direct' && t != 'block' && t != 'dns') {
+                primaryOutTag = item['tag'].toString();
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (primaryOutTag != null && primaryOutTag.isNotEmpty) {
+        final routeMap = config['route'] is Map
+            ? Map<String, dynamic>.from(config['route'] as Map)
+            : <String, dynamic>{'auto_detect_interface': true};
+        final rawRules = routeMap['rules'] is List
+            ? List<dynamic>.from(routeMap['rules'] as List)
+            : <dynamic>[];
+        int insertIdx = 0;
+        while (insertIdx < rawRules.length) {
+          final r = rawRules[insertIdx];
+          if (r is Map &&
+              (r['action'] == 'sniff' || r['action'] == 'hijack-dns')) {
+            insertIdx++;
+          } else {
+            break;
+          }
+        }
+        rawRules.insert(insertIdx, {
+          'inbound': [kProbeInboundTag],
+          'outbound': primaryOutTag,
+        });
+        routeMap['rules'] = rawRules;
+        config['route'] = routeMap;
+      }
+    }
 
     final experimental = config['experimental'] is Map
         ? Map<String, dynamic>.from(config['experimental'] as Map)
@@ -626,6 +691,7 @@ class SingBoxConfigCompiler {
       clashSecret: clashSecret,
       clashApiPort: settings.clashApiPort,
       mixedPort: settings.mixedPort,
+      probePort: probePort,
     );
   }
 
@@ -853,6 +919,7 @@ class SingBoxConfigCompiler {
     required RoutingAndDnsConfig routing,
     required bool includeTun,
     required bool isAndroid,
+    int probePort = 0,
   }) {
     final inbounds = <Map<String, dynamic>>[
       {
@@ -861,6 +928,13 @@ class SingBoxConfigCompiler {
         'listen': settings.allowLan ? '0.0.0.0' : '127.0.0.1',
         'listen_port': settings.mixedPort,
       },
+      if (probePort > 0)
+        {
+          'type': 'mixed',
+          'tag': kProbeInboundTag,
+          'listen': '127.0.0.1',
+          'listen_port': probePort,
+        },
     ];
 
     if (includeTun) {
@@ -907,6 +981,7 @@ class SingBoxConfigCompiler {
     required RulesetPaths rulesetPaths,
     required Set<String> usedRuleSetTags,
     required bool isAndroid,
+    int probePort = 0,
   }) {
     final directEndpoint = routing.directDnsServer.trim();
     final useAndroidLocalDirect = isAndroid &&
@@ -939,7 +1014,16 @@ class SingBoxConfigCompiler {
       });
     }
 
-    final rules = <Map<String, dynamic>>[];
+    final rules = <Map<String, dynamic>>[
+      if (probePort > 0)
+        {
+          'inbound': [kProbeInboundTag],
+          'action': 'route',
+          'server': routing.preset == RoutingPreset.directAll
+              ? 'dns_direct'
+              : 'dns_remote',
+        },
+    ];
 
     // Custom domain rules reflected in DNS first
     for (final rule in routing.customRules) {
@@ -1149,10 +1233,17 @@ class SingBoxConfigCompiler {
     required Map<String, ProxyNode> byId,
     required bool isAndroid,
     required Set<String> usedRuleSetTags,
+    int probePort = 0,
   }) {
     final rules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
+      if (probePort > 0)
+        {
+          'inbound': [kProbeInboundTag],
+          'outbound':
+              routing.preset == RoutingPreset.directAll ? 'direct' : 'proxy',
+        },
       {'ip_is_private': true, 'outbound': 'direct'},
       if (routing.blockQuic) ...[
         {'protocol': 'quic', 'action': 'reject'},

@@ -220,6 +220,7 @@ class ClashApiClient {
   }
 
   /// Hot-switches a selector group to [targetOutboundName] without restarting the tunnel!
+  /// Throws [HttpException] if the active Clash controller rejects the switch (e.g. target tag not loaded).
   Future<void> selectProxy(String groupName, String targetOutboundName) async {
     final req = await _httpClient.putUrl(
       Uri.parse('$_baseHttp/proxies/${Uri.encodeComponent(groupName)}'),
@@ -228,6 +229,11 @@ class ClashApiClient {
     req.write(jsonEncode({'name': targetOutboundName}));
     final res = await req.close().timeout(const Duration(seconds: 4));
     await res.drain<void>();
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpException(
+        'Clash selectProxy($groupName -> $targetOutboundName) failed: HTTP ${res.statusCode}',
+      );
+    }
   }
 
   /// Measures real end-to-end HTTP 204 URLTest latency through the proxy outbound.

@@ -309,10 +309,54 @@ class AppRepository {
   }
 
   AppDataSnapshot parseBackupJson(String jsonText) {
-    final decoded = jsonDecode(jsonText);
-    if (decoded is! Map<String, dynamic>) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(jsonText);
+    } catch (_) {
+      throw const FormatException('备份文件不是合法的 JSON 格式');
+    }
+    if (decoded is! Map) {
       throw const FormatException('备份文件格式无效');
     }
-    return AppDataSnapshot.fromJson(decoded);
+    final map = Map<String, dynamic>.from(decoded);
+
+    final version = map['schemaVersion'];
+    if (version != null && (version is! int || version < 1 || version > 2)) {
+      throw const FormatException('不支持的备份文件版本');
+    }
+
+    // Reject empty `{}` or unrelated JSON files (e.g. raw sing-box / Clash / package.json)
+    final rawGroups = map['groups'];
+    final rawNodes = map['nodes'];
+    final rawRouting = map['routing'];
+    final rawSettings = map['settings'];
+    if (rawGroups is! List ||
+        rawNodes is! List ||
+        (rawRouting == null && rawSettings == null)) {
+      throw const FormatException('不是有效的 AXIOM 备份文件（缺少订阅与配置字段）');
+    }
+    if (rawRouting != null && rawRouting is! Map) {
+      throw const FormatException('备份文件中的分流配置格式无效');
+    }
+    if (rawSettings != null && rawSettings is! Map) {
+      throw const FormatException('备份文件中的设置字段格式无效');
+    }
+
+    for (final g in rawGroups) {
+      if (g is! Map ||
+          (g['id']?.toString().trim().isEmpty ?? true) ||
+          (g['name']?.toString().trim().isEmpty ?? true)) {
+        throw const FormatException('备份文件中的订阅分组条目无效');
+      }
+    }
+    for (final n in rawNodes) {
+      if (n is! Map ||
+          (n['id']?.toString().trim().isEmpty ?? true) ||
+          (n['groupId']?.toString().trim().isEmpty ?? true)) {
+        throw const FormatException('备份文件中的节点条目无效');
+      }
+    }
+
+    return AppDataSnapshot.fromJson(map);
   }
 }

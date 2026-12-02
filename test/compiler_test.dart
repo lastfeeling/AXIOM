@@ -614,5 +614,113 @@ rules:
       );
       await verifyWithRealSingBox(compiledFull.toPrettyJson());
     });
+
+    test(
+        'probePort emits axiom-probe-in routed to proxy even when finalActionOverride is direct',
+        () async {
+      const jpNode = ProxyNode(
+        id: 'probe_jp',
+        groupId: 'g1',
+        name: 'JP-01',
+        protocol: ProxyProtocol.vless,
+        server: 'jp.example.com',
+        port: 443,
+        uuid: '11111111-2222-3333-4444-555555555555',
+        tls: TlsSecurityType.tls,
+        sni: 'jp.example.com',
+      );
+      final compiled = SingBoxConfigCompiler.compileNodeMode(
+        activeNode: jpNode,
+        allNodes: const [jpNode],
+        groupNodes: const [jpNode],
+        routing: const RoutingAndDnsConfig(
+          preset: RoutingPreset.bypassLanAndCn,
+          finalActionOverride: RuleActionType.direct,
+          customRules: [
+            CustomRouteRule(
+              id: 'r_ipinfo',
+              matchType: RuleMatchType.domainSuffix,
+              value: 'ipinfo.io',
+              action: RuleActionType.direct,
+            ),
+          ],
+        ),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'probe_sec',
+        includeTun: true,
+        isAndroid: false,
+        probePort: 19091,
+      );
+      expect(compiled.probePort, 19091);
+
+      final inbounds = (compiled.configMap['inbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      expect(
+        inbounds.any((i) =>
+            i['tag'] == SingBoxConfigCompiler.kProbeInboundTag &&
+            i['listen'] == '127.0.0.1' &&
+            i['listen_port'] == 19091),
+        isTrue,
+      );
+
+      final route = compiled.configMap['route'] as Map<String, dynamic>;
+      expect(route['final'], 'direct');
+      final routeRules =
+          (route['rules'] as List<dynamic>).cast<Map<String, dynamic>>();
+      final probeIdx = routeRules.indexWhere(
+        (r) =>
+            (r['inbound'] as List?)
+                ?.contains(SingBoxConfigCompiler.kProbeInboundTag) ==
+            true,
+      );
+      final customIdx = routeRules.indexWhere(
+        (r) => (r['domain_suffix'] as List?)?.contains('ipinfo.io') == true,
+      );
+      expect(probeIdx, greaterThanOrEqualTo(0));
+      expect(probeIdx, lessThan(customIdx));
+      expect(routeRules[probeIdx]['outbound'], 'proxy');
+
+      final dns = compiled.configMap['dns'] as Map<String, dynamic>;
+      final dnsRules =
+          (dns['rules'] as List<dynamic>).cast<Map<String, dynamic>>();
+      expect(
+        dnsRules.first['inbound'],
+        equals([SingBoxConfigCompiler.kProbeInboundTag]),
+      );
+      expect(dnsRules.first['server'], 'dns_remote');
+
+      await verifyWithRealSingBox(compiled.toPrettyJson());
+
+      const clashYaml = '''
+proxies:
+  - name: "JP-Trojan"
+    type: trojan
+    server: jp.example.com
+    port: 443
+    password: pw1
+    sni: jp.example.com
+proxy-groups:
+  - name: "ProxySelect"
+    type: select
+    proxies:
+      - JP-Trojan
+      - DIRECT
+rules:
+  - MATCH,DIRECT
+''';
+      final fullCompiled = FullClashProfileCompiler.compile(
+        yamlText: clashYaml,
+        routing: const RoutingAndDnsConfig(),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'probe_full_sec',
+        includeTun: false,
+        isAndroid: false,
+        probePort: 19092,
+      );
+      expect(fullCompiled.probePort, 19092);
+      await verifyWithRealSingBox(fullCompiled.toPrettyJson());
+    });
   });
 }

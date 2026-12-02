@@ -21,6 +21,7 @@ class FullClashProfileCompiler {
     Map<String, String> selectedGroupOverrides = const {},
     List<ProxyNode> extraChainedNodes = const [],
     Map<String, ProxyNode> allNodesById = const {},
+    int probePort = 0,
   }) {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) {
@@ -209,6 +210,11 @@ class FullClashProfileCompiler {
     final routeRules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
+      if (probePort > 0)
+        {
+          'inbound': [SingBoxConfigCompiler.kProbeInboundTag],
+          'outbound': primaryTag,
+        },
       {'ip_is_private': true, 'outbound': 'direct'},
       if (routing.blockQuic) ...[
         {'protocol': 'quic', 'action': 'reject'},
@@ -576,6 +582,13 @@ class FullClashProfileCompiler {
         'listen': settings.allowLan ? '0.0.0.0' : '127.0.0.1',
         'listen_port': settings.mixedPort,
       },
+      if (probePort > 0)
+        {
+          'type': 'mixed',
+          'tag': SingBoxConfigCompiler.kProbeInboundTag,
+          'listen': '127.0.0.1',
+          'listen_port': probePort,
+        },
       if (includeTun)
         {
           'type': 'tun',
@@ -631,6 +644,12 @@ class FullClashProfileCompiler {
             },
         ],
         'rules': [
+          if (probePort > 0)
+            {
+              'inbound': [SingBoxConfigCompiler.kProbeInboundTag],
+              'action': 'route',
+              'server': 'dns_remote',
+            },
           if (neededRuleSets.contains('geosite-cn'))
             {
               'rule_set': ['geosite-cn'],
@@ -674,6 +693,7 @@ class FullClashProfileCompiler {
       clashSecret: clashSecret,
       clashApiPort: settings.clashApiPort,
       mixedPort: settings.mixedPort,
+      probePort: probePort,
     );
   }
 

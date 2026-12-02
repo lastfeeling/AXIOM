@@ -202,7 +202,18 @@ class RulesetManager {
       final fileName = '$tag.srs';
       final assetKey = 'assets/rulesets/$fileName';
       final outFile = File('${rulesDir.path}${Platform.pathSeparator}$fileName');
-      if (!await outFile.exists() || await outFile.length() < 32) {
+      final bakFile = File('${outFile.path}.bak');
+      if (!await outFile.exists() && await bakFile.exists()) {
+        try {
+          final bakBytes = await bakFile.readAsBytes();
+          if (isValidSrsBytes(bakBytes)) {
+            await bakFile.rename(outFile.path);
+          } else {
+            await bakFile.delete();
+          }
+        } catch (_) {}
+      }
+      if (!await outFile.exists() || await outFile.length() < 12) {
         try {
           final data = await rootBundle.load(assetKey);
           await outFile.writeAsBytes(
@@ -302,6 +313,62 @@ class RulesetManager {
     );
   }
 
+  /// Verifies that [bytes] is a genuine sing-box binary `.srs` rule-set:
+  /// 3-byte magic header `"SRS"`, supported version byte `1..16`, and intact zlib payload.
+  static bool isValidSrsBytes(List<int> bytes) {
+    if (bytes.length < 12) return false;
+    if (bytes[0] != 0x53 || bytes[1] != 0x52 || bytes[2] != 0x53) {
+      return false;
+    }
+    final version = bytes[3];
+    if (version < 1 || version > 16) return false;
+    try {
+      final decompressed = zlib.decode(bytes.sublist(4));
+      return decompressed.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Atomically replaces [destFile] with [tmpFile] without ever leaving [destFile]
+  /// missing on failure: attempts direct atomic rename first, falling back on Windows
+  /// to `.bak` swap with automatic rollback if replacing [destFile] fails.
+  static Future<void> replaceRulesetFileSafely(
+    File tmpFile,
+    File destFile,
+  ) async {
+    try {
+      await tmpFile.rename(destFile.path);
+      return;
+    } on FileSystemException {
+      final bakFile = File('${destFile.path}.bak');
+      final hadDest = await destFile.exists();
+      if (hadDest) {
+        if (await bakFile.exists()) {
+          try {
+            await bakFile.delete();
+          } catch (_) {}
+        }
+        await destFile.rename(bakFile.path);
+      }
+      try {
+        await tmpFile.rename(destFile.path);
+      } catch (_) {
+        if (hadDest && !await destFile.exists() && await bakFile.exists()) {
+          try {
+            await bakFile.rename(destFile.path);
+          } catch (_) {}
+        }
+        rethrow;
+      }
+      if (await bakFile.exists()) {
+        try {
+          await bakFile.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Safely deletes `cache.db` (sing-box routing & FakeIP cache) to reclaim space.
   static Future<bool> clearCacheDb() async {
     final supportDir = await getApplicationSupportDirectory();
@@ -363,14 +430,11 @@ class RulesetManager {
           await for (final chunk in resp) {
             bytes.addAll(chunk);
           }
-          if (bytes.length < 16) {
-            throw StateError('Empty .srs payload');
+          if (!isValidSrsBytes(bytes)) {
+            throw const FormatException('Invalid .srs binary payload');
           }
           await tmpFile.writeAsBytes(bytes, flush: true);
-          if (await destFile.exists()) {
-            await destFile.delete();
-          }
-          await tmpFile.rename(destFile.path);
+          await replaceRulesetFileSafely(tmpFile, destFile);
           succeeded++;
         } catch (_) {
           failed++;

@@ -132,13 +132,18 @@ class SubscriptionParser {
   /// Downloads a remote subscription URL and parses both body and `Subscription-Userinfo`.
   /// When [localProxyPort] is supplied (e.g. while proxy tunnel is active), routes the HTTP
   /// request strictly through `127.0.0.1:<localProxyPort>` so the user's real IP never leaks.
+  /// When [requireProxy] is true, refuses to open any direct socket if [localProxyPort] is missing.
   static Future<FetchedSubscription> fetchRemote({
     required String url,
     required String groupId,
     String userAgent = 'clash.meta/v1.18.0',
     int? localProxyPort,
+    bool requireProxy = false,
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (requireProxy && (localProxyPort == null || localProxyPort <= 0)) {
+      throw StateError('已开启仅在连接时更新，禁止直连拉取订阅');
+    }
     final uri = Uri.parse(url.trim());
     final client = HttpClient()..connectionTimeout = timeout;
     if (localProxyPort != null && localProxyPort > 0) {

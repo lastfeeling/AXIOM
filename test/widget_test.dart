@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/providers.dart';
 import 'package:mifan/app/theme.dart';
+import 'package:mifan/core/adapter/proxy_core_adapter.dart';
 import 'package:mifan/core/clash_api/chain_diagnostics.dart';
+import 'package:mifan/core/clash_api/clash_api_client.dart';
 import 'package:mifan/core/clash_api/exit_ip_prober.dart';
 import 'package:mifan/core/clash_api/smart_node_switcher.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
@@ -14,6 +18,7 @@ import 'package:mifan/core/parser/deep_link_parser.dart';
 import 'package:mifan/core/parser/node_display_cleaner.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/core/parser/profile_structure_parser.dart';
+import 'package:mifan/core/parser/subscription_parser.dart';
 import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/core/storage/ruleset_manager.dart';
 import 'package:mifan/features/chain_proxy/chain_proxy_screen.dart';
@@ -2186,6 +2191,228 @@ rules:
     expect(find.text(rawName1), findsAtLeastNWidgets(1));
     expect(find.text(rawName2), findsOneWidget);
   });
+
+  test(
+      'Cross-group node switch reloads core, selectProxy rejects HTTP 400, backup/ruleset/subscription guards hold',
+      () async {
+    // 1. ClashApiClient.selectProxy throws HttpException on HTTP 400
+    final mockClash = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => mockClash.close(force: true));
+    mockClash.listen((req) async {
+      req.response.statusCode = HttpStatus.badRequest;
+      req.response.write('{"message":"Proxy not exist"}');
+      await req.response.close();
+    });
+    final apiClient = ClashApiClient(port: mockClash.port, secret: 'sec');
+    addTearDown(apiClient.close);
+    await expectLater(
+      apiClient.selectProxy('proxy', 'missing_outbound'),
+      throwsA(isA<HttpException>()),
+    );
+
+    // 2. SubscriptionParser.fetchRemote(requireProxy: true) blocks direct connection
+    var directHits = 0;
+    final mockSub = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => mockSub.close(force: true));
+    mockSub.listen((req) async {
+      directHits++;
+      req.response.statusCode = 200;
+      req.response.write('vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443#Node1');
+      await req.response.close();
+    });
+    await expectLater(
+      SubscriptionParser.fetchRemote(
+        url: 'http://127.0.0.1:${mockSub.port}/sub',
+        groupId: 'g1',
+        localProxyPort: null,
+        requireProxy: true,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(directHits, 0);
+
+    // 3. AppRepository.parseBackupJson rejects empty `{}` and foreign JSON, and importBackupJson awaits disk & rolls back on error
+    final tempDir = await Directory.systemTemp.createTemp('axiom_guard_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final repo = AppRepository(storageDir: tempDir);
+
+    expect(() => repo.parseBackupJson('{}'), throwsFormatException);
+    expect(
+      () => repo.parseBackupJson('{"inbounds":[],"outbounds":[]}'),
+      throwsFormatException,
+    );
+    expect(
+      () => repo.parseBackupJson('{"groups":"invalid","nodes":[],"settings":{}}'),
+      throwsFormatException,
+    );
+    expect(
+      () => repo.parseBackupJson('{"groups":[{"id":""}],"nodes":[],"settings":{}}'),
+      throwsFormatException,
+    );
+
+    const validSnap = AppDataSnapshot(
+      groups: [SubscriptionGroup(id: 'g_a', name: 'Group A')],
+      nodes: [
+        ProxyNode(
+          id: 'n_a',
+          groupId: 'g_a',
+          name: 'HK-01',
+          protocol: ProxyProtocol.vless,
+          server: 'hk.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+        ),
+      ],
+      routing: RoutingAndDnsConfig(),
+      settings: AppSettings(selectedGroupId: 'g_a', selectedNodeId: 'n_a'),
+    );
+    final exported = repo.exportBackupJson(validSnap);
+    final reparsed = repo.parseBackupJson(exported);
+    expect(reparsed.groups.single.id, 'g_a');
+    expect(reparsed.nodes.single.id, 'n_a');
+
+    // Verify synchronous disk write on importBackupJson + rollback on save failure
+    final okContainer = ProviderContainer(
+      overrides: [
+        preloadedBootstrapProvider.overrideWithValue(
+          PreloadedAppBootstrap(
+            repository: repo,
+            snapshot: AppDataSnapshot.initial(),
+          ),
+        ),
+        appStateProvider.overrideWith(_DeferredInitAppStateNotifier.new),
+      ],
+    );
+    addTearDown(okContainer.dispose);
+    okContainer.read(appStateProvider);
+    await okContainer.read(appStateProvider.notifier).importBackupJson(exported);
+    final storeFile =
+        File('${tempDir.path}${Platform.pathSeparator}mifan_store.json');
+    expect(await storeFile.exists(), isTrue);
+    expect(await storeFile.readAsString(), contains('"g_a"'));
+
+    final failingRepo = _FailingSaveRepository(storageDir: tempDir);
+    final failContainer = ProviderContainer(
+      overrides: [
+        preloadedBootstrapProvider.overrideWithValue(
+          PreloadedAppBootstrap(
+            repository: failingRepo,
+            snapshot: AppDataSnapshot.initial(),
+          ),
+        ),
+        appStateProvider.overrideWith(_DeferredInitAppStateNotifier.new),
+      ],
+    );
+    addTearDown(failContainer.dispose);
+    failContainer.read(appStateProvider);
+    await expectLater(
+      failContainer.read(appStateProvider.notifier).importBackupJson(exported),
+      throwsA(isA<FileSystemException>()),
+    );
+    // State must roll back to initial snapshot when disk write fails!
+    expect(
+      failContainer.read(appStateProvider).data.groups.single.id,
+      'default',
+    );
+
+    // 4. RulesetManager.isValidSrsBytes & replaceRulesetFileSafely preserve old ruleset on failure
+    final realSrsBytes =
+        await File('assets/rulesets/geoip-private.srs').readAsBytes();
+    expect(RulesetManager.isValidSrsBytes(realSrsBytes), isTrue);
+    expect(
+      RulesetManager.isValidSrsBytes(
+        utf8.encode('<html><body>502 Bad Gateway</body></html>'),
+      ),
+      isFalse,
+    );
+    expect(
+      RulesetManager.isValidSrsBytes([0x53, 0x52, 0x53, 0x02, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]),
+      isFalse,
+    );
+
+    final destSrs = File('${tempDir.path}${Platform.pathSeparator}test.srs');
+    await destSrs.writeAsBytes(realSrsBytes, flush: true);
+    final missingTmp =
+        File('${tempDir.path}${Platform.pathSeparator}missing.srs.tmp');
+    await expectLater(
+      RulesetManager.replaceRulesetFileSafely(missingTmp, destSrs),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await destSrs.exists(), isTrue);
+    expect(await destSrs.length(), realSrsBytes.length);
+
+    // 5. Cross-group live switch (`selectGroup` & `selectNode`) + mid-batch disconnect guard
+    final fakeAdapter = _FakeLiveCoreAdapter();
+    addTearDown(fakeAdapter.dispose);
+    final multiGroupSnap = AppDataSnapshot(
+      groups: [
+        SubscriptionGroup(
+          id: 'g1',
+          name: 'Group 1',
+          url: 'http://127.0.0.1:${mockSub.port}/sub1',
+        ),
+        SubscriptionGroup(
+          id: 'g2',
+          name: 'Group 2',
+          url: 'http://127.0.0.1:${mockSub.port}/sub2',
+        ),
+      ],
+      nodes: const [
+        ProxyNode(
+          id: 'n1',
+          groupId: 'g1',
+          name: 'SG-01',
+          protocol: ProxyProtocol.vless,
+          server: 'sg.example.com',
+          port: 443,
+          uuid: '11111111-2222-3333-4444-555555555555',
+        ),
+        ProxyNode(
+          id: 'n2',
+          groupId: 'g2',
+          name: 'JP-01',
+          protocol: ProxyProtocol.vless,
+          server: 'jp.example.com',
+          port: 443,
+          uuid: '22222222-2222-3333-4444-555555555555',
+        ),
+      ],
+      routing: const RoutingAndDnsConfig(),
+      settings: const AppSettings(
+        selectedGroupId: 'g1',
+        selectedNodeId: 'n1',
+        updateSubOnlyWhenConnected: true,
+      ),
+    );
+    final liveContainer = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(
+          () => _FakeAdapterNotifier(multiGroupSnap, fakeAdapter),
+        ),
+      ],
+    );
+    addTearDown(liveContainer.dispose);
+    final notifier = liveContainer.read(appStateProvider.notifier);
+    await notifier.connect();
+    expect(fakeAdapter.startedNodeNames, ['SG-01']);
+
+    // Switching group while connected reloads core immediately onto Group 2!
+    await notifier.selectGroup('g2');
+    expect(fakeAdapter.startedNodeNames, ['SG-01', 'JP-01']);
+    expect(liveContainer.read(appStateProvider).activeNode?.id, 'n2');
+
+    // Selecting a node belonging to Group 1 while running Group 2 reloads core immediately onto SG-01!
+    await notifier.selectNode('n1');
+    expect(fakeAdapter.startedNodeNames, ['SG-01', 'JP-01', 'SG-01']);
+    expect(liveContainer.read(appStateProvider).activeNode?.id, 'n1');
+
+    // Disconnect and verify batch refresh refuses direct HTTP requests
+    await notifier.disconnect();
+    directHits = 0;
+    final batchRes = await notifier.refreshAllSubscriptions();
+    expect(batchRes.failed, 2);
+    expect(directHits, 0);
+  });
 }
 
 class _CustomUiStateNotifier extends AppStateNotifier {
@@ -2205,4 +2432,76 @@ class _DeferredInitAppStateNotifier extends AppStateNotifier {
   Future<void> initialize() async {
     // Intentionally deferred so tests can inspect pre-init Frame 1 state.
   }
+}
+
+class _FailingSaveRepository extends AppRepository {
+  _FailingSaveRepository({required super.storageDir});
+
+  @override
+  Future<void> save(AppDataSnapshot snapshot) async {
+    throw const FileSystemException('Simulated disk full');
+  }
+}
+
+class _FakeLiveCoreAdapter implements ProxyCoreAdapter {
+  final _stateCtrl = StreamController<VpnConnectionState>.broadcast();
+  final _logCtrl = StreamController<CoreLogEntry>.broadcast();
+  final List<String> startedNodeNames = <String>[];
+  VpnConnectionState _status = VpnConnectionState.disconnected;
+
+  @override
+  CoreEngineType get engineType => CoreEngineType.singBox;
+
+  @override
+  String get displayName => 'fake-sing-box';
+
+  @override
+  bool get isAvailableOnCurrentPlatform => true;
+
+  @override
+  Stream<VpnConnectionState> get stateStream => _stateCtrl.stream;
+
+  @override
+  Stream<CoreLogEntry> get bootstrapLogStream => _logCtrl.stream;
+
+  @override
+  Future<void> start(CoreStartRequest request) async {
+    _status = VpnConnectionState.connecting;
+    _stateCtrl.add(_status);
+    startedNodeNames.add(request.nodeDisplayName);
+    _status = VpnConnectionState.connected;
+    _stateCtrl.add(_status);
+  }
+
+  @override
+  Future<void> stop() async {
+    _status = VpnConnectionState.disconnected;
+    _stateCtrl.add(_status);
+  }
+
+  @override
+  Future<VpnConnectionState> queryStatus() async => _status;
+
+  @override
+  Future<void> dispose() async {
+    await _stateCtrl.close();
+    await _logCtrl.close();
+  }
+}
+
+class _FakeAdapterNotifier extends AppStateNotifier {
+  _FakeAdapterNotifier(this._snap, this._adapter);
+
+  final AppDataSnapshot _snap;
+  final ProxyCoreAdapter _adapter;
+
+  @override
+  AppUiState build() {
+    final init = super.build();
+    attachTestAdapter(_adapter);
+    return init.copyWith(data: _snap, initialized: true);
+  }
+
+  @override
+  Future<void> initialize() async {}
 }

@@ -201,7 +201,9 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   }
 
   Future<void> _startDesktopProcess(CoreStartRequest request) async {
-    await stop();
+    await _stopDesktopInternal(
+      clearSystemProxy: request.takeoverMode != InboundTakeoverMode.systemProxy,
+    );
 
     // On Windows with native runner, TUN mode requires Administrator token
     if (!ephemeralInstance &&
@@ -364,6 +366,28 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     return null;
   }
 
+  Future<void> _stopDesktopInternal({required bool clearSystemProxy}) async {
+    if (clearSystemProxy && !ephemeralInstance && Platform.isWindows) {
+      await WindowsDesktopBridge.disableSystemProxy();
+    }
+    if (_usingNativeWindowsRunner) {
+      _usingNativeWindowsRunner = false;
+      await WindowsDesktopBridge.stopCoreProcess(ephemeral: ephemeralInstance);
+    }
+    final proc = _desktopProcess;
+    _desktopProcess = null;
+    if (proc != null) {
+      proc.kill(ProcessSignal.sigterm);
+      await proc.exitCode.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () {
+          proc.kill(ProcessSignal.sigkill);
+          return -1;
+        },
+      );
+    }
+  }
+
   @override
   Future<void> stop() async {
     _emitState(VpnConnectionState.disconnecting);
@@ -374,25 +398,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         _emitLog('warn', '停止 VPN 通道提示: $e');
       }
     } else {
-      if (!ephemeralInstance && Platform.isWindows) {
-        await WindowsDesktopBridge.disableSystemProxy();
-      }
-      if (_usingNativeWindowsRunner) {
-        _usingNativeWindowsRunner = false;
-        await WindowsDesktopBridge.stopCoreProcess(ephemeral: ephemeralInstance);
-      }
-      final proc = _desktopProcess;
-      _desktopProcess = null;
-      if (proc != null) {
-        proc.kill(ProcessSignal.sigterm);
-        await proc.exitCode.timeout(
-          const Duration(seconds: 3),
-          onTimeout: () {
-            proc.kill(ProcessSignal.sigkill);
-            return -1;
-          },
-        );
-      }
+      await _stopDesktopInternal(clearSystemProxy: true);
     }
     _emitState(VpnConnectionState.disconnected);
   }
