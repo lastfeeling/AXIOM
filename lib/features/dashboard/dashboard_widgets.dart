@@ -97,268 +97,46 @@ class HeroConnectionCard extends ConsumerWidget {
       );
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return LiquidGlassCard(
+    return _ExpressiveHeroCard(
       liquidGlass: liquidGlass,
-      highlighted: isConnected,
-      borderRadius: 24,
-      padding: EdgeInsets.zero,
-      child: Stack(
-        children: [
-          // Organic right-side scalloped wave wash (neutral when idle -> primary tint when connected)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(
-                  end: isConnected
-                      ? scheme.primary.withValues(alpha: isDark ? 0.14 : 0.095)
-                      : scheme.onSurface.withValues(alpha: isDark ? 0.04 : 0.035),
-                ),
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                builder: (_, color, _) => CustomPaint(
-                  painter: _HeroWaveWashPainter(
-                    color: color ?? Colors.transparent,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 16, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // 1. Status + Mode Badges
-                          Row(
-                            children: [
-                              Container(
-                                width: 8.5,
-                                height: 8.5,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isConnected
-                                      ? const Color(0xFF10B981)
-                                      : (isBusy
-                                          ? const Color(0xFFF59E0B)
-                                          : scheme.outline),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                ui.connectionState.displayName,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isConnected
-                                      ? const Color(0xFF10B981)
-                                      : scheme.onSurfaceVariant,
-                                ),
-                              ),
-                              if (group.isFullProfile) ...[
-                                const SizedBox(width: 8),
-                                _HeroMiniBadge(
-                                  label: '配置档',
-                                  color: scheme.onSurfaceVariant,
-                                  bgColor: MifanSurfaceLevel.block.colorOf(scheme),
-                                ),
-                              ] else if (selectionMode ==
-                                  NodeSelectionMode.smart) ...[
-                                const SizedBox(width: 8),
-                                _HeroMiniBadge(
-                                  label: '智能避障',
-                                  color: scheme.tertiary,
-                                  bgColor:
-                                      scheme.tertiary.withValues(alpha: 0.12),
-                                ),
-                              ],
-                              if (isChainedActive) ...[
-                                const SizedBox(width: 6),
-                                _HeroMiniBadge(
-                                  label: '链式',
-                                  color: scheme.primary,
-                                  bgColor:
-                                      scheme.primary.withValues(alpha: 0.12),
-                                ),
-                              ],
-                              if (!Platform.isAndroid && !Platform.isIOS) ...[
-                                const SizedBox(width: 6),
-                                GestureDetector(
-                                  onTap: () {
-                                    const modes = [
-                                      InboundTakeoverMode.systemProxy,
-                                      InboundTakeoverMode.tun,
-                                      InboundTakeoverMode.proxyOnly,
-                                    ];
-                                    final nextMode = modes[(modes.indexOf(
-                                                ui.data.settings.takeoverMode) +
-                                            1) %
-                                        modes.length];
-                                    notifier
-                                        .setTakeoverModeAndReconnectIfNeeded(
-                                      nextMode,
-                                    );
-                                  },
-                                  child: _HeroMiniBadge(
-                                    label: ui.data.settings.takeoverMode
-                                        .shortLabel,
-                                    color: scheme.onSurfaceVariant,
-                                    bgColor:
-                                        MifanSurfaceLevel.block.colorOf(scheme),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 9),
-
-                          // 2. Clean 1-2 line Node Title + snug Latency Pill right beside it
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                fit: FlexFit.loose,
-                                child: Text(
-                                  activeTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    height: 1.25,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ),
-                              if (activeDelay != null && activeDelay != 0) ...[
-                                const SizedBox(width: 8),
-                                _LatencyPill(delayMs: activeDelay),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            activeSubtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-
-                    // M3 Expressive Circle (Play ▶) -> 9-Lobe Scalloped Cookie (Pause ||)
-                    _ExpressiveConnectButton(
-                      isConnected: isConnected,
-                      isBusy: isBusy,
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        notifier.toggleConnect();
-                      },
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 11),
-
-                // 3. Speed Readout Row (Connected) or concise action prompt (Disconnected)
-                Row(
-                  children: [
-                    Expanded(
-                      child: isConnected
-                          ? RepaintBoundary(
-                              child: Consumer(
-                                builder: (context, ref, _) {
-                                  final traffic = ref.watch(liveTrafficProvider);
-                                  return Row(
-                                    children: [
-                                      Text(
-                                        '↑ ${formatSpeed(traffic.upBytesPerSec)}',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: scheme.onSurfaceVariant,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                      Container(
-                                        width: 1,
-                                        height: 11,
-                                        margin: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                        ),
-                                        color: scheme.onSurface
-                                            .withValues(alpha: 0.12),
-                                      ),
-                                      Text(
-                                        '↓ ${formatSpeed(traffic.downBytesPerSec)}',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: scheme.onSurfaceVariant,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            )
-                          : Text(
-                              '点击右侧按钮连接',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-
-                // 4. Exit IP & Flag/Country Badge Row
-                if (showExitIpRow) ...[
-                  const SizedBox(height: 10),
-                  Divider(
-                    height: 0.6,
-                    thickness: 0.6,
-                    color: scheme.onSurface.withValues(alpha: 0.08),
-                  ),
-                  const SizedBox(height: 9),
-                  _ExitIpStrip(
-                    exitIp: ui.exitIp,
-                    isProbing: ui.isProbingExitIp,
-                    error: ui.exitIpError,
-                    activeDelayMs: null,
-                    canRefresh: isConnected,
-                    onRefresh: () {
-                      HapticFeedback.selectionClick();
-                      notifier.refreshExitIp();
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
+      isConnected: isConnected,
+      isMorphActive: isConnected ||
+          ui.connectionState == VpnConnectionState.connecting,
+      isBusy: isBusy,
+      statusText: ui.connectionState.displayName,
+      isFullProfile: group.isFullProfile,
+      isSmartMode: !group.isFullProfile &&
+          selectionMode == NodeSelectionMode.smart,
+      isChainedActive: isChainedActive,
+      takeoverLabel: (!Platform.isAndroid && !Platform.isIOS)
+          ? ui.data.settings.takeoverMode.shortLabel
+          : null,
+      onCycleTakeoverMode: () {
+        const modes = [
+          InboundTakeoverMode.systemProxy,
+          InboundTakeoverMode.tun,
+          InboundTakeoverMode.proxyOnly,
+        ];
+        final nextMode = modes[(modes.indexOf(ui.data.settings.takeoverMode) +
+                1) %
+            modes.length];
+        notifier.setTakeoverModeAndReconnectIfNeeded(nextMode);
+      },
+      activeTitle: activeTitle,
+      activeSubtitle: activeSubtitle,
+      activeDelay: activeDelay,
+      showExitIpRow: showExitIpRow,
+      exitIp: ui.exitIp,
+      isProbingExitIp: ui.isProbingExitIp,
+      exitIpError: ui.exitIpError,
+      onToggleConnect: () {
+        HapticFeedback.mediumImpact();
+        notifier.toggleConnect();
+      },
+      onRefreshExitIp: () {
+        HapticFeedback.selectionClick();
+        notifier.refreshExitIp();
+      },
     );
   }
 
@@ -546,151 +324,511 @@ class HeroConnectionCard extends ConsumerWidget {
   }
 }
 
-/// Organic scalloped right-side accent wash behind [_ExpressiveConnectButton].
-class _HeroWaveWashPainter extends CustomPainter {
-  const _HeroWaveWashPainter({required this.color});
+/// FlClash-inspired Hero Connection Card with a single synchronized `AnimationController`
+/// driving 5 choreographed motion layers:
+/// 1) 230dp giant 12-lobe backdrop cookie rotating 30° (`2π/12`), scaling +12%, and tinting
+/// 2) 72dp M3 Expressive connect button morphing Circle <-> 9-lobe Cookie-9 & twisting 40° (`2π/9`)
+/// 3) Continuous vector morph of center Play (`▶`) <-> Pause (`||`) halves in exact lockstep
+/// 4) Tactile ElasticPress finger-down squish (`0.91x`) + spring bounce release
+/// 5) Smooth `AnimatedSize` glide for the Exit IP row (never jolting the morph!)
+class _ExpressiveHeroCard extends StatefulWidget {
+  const _ExpressiveHeroCard({
+    required this.liquidGlass,
+    required this.isConnected,
+    required this.isMorphActive,
+    required this.isBusy,
+    required this.statusText,
+    required this.isFullProfile,
+    required this.isSmartMode,
+    required this.isChainedActive,
+    required this.takeoverLabel,
+    required this.onCycleTakeoverMode,
+    required this.activeTitle,
+    required this.activeSubtitle,
+    required this.activeDelay,
+    required this.showExitIpRow,
+    required this.exitIp,
+    required this.isProbingExitIp,
+    required this.exitIpError,
+    required this.onToggleConnect,
+    required this.onRefreshExitIp,
+  });
+
+  final bool liquidGlass;
+  final bool isConnected;
+  final bool isMorphActive;
+  final bool isBusy;
+  final String statusText;
+  final bool isFullProfile;
+  final bool isSmartMode;
+  final bool isChainedActive;
+  final String? takeoverLabel;
+  final VoidCallback onCycleTakeoverMode;
+  final String activeTitle;
+  final String activeSubtitle;
+  final int? activeDelay;
+  final bool showExitIpRow;
+  final ExitIpInfo? exitIp;
+  final bool isProbingExitIp;
+  final String? exitIpError;
+  final VoidCallback onToggleConnect;
+  final VoidCallback onRefreshExitIp;
+
+  @override
+  State<_ExpressiveHeroCard> createState() => _ExpressiveHeroCardState();
+}
+
+class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
+    with SingleTickerProviderStateMixin {
+  static const _morphDuration = Duration(milliseconds: 480);
+  static const _decorationGrowth = 0.12;
+  static const _decorationTurn = 2 * math.pi / 12; // 30°
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _morphDuration,
+    value: widget.isMorphActive ? 1.0 : 0.0,
+  );
+  late final CurvedAnimation _progress = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutBack,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  bool _pressed = false;
+
+  @override
+  void didUpdateWidget(_ExpressiveHeroCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isMorphActive != widget.isMorphActive) {
+      if (widget.isMorphActive) {
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final idleBackdropColor =
+        scheme.onSurface.withValues(alpha: isDark ? 0.045 : 0.038);
+    final activeBackdropColor = Color.alphaBlend(
+      scheme.primary.withValues(alpha: isDark ? 0.16 : 0.11),
+      cardBg,
+    );
+
+    return LiquidGlassCard(
+      liquidGlass: widget.liquidGlass,
+      highlighted: widget.isConnected,
+      borderRadius: 24,
+      padding: EdgeInsets.zero,
+      child: Stack(
+        children: [
+          // 1. Giant 230dp 12-lobe Cookie backdrop: rotates 30°, scales +12%, shifts color in lockstep
+          Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: IgnorePointer(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      right: -68,
+                      top: -64,
+                      child: AnimatedBuilder(
+                        animation: _progress,
+                        builder: (_, _) {
+                          final p = _progress.value;
+                          final clamped = p.clamp(0.0, 1.0);
+                          final color = Color.lerp(
+                            idleBackdropColor,
+                            activeBackdropColor,
+                            clamped,
+                          )!;
+                          return Transform.rotate(
+                            angle: _decorationTurn * p,
+                            child: Transform.scale(
+                              scale: 1.0 + _decorationGrowth * p,
+                              child: CustomPaint(
+                                size: const Size.square(268),
+                                painter: _BackdropCookiePainter(color: color),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // 2. Foreground Hero Content
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Status + Mode Badges
+                          Row(
+                            children: [
+                              Container(
+                                width: 8.5,
+                                height: 8.5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: widget.isConnected
+                                      ? const Color(0xFF10B981)
+                                      : (widget.isBusy
+                                          ? const Color(0xFFF59E0B)
+                                          : scheme.outline),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                widget.statusText,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: widget.isConnected
+                                      ? const Color(0xFF10B981)
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              if (widget.isFullProfile) ...[
+                                const SizedBox(width: 8),
+                                _HeroMiniBadge(
+                                  label: '配置档',
+                                  color: scheme.onSurfaceVariant,
+                                  bgColor:
+                                      MifanSurfaceLevel.block.colorOf(scheme),
+                                ),
+                              ] else if (widget.isSmartMode) ...[
+                                const SizedBox(width: 8),
+                                _HeroMiniBadge(
+                                  label: '智能避障',
+                                  color: scheme.tertiary,
+                                  bgColor:
+                                      scheme.tertiary.withValues(alpha: 0.12),
+                                ),
+                              ],
+                              if (widget.isChainedActive) ...[
+                                const SizedBox(width: 6),
+                                _HeroMiniBadge(
+                                  label: '链式',
+                                  color: scheme.primary,
+                                  bgColor:
+                                      scheme.primary.withValues(alpha: 0.12),
+                                ),
+                              ],
+                              if (widget.takeoverLabel != null) ...[
+                                const SizedBox(width: 6),
+                                GestureDetector(
+                                  onTap: widget.onCycleTakeoverMode,
+                                  child: _HeroMiniBadge(
+                                    label: widget.takeoverLabel!,
+                                    color: scheme.onSurfaceVariant,
+                                    bgColor:
+                                        MifanSurfaceLevel.block.colorOf(scheme),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 9),
+
+                          // 1-2 line Node Title + snug Latency Pill
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                fit: FlexFit.loose,
+                                child: Text(
+                                  widget.activeTitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    height: 1.25,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                              if (widget.activeDelay != null &&
+                                  widget.activeDelay != 0) ...[
+                                const SizedBox(width: 8),
+                                _LatencyPill(delayMs: widget.activeDelay!),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.activeSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+
+                    // 3. 72dp M3 Expressive Circle (▶) <-> 9-Lobe Cookie (||) Morph Toggle
+                    Semantics(
+                      button: true,
+                      label: widget.isConnected ? '断开代理' : '启动代理',
+                      child: GestureDetector(
+                        onTapDown: widget.isBusy
+                            ? null
+                            : (_) => setState(() => _pressed = true),
+                        onTapUp: widget.isBusy
+                            ? null
+                            : (_) {
+                                setState(() => _pressed = false);
+                                widget.onToggleConnect();
+                              },
+                        onTapCancel: () {
+                          if (_pressed) setState(() => _pressed = false);
+                        },
+                        child: AnimatedScale(
+                          scale: _pressed ? 0.90 : 1.0,
+                          duration: const Duration(milliseconds: 130),
+                          curve: _pressed
+                              ? Curves.easeOutCubic
+                              : Curves.easeOutBack,
+                          child: SizedBox.square(
+                            dimension: 72,
+                            child: AnimatedBuilder(
+                              animation: _progress,
+                              builder: (_, _) {
+                                final p = _progress.value;
+                                return CustomPaint(
+                                  painter: _ScallopedMorphPainter(
+                                    color: scheme.primary,
+                                    progress: p,
+                                  ),
+                                  child: Center(
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        if (widget.isBusy)
+                                          SizedBox.square(
+                                            dimension: 46,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.2,
+                                              color: scheme.onPrimary
+                                                  .withValues(alpha: 0.85),
+                                            ),
+                                          ),
+                                        CustomPaint(
+                                          size: const Size.square(24),
+                                          painter: _MorphPlayPausePainter(
+                                            color: scheme.onPrimary,
+                                            progress: p.clamp(0.0, 1.0),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 11),
+
+                // Speed Readout Row (Connected) or concise action prompt (Disconnected)
+                Row(
+                  children: [
+                    Expanded(
+                      child: widget.isConnected
+                          ? RepaintBoundary(
+                              child: Consumer(
+                                builder: (context, ref, _) {
+                                  final traffic = ref.watch(liveTrafficProvider);
+                                  return Row(
+                                    children: [
+                                      Text(
+                                        '↑ ${formatSpeed(traffic.upBytesPerSec)}',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: scheme.onSurfaceVariant,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 1,
+                                        height: 11,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        color: scheme.onSurface
+                                            .withValues(alpha: 0.12),
+                                      ),
+                                      Text(
+                                        '↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: scheme.onSurfaceVariant,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            )
+                          : Text(
+                              '点击右侧按钮连接',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+
+                // 4. Smoothly expanding Exit IP strip (prevents abrupt height snap during morph)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: widget.showExitIpRow
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 10),
+                            Divider(
+                              height: 0.6,
+                              thickness: 0.6,
+                              color: scheme.onSurface.withValues(alpha: 0.08),
+                            ),
+                            const SizedBox(height: 9),
+                            _ExitIpStrip(
+                              exitIp: widget.exitIp,
+                              isProbing: widget.isProbingExitIp,
+                              error: widget.exitIpError,
+                              activeDelayMs: null,
+                              canRefresh: widget.isConnected,
+                              onRefresh: widget.onRefreshExitIp,
+                            ),
+                          ],
+                        )
+                      : const SizedBox(width: double.infinity, height: 0),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Giant 12-lobe Material 3 Expressive Cookie backdrop (mirrors FlClash `cookie12Sided`).
+class _BackdropCookiePainter extends CustomPainter {
+  const _BackdropCookiePainter({required this.color});
 
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (color.a == 0 || size.isEmpty) return;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = size.shortestSide / 2;
+    final baseR = maxR * 0.935;
+    final lobeAmp = maxR * 0.065;
+    const lobes = 12;
+    const samples = 192;
 
-    // Gentle organic wavy left edge framing the right ~34% connect button zone
-    final baseX = size.width * 0.67;
-    const waveAmp = 6.5;
-    const steps = 48;
-    final path = Path()..moveTo(size.width, 0);
-    for (var i = 0; i <= steps; i++) {
-      final t = i / steps;
-      final y = size.height * t;
-      final x = baseX +
-          math.sin(t * math.pi * 3.0 + 0.5) * waveAmp +
-          (t * size.width * 0.04);
+    final path = Path();
+    for (var i = 0; i <= samples; i++) {
+      final theta = (i / samples) * math.pi * 2;
+      final r = baseR + lobeAmp * math.cos(lobes * theta);
+      final pt = Offset(
+        center.dx + r * math.cos(theta),
+        center.dy + r * math.sin(theta),
+      );
       if (i == 0) {
-        path.lineTo(x, 0);
+        path.moveTo(pt.dx, pt.dy);
       } else {
-        path.lineTo(x, y);
+        path.lineTo(pt.dx, pt.dy);
       }
     }
-    path
-      ..lineTo(size.width, size.height)
-      ..close();
+    path.close();
 
-    canvas.drawPath(path, paint);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
   }
 
   @override
-  bool shouldRepaint(_HeroWaveWashPainter oldDelegate) =>
+  bool shouldRepaint(_BackdropCookiePainter oldDelegate) =>
       oldDelegate.color != color;
 }
 
-/// Material 3 Expressive Connect Button:
-/// - Disconnected: inviting solid primary circle + rounded white Play (`▶`)
-/// - Connected: smoothly morphs into a 9-lobe scalloped Cookie/Sunny badge + white Pause (`||`)
-/// Uses a finite 380ms spring transition so widget tests settle cleanly without battery drain.
-class _ExpressiveConnectButton extends StatelessWidget {
-  const _ExpressiveConnectButton({
-    required this.isConnected,
-    required this.isBusy,
-    required this.onTap,
-  });
-
-  final bool isConnected;
-  final bool isBusy;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Semantics(
-      button: true,
-      label: isConnected ? '断开代理' : '启动代理',
-      child: GestureDetector(
-        onTap: isBusy ? null : onTap,
-        child: SizedBox(
-          width: 64,
-          height: 64,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: isConnected ? 1.0 : 0.0),
-            duration: const Duration(milliseconds: 380),
-            curve: Curves.easeOutBack,
-            builder: (context, morph, child) {
-              return CustomPaint(
-                painter: _ScallopedMorphPainter(
-                  color: scheme.primary,
-                  morph: morph,
-                  elevated: isConnected,
-                ),
-                child: child,
-              );
-            },
-            child: Center(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, anim) => ScaleTransition(
-                  scale: Tween<double>(begin: 0.72, end: 1.0).animate(anim),
-                  child: FadeTransition(opacity: anim, child: child),
-                ),
-                child: isBusy
-                    ? SizedBox(
-                        key: const ValueKey('busy'),
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: scheme.onPrimary,
-                        ),
-                      )
-                    : isConnected
-                        ? CustomPaint(
-                            key: const ValueKey('pause'),
-                            size: const Size(20, 20),
-                            painter: _RoundedPauseIconPainter(
-                              color: scheme.onPrimary,
-                            ),
-                          )
-                        : CustomPaint(
-                            key: const ValueKey('play'),
-                            size: const Size(22, 22),
-                            painter: _RoundedPlayIconPainter(
-                              color: scheme.onPrimary,
-                            ),
-                          ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
+/// Morphs a perfect Circle (`progress = 0`) into a sculpted 9-lobe M3 Expressive
+/// Cookie-9 (`progress = 1`), twisting a full 40° (`2π / 9`) with spring overshoot.
 class _ScallopedMorphPainter extends CustomPainter {
   const _ScallopedMorphPainter({
     required this.color,
-    required this.morph,
-    required this.elevated,
+    required this.progress,
   });
 
   final Color color;
-  final double morph;
-  final bool elevated;
+  final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = morph.clamp(0.0, 1.08);
+    final t = progress.clamp(0.0, 1.15);
+    final clamped = progress.clamp(0.0, 1.0);
     final center = Offset(size.width / 2, size.height / 2);
-    final maxR = size.shortestSide / 2 - 2.0;
-    final baseR = maxR * (1.0 - 0.062 * t);
-    final lobeAmp = maxR * 0.082 * t;
-    final rotation = t * (math.pi / 9);
+    final maxR = size.shortestSide / 2 - 2.5;
+    final baseR = maxR * (1.0 - 0.065 * t);
+    final lobeAmp = maxR * 0.095 * t;
+    final rotation = progress * (2 * math.pi / 9); // Full 40° petal pitch turn!
     const lobes = 9;
     const samples = 180;
 
@@ -710,108 +848,99 @@ class _ScallopedMorphPainter extends CustomPainter {
     }
     path.close();
 
-    // Soft primary ambient halo
+    // Soft primary ambient shadow (mirrors FlClash shadow offset (0, 6) & blur 14)
     final shadowPaint = Paint()
-      ..color = color.withValues(alpha: elevated ? 0.34 : 0.24)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, elevated ? 10.0 : 6.5);
+      ..color = color.withValues(alpha: 0.24 + 0.12 * clamped)
+      ..maskFilter = MaskFilter.blur(
+        BlurStyle.normal,
+        5.5 + 4.5 * clamped,
+      );
     canvas.save();
-    canvas.translate(0, elevated ? 3.0 : 2.5);
+    canvas.translate(0, 3.0 + 2.5 * clamped);
     canvas.drawPath(path, shadowPaint);
     canvas.restore();
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScallopedMorphPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.progress != progress;
+}
+
+/// Continuously morphs a rounded Play triangle (`progress = 0`) into two rounded
+/// vertical Pause bars (`progress = 1`) by splitting & straightening its two halves.
+class _MorphPlayPausePainter extends CustomPainter {
+  const _MorphPlayPausePainter({
+    required this.color,
+    required this.progress,
+  });
+
+  final Color color;
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress.clamp(0.0, 1.0);
+    final s = size.shortestSide / 24.0;
+
+    Offset lerpPt(Offset a, Offset b) =>
+        Offset((a.dx + (b.dx - a.dx) * t) * s, (a.dy + (b.dy - a.dy) * t) * s);
+
+    // Half 1: Play left trapezoid -> Pause left vertical pill
+    final l0 = lerpPt(const Offset(6.8, 4.8), const Offset(6.9, 5.6));
+    final l1 = lerpPt(const Offset(13.2, 8.4), const Offset(9.1, 5.6));
+    final l2 = lerpPt(const Offset(13.2, 15.6), const Offset(9.1, 18.4));
+    final l3 = lerpPt(const Offset(6.8, 19.2), const Offset(6.9, 18.4));
+
+    // Half 2: Play right tip -> Pause right vertical pill
+    final r0 = lerpPt(const Offset(12.8, 8.2), const Offset(14.9, 5.6));
+    final r1 = lerpPt(const Offset(19.4, 12.0), const Offset(17.1, 5.6));
+    final r2 = lerpPt(const Offset(19.4, 12.0), const Offset(17.1, 18.4));
+    final r3 = lerpPt(const Offset(12.8, 15.8), const Offset(14.9, 18.4));
+
+    final leftPath = Path()
+      ..moveTo(l0.dx, l0.dy)
+      ..lineTo(l1.dx, l1.dy)
+      ..lineTo(l2.dx, l2.dy)
+      ..lineTo(l3.dx, l3.dy)
+      ..close();
+
+    final rightPath = Path()
+      ..moveTo(r0.dx, r0.dy)
+      ..lineTo(r1.dx, r1.dy)
+      ..lineTo(r2.dx, r2.dy)
+      ..lineTo(r3.dx, r3.dy)
+      ..close();
 
     final fillPaint = Paint()
       ..color = color
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
-    canvas.drawPath(path, fillPaint);
-  }
-
-  @override
-  bool shouldRepaint(_ScallopedMorphPainter oldDelegate) =>
-      oldDelegate.color != color ||
-      oldDelegate.morph != morph ||
-      oldDelegate.elevated != elevated;
-}
-
-class _RoundedPlayIconPainter extends CustomPainter {
-  const _RoundedPlayIconPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
+    final roundStrokePaint = Paint()
       ..color = color
-      ..style = PaintingStyle.fill
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.1 * s
       ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
       ..isAntiAlias = true;
 
-    // Optically centered rounded triangle (matches Material 3 Expressive Play glyph)
-    final cx = size.width * 0.54;
-    final cy = size.height * 0.5;
-    final r = size.shortestSide * 0.40;
-    final p1 = Offset(cx - r * 0.78, cy - r * 0.88);
-    final p2 = Offset(cx + r * 0.96, cy);
-    final p3 = Offset(cx - r * 0.78, cy + r * 0.88);
-
-    const cr = 2.6;
-    Path buildRoundedTriangle(Offset a, Offset b, Offset c) {
-      Offset lerpEdge(Offset from, Offset to, double dist) {
-        final d = (to - from).distance;
-        return Offset.lerp(from, to, (dist / d).clamp(0.0, 0.45))!;
-      }
-
-      final path = Path()
-        ..moveTo(lerpEdge(a, b, cr).dx, lerpEdge(a, b, cr).dy)
-        ..lineTo(lerpEdge(b, a, cr).dx, lerpEdge(b, a, cr).dy)
-        ..quadraticBezierTo(b.dx, b.dy, lerpEdge(b, c, cr).dx, lerpEdge(b, c, cr).dy)
-        ..lineTo(lerpEdge(c, b, cr).dx, lerpEdge(c, b, cr).dy)
-        ..quadraticBezierTo(c.dx, c.dy, lerpEdge(c, a, cr).dx, lerpEdge(c, a, cr).dy)
-        ..lineTo(lerpEdge(a, c, cr).dx, lerpEdge(a, c, cr).dy)
-        ..quadraticBezierTo(a.dx, a.dy, lerpEdge(a, b, cr).dx, lerpEdge(a, b, cr).dy)
-        ..close();
-      return path;
-    }
-
-    canvas.drawPath(buildRoundedTriangle(p1, p2, p3), paint);
+    canvas
+      ..drawPath(leftPath, fillPaint)
+      ..drawPath(leftPath, roundStrokePaint)
+      ..drawPath(rightPath, fillPaint)
+      ..drawPath(rightPath, roundStrokePaint);
   }
 
   @override
-  bool shouldRepaint(_RoundedPlayIconPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-class _RoundedPauseIconPainter extends CustomPainter {
-  const _RoundedPauseIconPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    const barW = 4.4;
-    const barH = 15.6;
-    const gap = 4.8;
-    final top = (size.height - barH) / 2;
-    final left1 = (size.width - (barW * 2 + gap)) / 2;
-    final left2 = left1 + barW + gap;
-    const radius = Radius.circular(99);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(left1, top, barW, barH), radius),
-      paint,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(left2, top, barW, barH), radius),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RoundedPauseIconPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(_MorphPlayPausePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.progress != progress;
 }
 
 class _LatencyPill extends StatelessWidget {

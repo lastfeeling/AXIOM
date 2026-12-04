@@ -2698,6 +2698,22 @@ rules:
     expect(find.text('当前'), findsOneWidget);
     expect(find.text('最快 142ms'), findsOneWidget);
     expect(find.text('选最快 142ms'), findsNothing);
+
+    // Live morph transition: disconnected -> connecting -> connected -> disconnected settles cleanly
+    final notifier =
+        container.read(appStateProvider.notifier) as _CustomUiStateNotifier;
+    notifier.setConnectionStateForTest(VpnConnectionState.connecting);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(tester.takeException(), isNull);
+    notifier.setConnectionStateForTest(VpnConnectionState.connected);
+    await tester.pumpAndSettle();
+    expect(find.text('已连接'), findsOneWidget);
+    notifier.setConnectionStateForTest(VpnConnectionState.disconnected);
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pumpAndSettle();
+    expect(find.text('未连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -2711,6 +2727,10 @@ class _CustomUiStateNotifier extends AppStateNotifier {
 
   @override
   Future<void> initialize() async {}
+
+  void setConnectionStateForTest(VpnConnectionState next) {
+    state = state.copyWith(connectionState: next);
+  }
 }
 
 class _DeferredInitAppStateNotifier extends AppStateNotifier {
