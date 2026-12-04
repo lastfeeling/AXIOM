@@ -279,6 +279,23 @@ class WindowsDesktopBridge {
     }
   }
 
+  /// Opens native Windows file picker for `.yaml/.yml/.json/.txt/.conf` proxy profiles.
+  /// Returns `null` when cancelled.
+  static Future<({String name, String content})?> pickProfileFile() async {
+    if (!Platform.isWindows || !_nativeAvailable) return null;
+    try {
+      final res =
+          await _channel.invokeMethod<Map<Object?, Object?>>('pickProfileFile');
+      if (res == null) return null;
+      final content = res['content']?.toString();
+      if (content == null) return null;
+      final name = res['name']?.toString().trim() ?? 'profile.yaml';
+      return (name: name.isEmpty ? 'profile.yaml' : name, content: content);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> exitApp() async {
     if (!Platform.isWindows || !_nativeAvailable) {
       exit(0);

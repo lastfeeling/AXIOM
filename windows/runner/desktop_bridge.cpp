@@ -123,6 +123,18 @@ std::wstring WideFromUtf8(const std::string& utf8) {
   return out;
 }
 
+std::string Utf8FromWide(const std::wstring& wide) {
+  if (wide.empty()) return std::string();
+  int count = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(),
+                                  static_cast<int>(wide.size()), nullptr, 0,
+                                  nullptr, nullptr);
+  if (count <= 0) return std::string();
+  std::string out(static_cast<size_t>(count), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                      &out[0], count, nullptr, nullptr);
+  return out;
+}
+
 std::wstring ReadRegString(HKEY root,
                            const wchar_t* subkey,
                            const wchar_t* value_name,
@@ -196,6 +208,9 @@ DesktopBridge::DesktopBridge(HWND hwnd,
     ChangeWindowMessageFilterEx(hwnd_, kWmWakeExistingWindow, MSGFLT_ALLOW,
                                 nullptr);
     ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, 0x0049, MSGFLT_ALLOW, nullptr);
+    DragAcceptFiles(hwnd_, TRUE);
     if (wm_taskbar_created_ != 0) {
       ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
                                   nullptr);
@@ -216,6 +231,9 @@ DesktopBridge::~DesktopBridge() {
 }
 
 void DesktopBridge::ShutdownCleanup() {
+  if (hwnd_ != nullptr && IsWindow(hwnd_)) {
+    DragAcceptFiles(hwnd_, FALSE);
+  }
   if (hotkey_registered_ && hwnd_ != nullptr) {
     UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
     hotkey_registered_ = false;
@@ -488,6 +506,21 @@ void DesktopBridge::RegisterMethodChannel() {
           std::string content;
           if (ImportBackupFileNative(&content)) {
             result->Success(flutter::EncodableValue(content));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
+          return;
+        }
+
+        if (method == "pickProfileFile") {
+          std::string name;
+          std::string content;
+          if (PickProfileFileNative(&name, &content)) {
+            flutter::EncodableMap res;
+            res[flutter::EncodableValue("name")] = flutter::EncodableValue(name);
+            res[flutter::EncodableValue("content")] =
+                flutter::EncodableValue(content);
+            result->Success(flutter::EncodableValue(res));
           } else {
             result->Success(flutter::EncodableValue());
           }
@@ -804,6 +837,21 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
       RestoreMainWindow();
       *out_result = 0;
       return true;
+
+    case WM_DROPFILES: {
+      HDROP hdrop = reinterpret_cast<HDROP>(wparam);
+      if (hdrop != nullptr) {
+        wchar_t path_buf[MAX_PATH * 2] = {0};
+        if (DragQueryFileW(hdrop, 0, path_buf,
+                           static_cast<UINT>(MAX_PATH * 2)) > 0) {
+          RestoreMainWindow();
+          NotifyDartEvent("openLocalFile", Utf8FromWide(path_buf));
+        }
+        DragFinish(hdrop);
+      }
+      *out_result = 0;
+      return true;
+    }
 
     case WM_COPYDATA: {
       const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
@@ -1284,6 +1332,63 @@ bool DesktopBridge::ImportBackupFileNative(std::string* out_utf8_content) {
       static_cast<unsigned char>(buf[2]) == 0xBF) {
     buf.erase(0, 3);
   }
+  *out_utf8_content = std::move(buf);
+  return true;
+}
+
+bool DesktopBridge::PickProfileFileNative(std::string* out_name,
+                                          std::string* out_utf8_content) {
+  if (out_name == nullptr || out_utf8_content == nullptr) return false;
+  wchar_t file_buf[MAX_PATH * 2] = {0};
+
+  OPENFILENAMEW ofn{};
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = hwnd_;
+  ofn.lpstrFilter =
+      L"\u914D\u7F6E\u6587\u4EF6 (*.yaml;*.yml;*.json;*.txt;*.conf)\0"
+      L"*.yaml;*.yml;*.json;*.txt;*.conf\0"
+      L"YAML \u914D\u7F6E (*.yaml;*.yml)\0*.yaml;*.yml\0"
+      L"\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0\0";
+  ofn.lpstrFile = file_buf;
+  ofn.nMaxFile = static_cast<DWORD>(MAX_PATH * 2);
+  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+  if (!GetOpenFileNameW(&ofn)) {
+    return false;
+  }
+
+  HANDLE h = CreateFileW(file_buf, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 ||
+      size.QuadPart > 25LL * 1024 * 1024) {
+    CloseHandle(h);
+    return false;
+  }
+
+  std::string buf(static_cast<size_t>(size.QuadPart), '\0');
+  DWORD bytes_read = 0;
+  BOOL ok = buf.empty() ? TRUE
+                        : ReadFile(h, &buf[0], static_cast<DWORD>(buf.size()),
+                                   &bytes_read, nullptr);
+  CloseHandle(h);
+  if (!ok || bytes_read != buf.size()) {
+    return false;
+  }
+  if (buf.size() >= 3 && static_cast<unsigned char>(buf[0]) == 0xEF &&
+      static_cast<unsigned char>(buf[1]) == 0xBB &&
+      static_cast<unsigned char>(buf[2]) == 0xBF) {
+    buf.erase(0, 3);
+  }
+
+  std::wstring full_path(file_buf);
+  const size_t slash = full_path.find_last_of(L"\\/");
+  const std::wstring base_name =
+      slash == std::wstring::npos ? full_path : full_path.substr(slash + 1);
+  *out_name = Utf8FromWide(base_name);
   *out_utf8_content = std::move(buf);
   return true;
 }

@@ -68,8 +68,11 @@ class SubscriptionParser {
       }
     }
 
-    // 2. Try Clash / Mihomo YAML
-    if (content.contains('proxies:') || content.contains('proxy-groups:')) {
+    // 2. Try Clash / Mihomo YAML (handles `proxies:`, `proxy-groups:`, legacy `Proxy:` & spaces before `:`)
+    if (RegExp(
+      r'(?:^|\n)\s*(?:proxies|proxy-groups|proxy)\s*:',
+      caseSensitive: false,
+    ).hasMatch(content)) {
       try {
         final clash = ClashYamlParser.parse(content, groupId: groupId);
         if (clash != null &&

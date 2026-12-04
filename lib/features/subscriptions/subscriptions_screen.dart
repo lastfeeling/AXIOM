@@ -9,6 +9,7 @@ import '../../models/app_settings.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../../ui/local_profile_import.dart';
 import '../settings/settings_subscreens.dart';
 import 'subscription_subscreens.dart';
 
@@ -157,6 +158,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                         : () => _refreshAll(context),
                   ),
           IconButton(
+            tooltip: '导入本地文件',
+            icon: const Icon(Icons.upload_file_outlined),
+            onPressed: () => importLocalProfileWithDialog(context, ref),
+          ),
+          IconButton(
             tooltip: '新建分组',
             icon: const Icon(Icons.create_new_folder_outlined),
             onPressed: () => _showNewGroupTypeSheet(context),
@@ -291,6 +297,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
               SettingsSection(
                 children: [
                   SettingsNavRow(
+                    icon: Icons.upload_file_outlined,
+                    title: '导入本地文件',
+                    onTap: () => Navigator.pop(ctx, 'file'),
+                  ),
+                  SettingsNavRow(
                     icon: Icons.hub_rounded,
                     title: '新建聚合组',
                     onTap: () => Navigator.pop(ctx, 'agg'),
@@ -309,7 +320,9 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     );
 
     if (!context.mounted || choice == null) return;
-    if (choice == 'agg') {
+    if (choice == 'file') {
+      await importLocalProfileWithDialog(context, ref);
+    } else if (choice == 'agg') {
       await _showCreateAggregatedGroupDialog(context);
     } else if (choice == 'local') {
       await _showAddLocalGroupDialog(context);

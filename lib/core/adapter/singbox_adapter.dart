@@ -68,6 +68,23 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     }
   }
 
+  /// Opens Android SAF document picker (`*/*` so `.yaml`/`.yml` files stay selectable).
+  /// Returns `null` when cancelled.
+  static Future<({String name, String content})?> pickAndroidProfileFile() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _methodChannel
+          .invokeMethod<Map<Object?, Object?>>('pickProfileFile');
+      if (res == null) return null;
+      final content = res['content']?.toString();
+      if (content == null) return null;
+      final name = res['name']?.toString().trim() ?? 'profile.yaml';
+      return (name: name.isEmpty ? 'profile.yaml' : name, content: content);
+    } catch (_) {
+      return null;
+    }
+  }
+
   final String? desktopBinaryPath;
   final bool ephemeralInstance;
 

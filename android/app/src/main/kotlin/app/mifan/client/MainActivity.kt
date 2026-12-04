@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -59,6 +60,7 @@ class MainActivity : FlutterActivity() {
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 2402
         private const val EXPORT_BACKUP_REQUEST_CODE = 2403
         private const val IMPORT_BACKUP_REQUEST_CODE = 2404
+        private const val PICK_PROFILE_REQUEST_CODE = 2405
         private val SUPPORTED_DEEP_LINK_SCHEMES = setOf("clash", "clashmeta", "sing-box", "axiom")
     }
 
@@ -72,6 +74,7 @@ class MainActivity : FlutterActivity() {
     private var pendingExportContent: String? = null
     private var pendingExportResult: MethodChannel.Result? = null
     private var pendingImportResult: MethodChannel.Result? = null
+    private var pendingProfilePickResult: MethodChannel.Result? = null
 
     @Volatile
     private var ephemeralTestServer: CommandServer? = null
@@ -209,6 +212,16 @@ class MainActivity : FlutterActivity() {
                         }
                         @Suppress("DEPRECATION")
                         startActivityForResult(openIntent, IMPORT_BACKUP_REQUEST_CODE)
+                    }
+                    "pickProfileFile" -> {
+                        pendingProfilePickResult = result
+                        // Keep type = "*/*" WITHOUT EXTRA_MIME_TYPES so .yaml/.yml files are never grayed out
+                        val openIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(openIntent, PICK_PROFILE_REQUEST_CODE)
                     }
                     else -> result.notImplemented()
                 }
@@ -525,6 +538,57 @@ class MainActivity : FlutterActivity() {
                     null
                 }
                 mainHandler.post { res.success(text) }
+            }
+            return
+        }
+        if (requestCode == PICK_PROFILE_REQUEST_CODE) {
+            val res = pendingProfilePickResult
+            pendingProfilePickResult = null
+            if (res == null) return
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                res.success(null)
+                return
+            }
+            ioExecutor.execute {
+                val payload = try {
+                    var displayName = ""
+                    contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = cursor.getString(idx) ?: ""
+                        }
+                    }
+                    if (displayName.isBlank()) {
+                        displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "profile.yaml"
+                    }
+                    val maxBytes = 25 * 1024 * 1024
+                    val text = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16384)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) {
+                                throw IllegalStateException("配置文件超过 25 MB 限制")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                    }
+                    if (text != null) mapOf("name" to displayName, "content" to text) else null
+                } catch (_: Throwable) {
+                    null
+                }
+                mainHandler.post { res.success(payload) }
             }
         }
     }

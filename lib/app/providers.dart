@@ -901,6 +901,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
           await setTakeoverModeAndReconnectIfNeeded(mode);
         case 'deepLink':
           await handleIncomingDeepLink(ev.payload);
+        case 'openLocalFile':
+          await importLocalProfileFromPath(ev.payload);
         case 'requestExit':
           await exitWindowsAppCleanly();
       }
@@ -2282,6 +2284,205 @@ class AppStateNotifier extends Notifier<AppUiState> {
       importedFullProfile: false,
       error: null,
     );
+  }
+
+  /// Derives a clean default subscription group name from a local file name or path.
+  static String suggestGroupNameFromFileName(String? rawNameOrPath) {
+    final raw = (rawNameOrPath ?? '').trim();
+    if (raw.isEmpty) return '本地配置';
+    final base = raw.split(RegExp(r'[/\\]')).last.trim();
+    final stripped = base.replaceFirst(
+      RegExp(r'\.(?:yaml|yml|json|txt|conf)$', caseSensitive: false),
+      '',
+    );
+    final cleaned = stripped.trim();
+    return cleaned.isEmpty ? '本地配置' : cleaned;
+  }
+
+  /// Opens the native OS document picker on Android or Windows for local `.yaml`/`.yml`/`.json`/`.txt` files.
+  Future<({String name, String content})?> pickLocalProfileFile() async {
+    if (Platform.isWindows) {
+      return WindowsDesktopBridge.pickProfileFile();
+    }
+    if (Platform.isAndroid) {
+      return SingBoxCoreAdapter.pickAndroidProfileFile();
+    }
+    return null;
+  }
+
+  /// Parses raw local profile content off the UI thread so dialogs can preview format & node count before saving.
+  Future<ParsedImportResult> previewLocalProfileContent(String rawText) async {
+    final trimmed = rawText.replaceFirst('\uFEFF', '').trim();
+    if (trimmed.isEmpty) {
+      return const ParsedImportResult(
+        nodes: [],
+        rawFormat: RawProfileFormat.none,
+        isFullProfileCapable: false,
+      );
+    }
+    return trimmed.length > 16384
+        ? Isolate.run(
+            () => SubscriptionParser.parseContent(trimmed, groupId: '_preview'),
+          )
+        : SubscriptionParser.parseContent(trimmed, groupId: '_preview');
+  }
+
+  /// Imports a local Clash YAML / sing-box JSON / share-URI / Base64 file into a dedicated local [SubscriptionGroup].
+  /// Always preserves `rawFormat` and `rawContent` when full-profile capable so the user can switch
+  /// between 节点列表 and 完整配置 later without re-importing.
+  Future<
+      ({
+        int importedCount,
+        bool importedFullProfile,
+        String groupName,
+        String? error,
+      })> importLocalProfileContent({
+    required String content,
+    String? fileName,
+    String? customGroupName,
+    ProfileMode profileMode = ProfileMode.nodeList,
+  }) async {
+    final trimmed = content.replaceFirst('\uFEFF', '').trim();
+    final suggested = suggestGroupNameFromFileName(fileName);
+    final effectiveName =
+        (customGroupName != null && customGroupName.trim().isNotEmpty)
+            ? customGroupName.trim()
+            : suggested;
+    if (trimmed.isEmpty) {
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        groupName: effectiveName,
+        error: '文件内容为空',
+      );
+    }
+
+    final newGroupId = generateId('local');
+    final parsed = trimmed.length > 16384
+        ? await Isolate.run(
+            () => SubscriptionParser.parseContent(trimmed, groupId: newGroupId),
+          )
+        : SubscriptionParser.parseContent(trimmed, groupId: newGroupId);
+
+    if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        groupName: effectiveName,
+        error: '未能识别有效代理节点、Clash YAML 或 sing-box JSON',
+      );
+    }
+
+    final useFull = parsed.isFullProfileCapable &&
+        (profileMode == ProfileMode.fullProfile || parsed.nodes.isEmpty);
+    final newGroup = SubscriptionGroup(
+      id: newGroupId,
+      name: effectiveName,
+      profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
+      rawFormat: parsed.rawFormat,
+      rawContent: parsed.isFullProfileCapable ? parsed.rawContent : null,
+      lastUpdatedAt: DateTime.now(),
+      orderIndex: state.data.groups.length,
+    );
+    final groupNodes =
+        parsed.nodes.map((n) => n.copyWith(groupId: newGroupId)).toList();
+
+    final isRunning = state.connectionState == VpnConnectionState.connected;
+    var nextSettings = state.data.settings;
+    if (!isRunning) {
+      nextSettings = nextSettings.copyWith(
+        selectedGroupId: newGroupId,
+        selectedNodeId: groupNodes.isNotEmpty ? groupNodes.first.id : null,
+        clearSelectedNode: groupNodes.isEmpty,
+      );
+    }
+
+    await _persist(
+      state.data.copyWith(
+        groups: [...state.data.groups, newGroup],
+        nodes: [...state.data.nodes, ...groupNodes],
+        settings: nextSettings,
+      ),
+      immediate: true,
+    );
+
+    return (
+      importedCount: groupNodes.length,
+      importedFullProfile: useFull,
+      groupName: effectiveName,
+      error: null,
+    );
+  }
+
+  /// Imports a local file by filesystem path (used by Windows window drag-and-drop).
+  Future<
+      ({
+        int importedCount,
+        bool importedFullProfile,
+        String groupName,
+        String? error,
+      })> importLocalProfileFromPath(
+    String filePath, {
+    ProfileMode profileMode = ProfileMode.nodeList,
+  }) async {
+    final path = filePath.trim();
+    final suggested = suggestGroupNameFromFileName(path);
+    if (path.isEmpty) {
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        groupName: suggested,
+        error: '无效文件路径',
+      );
+    }
+    try {
+      final file = File(path);
+      if (!await file.exists()) {
+        const msg = '文件不存在';
+        state = state.copyWith(lastError: msg);
+        return (
+          importedCount: 0,
+          importedFullProfile: false,
+          groupName: suggested,
+          error: msg,
+        );
+      }
+      final len = await file.length();
+      if (len > 25 * 1024 * 1024) {
+        const msg = '配置文件超过 25 MB 上限';
+        state = state.copyWith(lastError: msg);
+        return (
+          importedCount: 0,
+          importedFullProfile: false,
+          groupName: suggested,
+          error: msg,
+        );
+      }
+      final raw = await file.readAsString();
+      final res = await importLocalProfileContent(
+        content: raw,
+        fileName: path,
+        profileMode: profileMode,
+      );
+      if (res.error != null) {
+        state = state.copyWith(lastError: '导入失败：${res.error}');
+      } else {
+        final modeTag = res.importedFullProfile ? '完整配置' : '${res.importedCount} 个节点';
+        state = state.copyWith(
+          lastNotice: '已导入「${res.groupName}」（$modeTag）',
+        );
+      }
+      return res;
+    } catch (e) {
+      final msg = '读取文件失败：$e';
+      state = state.copyWith(lastError: msg);
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        groupName: suggested,
+        error: msg,
+      );
+    }
   }
 
   Future<int> addAndFetchSubscription({

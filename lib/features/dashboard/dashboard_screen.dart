@@ -15,6 +15,7 @@ import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../../ui/local_profile_import.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../node_editor/node_editor_screen.dart';
 import '../node_editor/qr_share_sheet.dart';
@@ -270,6 +271,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             icon: const Icon(Icons.add_rounded),
             onSelected: (value) async {
               switch (value) {
+                case 'file':
+                  await importLocalProfileWithDialog(context, ref);
                 case 'clipboard':
                   await _importFromClipboard(context);
                 case 'qr':
@@ -293,6 +296,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             },
             itemBuilder: (_) => [
               const PopupMenuItem(
+                value: 'file',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.upload_file_outlined),
+                  title: Text('导入本地文件'),
+                ),
+              ),
+              const PopupMenuItem(
                 value: 'clipboard',
                 child: ListTile(
                   dense: true,
@@ -312,6 +324,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                 ),
               const PopupMenuItem(
+                value: 'paste_full',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.data_object_rounded),
+                  title: Text('粘贴配置文本'),
+                ),
+              ),
+              const PopupMenuItem(
                 value: 'manual',
                 child: ListTile(
                   dense: true,
@@ -321,21 +342,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 ),
               ),
               const PopupMenuItem(
-                value: 'paste_full',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.data_object_rounded),
-                  title: Text('导入 Clash / sing-box 配置'),
-                ),
-              ),
-              const PopupMenuItem(
                 value: 'chain',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.link_rounded),
-                  title: Text('新建链式代理节点'),
+                  title: Text('新建链式代理'),
                 ),
               ),
             ],
@@ -1205,6 +1217,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
           actions: [
+            TextButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx, false);
+                await importLocalProfileWithDialog(context, ref);
+              },
+              icon: const Icon(Icons.upload_file_outlined, size: 17),
+              label: const Text('选择文件'),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('取消'),

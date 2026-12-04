@@ -36,6 +36,7 @@ import 'package:mifan/models/telemetry.dart';
 import 'package:mifan/ui/icons/country_flag_icon.dart';
 import 'package:mifan/ui/icons/service_brand_icons.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
+import 'package:mifan/ui/local_profile_import.dart';
 
 const _sampleClashYaml = '''
 proxies:
@@ -2412,6 +2413,158 @@ rules:
     final batchRes = await notifier.refreshAllSubscriptions();
     expect(batchRes.failed, 2);
     expect(directHits, 0);
+  });
+
+  test(
+      'Local YAML/JSON/TXT file import from disk creates dedicated group & preserves full-profile switching',
+      () async {
+    expect(
+      AppStateNotifier.suggestGroupNameFromFileName(
+        r'C:\Users\me\airport_hk.yaml',
+      ),
+      'airport_hk',
+    );
+    expect(
+      AppStateNotifier.suggestGroupNameFromFileName(
+        '/sdcard/Download/nodes.yml',
+      ),
+      'nodes',
+    );
+    expect(AppStateNotifier.suggestGroupNameFromFileName(''), '本地配置');
+
+    final tempDir = await Directory.systemTemp.createTemp('axiom_local_yaml_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final repo = AppRepository(storageDir: tempDir);
+    final container = ProviderContainer(
+      overrides: [
+        preloadedBootstrapProvider.overrideWithValue(
+          PreloadedAppBootstrap(
+            repository: repo,
+            snapshot: AppDataSnapshot.initial(),
+          ),
+        ),
+        appStateProvider.overrideWith(_DeferredInitAppStateNotifier.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(appStateProvider);
+    final notifier = container.read(appStateProvider.notifier);
+
+    // Direct disk-path import (simulates Windows drag-and-drop)
+    final yamlFile =
+        File('${tempDir.path}${Platform.pathSeparator}my_clash.yaml');
+    await yamlFile.writeAsString(_sampleClashYaml, flush: true);
+    final dropRes = await notifier.importLocalProfileFromPath(yamlFile.path);
+    expect(dropRes.error, isNull);
+    expect(dropRes.groupName, 'my_clash');
+    expect(dropRes.importedCount, 2);
+    expect(dropRes.importedFullProfile, isFalse);
+
+    final importedGrp = container
+        .read(appStateProvider)
+        .data
+        .groups
+        .firstWhere((g) => g.name == 'my_clash');
+    expect(importedGrp.rawFormat, RawProfileFormat.clashYaml);
+    expect(importedGrp.rawContent, isNotNull);
+    expect(container.read(appStateProvider).lastNotice, contains('my_clash'));
+  });
+
+  testWidgets(
+      'Local profile import dialog & Dashboard/Subscriptions entry points work cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(
+          () => _CustomUiStateNotifier(
+            AppUiState(
+              data: AppDataSnapshot.initial(),
+              initialized: true,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 1. Confirmation dialog flow: import Clash YAML as 完整配置
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: Scaffold(
+            body: Consumer(
+              builder: (ctx, ref, _) => Center(
+                child: FilledButton(
+                  onPressed: () => confirmAndImportLocalProfile(
+                    ctx,
+                    ref,
+                    fileName: 'office_rules.yaml',
+                    content: _sampleClashYaml,
+                  ),
+                  child: const Text('OPEN_IMPORT'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OPEN_IMPORT'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入本地文件'), findsOneWidget);
+    expect(find.text('office_rules.yaml'), findsOneWidget);
+    expect(find.text('Clash YAML · 2 个节点'), findsOneWidget);
+    expect(find.text('节点列表'), findsOneWidget);
+    expect(find.text('完整配置'), findsOneWidget);
+
+    await tester.tap(find.text('完整配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+
+    final officeGrp = container
+        .read(appStateProvider)
+        .data
+        .groups
+        .firstWhere((g) => g.name == 'office_rules');
+    expect(officeGrp.isFullProfile, isTrue);
+    expect(officeGrp.rawFormat, RawProfileFormat.clashYaml);
+
+    // 2. Subscriptions AppBar & Dashboard '+' menu both expose 导入本地文件
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        key: const ValueKey('subscriptions-entry-test'),
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const SubscriptionsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('导入本地文件'), findsOneWidget);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        key: const ValueKey('dashboard-entry-test'),
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: const AppSettings()),
+          home: const DashboardScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('导入或新建'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入本地文件'), findsOneWidget);
   });
 }
 

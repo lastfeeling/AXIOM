@@ -23,11 +23,12 @@ class ClashYamlParser {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) return null;
 
-    final rawProxies = doc['proxies'];
-    final hasGroups = doc['proxy-groups'] is YamlList &&
-        (doc['proxy-groups'] as YamlList).isNotEmpty;
-    final hasRules =
-        doc['rules'] is YamlList && (doc['rules'] as YamlList).isNotEmpty;
+    final rawProxies = doc['proxies'] ?? doc['Proxies'] ?? doc['Proxy'];
+    final rawGroups =
+        doc['proxy-groups'] ?? doc['Proxy Group'] ?? doc['proxy_groups'];
+    final rawRules = doc['rules'] ?? doc['Rule'];
+    final hasGroups = rawGroups is YamlList && rawGroups.isNotEmpty;
+    final hasRules = rawRules is YamlList && rawRules.isNotEmpty;
 
     if (rawProxies is! YamlList) {
       if (hasGroups || hasRules) {

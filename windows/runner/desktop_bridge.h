@@ -92,6 +92,8 @@ class DesktopBridge {
   bool ExportBackupFileNative(const std::wstring& suggested_name,
                               const std::string& utf8_content);
   bool ImportBackupFileNative(std::string* out_utf8_content);
+  bool PickProfileFileNative(std::string* out_name,
+                             std::string* out_utf8_content);
 
   // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
   bool StartHiddenProcess(const std::wstring& exe_path,
