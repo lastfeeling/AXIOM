@@ -940,7 +940,7 @@ class _DockedNavItem extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.clip,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 11.0,
                 height: 1.15,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: ink,
@@ -982,7 +982,7 @@ class _NavTabLabel extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.clip,
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: 11.0,
               height: 1.15,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               color: color,

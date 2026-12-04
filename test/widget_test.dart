@@ -1920,19 +1920,17 @@ rules:
       NodeSelectionMode.manual,
     );
 
-    // 3. Regional list collapses into sleek country directory & expands cleanly
+    // 3. Unified regional card collapses/expands per-region cleanly & shows `当前` badge + `选最快` pill
     expect(find.text('高速 02'), findsOneWidget);
-    await tester.tap(find.byTooltip('收起节点列表'));
+    expect(find.byTooltip('节点排序'), findsOneWidget);
+    expect(find.text('延迟 ↑'), findsNothing);
+    await tester.tap(find.text('新加坡'));
     await tester.pumpAndSettle();
-    expect(
-      container.read(appStateProvider).data.settings.dashboardNodesCollapsed,
-      isTrue,
-    );
-    // Country directory headers remain visible while inner node tiles collapse!
+    // Region collapses cleanly while showing concise `当前` indicator if active
     expect(find.text('新加坡'), findsOneWidget);
     expect(find.text('高速 02'), findsNothing);
 
-    await tester.tap(find.byTooltip('展开节点列表'));
+    await tester.tap(find.text('新加坡'));
     await tester.pumpAndSettle();
     expect(find.text('高速 02'), findsOneWidget);
 
@@ -2062,6 +2060,30 @@ rules:
       port: 12345,
     );
     expect(NodeDisplayCleaner.clean(jmsNode).fullCleanTitle, 'JMS c65s4');
+
+    // Long bracketed names strip decorative brackets while keeping inner content
+    const bracketNode = ProxyNode(
+      id: 'hk_brk',
+      groupId: 'g1',
+      name: '【ipv6-香港A-移动联通专用01】',
+      protocol: ProxyProtocol.hysteria2,
+      server: 'hk.example.com',
+      port: 443,
+    );
+    expect(
+      NodeDisplayCleaner.clean(bracketNode).fullCleanTitle,
+      'ipv6-香港A-移动联通专用 01',
+    );
+
+    // Fallback bucket is named `全部节点` when it is the only bucket, and `其他节点` when alongside country buckets
+    final singleBuckets = NodeDisplayCleaner.groupByRegion(const [jmsNode]);
+    expect(singleBuckets.single.regionName, '全部节点');
+    final mixedBuckets =
+        NodeDisplayCleaner.groupByRegion(const [rawAirportNode, jmsNode]);
+    expect(
+      mixedBuckets.firstWhere((b) => b.countryCode.isEmpty).regionName,
+      '其他节点',
+    );
   });
 
   testWidgets(
@@ -2565,6 +2587,117 @@ rules:
     await tester.tap(find.byTooltip('导入或新建'));
     await tester.pumpAndSettle();
     expect(find.text('导入本地文件'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Dashboard expressive connect morph, 4-tier WCAG latency colors, 未测/超时, and expanded 选最快 pill',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const grp = SubscriptionGroup(id: 'g_opt', name: 'TigerCloud', url: 'https://t.example');
+    const nodes = [
+      ProxyNode(
+        id: 'hk1',
+        groupId: 'g_opt',
+        name: '【ipv6-香港A-移动联通专用01】',
+        protocol: ProxyProtocol.hysteria2,
+        server: 'hk1.example.com',
+        port: 443,
+        latencyMs: 605,
+      ),
+      ProxyNode(
+        id: 'hk2',
+        groupId: 'g_opt',
+        name: '香港专线 02',
+        protocol: ProxyProtocol.vless,
+        server: 'hk2.example.com',
+        port: 443,
+        latencyMs: 142,
+      ),
+      ProxyNode(
+        id: 'hk3',
+        groupId: 'g_opt',
+        name: '香港备用 03',
+        protocol: ProxyProtocol.trojan,
+        server: 'hk3.example.com',
+        port: 443,
+      ),
+      ProxyNode(
+        id: 'hk4',
+        groupId: 'g_opt',
+        name: '香港测试 04',
+        protocol: ProxyProtocol.shadowsocks,
+        server: 'hk4.example.com',
+        port: 443,
+        latencyMs: -1,
+      ),
+    ];
+
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [grp],
+      nodes: nodes,
+      settings: const AppSettings(selectedGroupId: 'g_opt', selectedNodeId: 'hk1'),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(
+          () => _CustomUiStateNotifier(AppUiState(data: snap, initialized: true)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    late Color fastColor;
+    late Color midColor;
+    late Color slowColor;
+    late Color timeoutColor;
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        key: const ValueKey('dashboard-opt-test'),
+        container: container,
+        child: MaterialApp(
+          theme: MifanTheme.light(settings: snap.settings),
+          home: Builder(
+            builder: (ctx) {
+              fastColor = MifanTheme.latencyColor(142, ctx);
+              midColor = MifanTheme.latencyColor(512, ctx);
+              slowColor = MifanTheme.latencyColor(605, ctx);
+              timeoutColor = MifanTheme.latencyColor(-1, ctx);
+              return const DashboardScreen();
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 4-tier WCAG AA latency colors distinguish 605ms slow from timeout red
+    expect(fastColor, const Color(0xFF15803D));
+    expect(midColor, const Color(0xFFB45309));
+    expect(slowColor, const Color(0xFFC2410C));
+    expect(timeoutColor, const Color(0xFFDC2626));
+
+    // Hero idle prompt, stripped 【】 title, 未测 & 超时 labels, and expanded 选最快 button
+    expect(find.text('点击右侧按钮连接'), findsOneWidget);
+    expect(find.text('ipv6-香港A-移动联通专用 01'), findsAtLeastNWidgets(1));
+    expect(find.text('未测'), findsOneWidget);
+    expect(find.text('超时'), findsOneWidget);
+    expect(find.text('选最快 142ms'), findsOneWidget);
+
+    // Tapping 选最快 switches active node to hk2 (142ms)
+    await tester.tap(find.text('选最快 142ms'));
+    await tester.pumpAndSettle();
+    expect(container.read(appStateProvider).data.settings.selectedNodeId, 'hk2');
+
+    // Collapsing HK reveals concise 2-char `当前` badge and static `最快 142ms`
+    await tester.tap(find.text('香港'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前'), findsOneWidget);
+    expect(find.text('最快 142ms'), findsOneWidget);
+    expect(find.text('选最快 142ms'), findsNothing);
   });
 }
 

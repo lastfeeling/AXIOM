@@ -163,11 +163,11 @@ class MifanTheme {
         tintStrength: 0.08,
       );
       surfaceHigh = surfaceWithTone(
-        neutral: const Color(0xFF1E212B),
+        neutral: const Color(0xFF222633),
         tintStrength: 0.10,
       );
       surfaceHighest = surfaceWithTone(
-        neutral: const Color(0xFF292D3A),
+        neutral: const Color(0xFF2E3344),
         tintStrength: 0.11,
       );
       surfaceBright = surfaceHighest;
@@ -515,19 +515,23 @@ class MifanTheme {
     );
   }
 
-  /// Fixed semantic delay colors (never harmonized with seed so rose/orange themes don't confuse status).
+  /// Fixed 4-tier semantic delay colors calibrated to WCAG AA (>= 4.5:1 on light surfaces).
+  /// Distinguishes slow-but-usable (600-1199ms warm orange-red) from timeout / very slow (>= 1200ms red).
   static Color latencyColor(int? ms, BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     if (ms == null) return Theme.of(context).colorScheme.onSurfaceVariant;
     if (ms < 0) {
-      return isDark ? const Color(0xFFFF6B6B) : const Color(0xFFDC2626);
+      return isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
     }
     if (ms < 250) {
-      return isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A);
+      return isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
     }
     if (ms < 600) {
-      return isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+      return isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
     }
-    return isDark ? const Color(0xFFFF6B6B) : const Color(0xFFDC2626);
+    if (ms < 1200) {
+      return isDark ? const Color(0xFFFB923C) : const Color(0xFFC2410C);
+    }
+    return isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
   }
 }

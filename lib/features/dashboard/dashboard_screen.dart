@@ -33,23 +33,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   String _searchQuery = '';
   bool _searching = false;
   String? _syncedGroupId;
-  bool? _syncedGlobalCollapsed;
   final Set<String> _expandedRegions = <String>{};
 
   void _syncRegionalExpansion({
     required String groupId,
-    required bool globalCollapsed,
     required List<RegionalNodeBucket> buckets,
     required int totalNodeCount,
   }) {
-    if (_syncedGroupId == groupId &&
-        _syncedGlobalCollapsed == globalCollapsed) {
-      return;
-    }
+    if (_syncedGroupId == groupId) return;
     _syncedGroupId = groupId;
-    _syncedGlobalCollapsed = globalCollapsed;
     _expandedRegions.clear();
-    if (!globalCollapsed && buckets.isNotEmpty) {
+    if (buckets.isNotEmpty) {
       if (buckets.length == 1 || totalNodeCount <= 8) {
         for (final b in buckets) {
           _expandedRegions.add(b.key);
@@ -57,37 +51,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       } else {
         _expandedRegions.add(buckets.first.key);
       }
-    }
-  }
-
-  Future<void> _handleGlobalCollapseToggle(
-    AppUiState ui,
-    AppStateNotifier notifier,
-    List<RegionalNodeBucket> buckets,
-    int totalNodeCount,
-  ) async {
-    if (ui.activeGroup.isFullProfile) {
-      await notifier.toggleDashboardNodesCollapsed();
-      return;
-    }
-    final shouldCollapseAll = _expandedRegions.isNotEmpty;
-    setState(() {
-      _expandedRegions.clear();
-      if (!shouldCollapseAll && buckets.isNotEmpty) {
-        if (buckets.length == 1 || totalNodeCount <= 8) {
-          for (final b in buckets) {
-            _expandedRegions.add(b.key);
-          }
-        } else {
-          _expandedRegions.add(buckets.first.key);
-        }
-      }
-      _syncedGlobalCollapsed = shouldCollapseAll;
-    });
-    if (ui.data.settings.dashboardNodesCollapsed != shouldCollapseAll) {
-      await notifier.updateSettings(
-        ui.data.settings.copyWith(dashboardNodesCollapsed: shouldCollapseAll),
-      );
     }
   }
 
@@ -128,7 +91,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (!group.isFullProfile) {
       _syncRegionalExpansion(
         groupId: group.id,
-        globalCollapsed: ui.data.settings.dashboardNodesCollapsed,
         buckets: regionBuckets,
         totalNodeCount: groupNodes.length,
       );
@@ -138,9 +100,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       group,
       ui.allPreviewNodesForGroup(group.id),
     );
-    final isEffectivelyCollapsed = group.isFullProfile
-        ? ui.data.settings.dashboardNodesCollapsed
-        : (_expandedRegions.isEmpty && regionBuckets.isNotEmpty);
+    final trafficInfo = group.aggregatedTrafficInfo ?? group.trafficInfo;
+    final quotaRatio = (trafficInfo != null && trafficInfo.totalBytes > 0)
+        ? trafficInfo.usageRatio
+        : null;
+    final hasAnyLatency = groupNodes.any(
+      (n) => (n.latencyMs ?? n.tcpPingMs ?? 0) > 0,
+    );
+    final showRegionalInsideShell =
+        !(_searching && q.isNotEmpty) &&
+        !group.isFullProfile &&
+        groupNodes.isNotEmpty;
+    final showSrc = ui.data.settings.showNodeSource && group.isAggregated;
+    final sourceNamesById = showSrc
+        ? {for (final s in group.sources) s.id: s.name}
+        : const <String, String>{};
 
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final hPad = isWide ? 24.0 : 16.0;
@@ -231,7 +205,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.bolt_rounded),
+                : const Icon(Icons.speed_rounded),
             onSelected: (value) async {
               switch (value) {
                 case 'urltest':
@@ -251,8 +225,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.bolt_rounded),
-                  title: Text('真连接测速 (HTTP 204)'),
+                  leading: Icon(Icons.bolt_outlined),
+                  title: Text('真连接测速'),
                 ),
               ),
               PopupMenuItem(
@@ -261,7 +235,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.network_ping_rounded),
-                  title: Text('TCP 握手测速'),
+                  title: Text('TCP 测速'),
                 ),
               ),
             ],
@@ -357,10 +331,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       ),
       body: CustomScrollView(
         slivers: [
-          // 1. Clean Hero Connection Card + Exit IP Strip
+          // 1. Expressive Hero Connection Card + Exit IP Strip
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 10),
+              padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 8),
               child: HeroConnectionCard(
                 ui: ui,
                 liquidGlass: liquidGlass,
@@ -368,44 +342,75 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
           ),
 
-          // 2. Routing Preset & Selection Mode Controls (Node List mode)
+          // 2. Compact Single-Row Routing Preset Bar (Node List mode)
           if (!group.isFullProfile)
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 10),
-                child: DashboardModeControlCard(
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+                child: DashboardRoutingModeBar(
                   routingPreset: ui.data.routing.preset,
-                  selectionMode: ui.effectiveNodeSelectionMode,
                   onRoutingPresetChanged: notifier.setRoutingPreset,
-                  onSelectionModeChanged: notifier.setNodeSelectionMode,
                 ),
               ),
             ),
 
-          // 3. Multi-Subscription Group Picker Bar + Package Summary + Sort + Collapse Toggle
+          // 3. Unified Node Shell Card (Group Picker + Quota + Strategy + Merged Regions)
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
-              child: GroupPickerBar(
+              padding: EdgeInsets.fromLTRB(
+                hPad,
+                0,
+                hPad,
+                showRegionalInsideShell ? 0 : 10,
+              ),
+              child: UnifiedNodeShellCard(
                 activeGroup: group,
                 nodeCount: groupNodes.length,
                 groupCount: visibleGroups.length,
-                collapsed: isEffectivelyCollapsed && !(_searching && q.isNotEmpty),
+                hasAnyLatency: hasAnyLatency,
+                isTestingLatency: ui.isTestingLatency,
                 packageSummary: packageSummary,
+                quotaRatio: quotaRatio,
+                showStrategyStrip: !group.isFullProfile,
+                selectionMode: ui.effectiveNodeSelectionMode,
+                onSelectionModeChanged: notifier.setNodeSelectionMode,
                 onOpenPicker: () => _openGroupPicker(context, ui, notifier),
                 onSortSelected: (mode) =>
                     notifier.setGroupSortMode(group.id, mode),
-                onToggleCollapse: () => _handleGlobalCollapseToggle(
-                  ui,
-                  notifier,
-                  regionBuckets,
-                  groupNodes.length,
-                ),
+                onQuickSpeedTest: () => notifier.runTcpPingForActiveGroup(),
+                buckets: showRegionalInsideShell ? regionBuckets : const [],
+                expandedRegions: _expandedRegions,
+                selectedNodeId: selectedId,
+                testingNodeIds: ui.testingNodeIds,
+                sourceNamesById: sourceNamesById,
+                nodeListLayout: ui.data.settings.nodeListLayout,
+                onToggleRegion: (regionKey) {
+                  setState(() {
+                    if (_expandedRegions.contains(regionKey)) {
+                      _expandedRegions.remove(regionKey);
+                    } else {
+                      _expandedRegions.add(regionKey);
+                    }
+                  });
+                },
+                onSelectNode: (node) => notifier.selectNode(node.id),
+                onPickFastestNode: (node) async {
+                  await notifier.selectNode(node.id);
+                  if (context.mounted) {
+                    final cleanName =
+                        NodeDisplayCleaner.clean(node).fullCleanTitle;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已切换最快：$cleanName')),
+                    );
+                  }
+                },
+                onNodeContextMenu: (pos, node) =>
+                    _showNodeContextMenu(context, pos, node),
               ),
             ),
           ),
 
-          // 4. Main Body: Search Results / Full Profile Groups / Plan B Regional Collapsible List
+          // 4. Fallback Body: Search Results / Full Profile Policy Groups / Empty State
           if (_searching && q.isNotEmpty)
             _buildUnifiedNodeGridSliver(
               context: context,
@@ -417,16 +422,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               isWide: isWide,
             )
           else if (group.isFullProfile) ...[
-            if (!ui.data.settings.dashboardNodesCollapsed)
-              ..._buildFullProfilePolicySlivers(
-                context: context,
-                ui: ui,
-                notifier: notifier,
-                group: group,
-                liquidGlass: liquidGlass,
-                hPad: hPad,
-                isWide: isWide,
-              ),
+            ..._buildFullProfilePolicySlivers(
+              context: context,
+              ui: ui,
+              notifier: notifier,
+              group: group,
+              liquidGlass: liquidGlass,
+              hPad: hPad,
+              isWide: isWide,
+            ),
           ] else if (groupNodes.isEmpty)
             _buildUnifiedNodeGridSliver(
               context: context,
@@ -436,66 +440,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               includeAutoFastest: false,
               hPad: hPad,
               isWide: isWide,
-            )
-          else
-            _buildRegionalNodeSliverList(
-              context: context,
-              ui: ui,
-              notifier: notifier,
-              buckets: regionBuckets,
-              selectedNodeId: selectedId,
-              hPad: hPad,
             ),
 
-          SliverToBoxAdapter(child: SizedBox(height: isWide ? 28 : 112)),
+          SliverToBoxAdapter(child: SizedBox(height: isWide ? 28 : 104)),
         ],
-      ),
-    );
-  }
-
-  Widget _buildRegionalNodeSliverList({
-    required BuildContext context,
-    required AppUiState ui,
-    required AppStateNotifier notifier,
-    required List<RegionalNodeBucket> buckets,
-    required String? selectedNodeId,
-    required double hPad,
-  }) {
-    final activeGroup = ui.activeGroup;
-    final showSrc = ui.data.settings.showNodeSource && activeGroup.isAggregated;
-    final sourceNamesById = showSrc
-        ? {for (final s in activeGroup.sources) s.id: s.name}
-        : const <String, String>{};
-
-    return SliverPadding(
-      padding: EdgeInsets.symmetric(horizontal: hPad),
-      sliver: SliverList.separated(
-        itemCount: buckets.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (context, idx) {
-          final bucket = buckets[idx];
-          final isExpanded = _expandedRegions.contains(bucket.key);
-          return RegionalNodeSectionCard(
-            bucket: bucket,
-            expanded: isExpanded,
-            selectedNodeId: selectedNodeId,
-            testingNodeIds: ui.testingNodeIds,
-            sourceNamesById: sourceNamesById,
-            nodeListLayout: ui.data.settings.nodeListLayout,
-            onToggleExpand: () {
-              setState(() {
-                if (isExpanded) {
-                  _expandedRegions.remove(bucket.key);
-                } else {
-                  _expandedRegions.add(bucket.key);
-                }
-              });
-            },
-            onSelectNode: (node) => notifier.selectNode(node.id),
-            onNodeContextMenu: (pos, node) =>
-                _showNodeContextMenu(context, pos, node),
-          );
-        },
       ),
     );
   }
@@ -580,7 +528,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
             return LiquidGlassCard(
               liquidGlass: liquidGlass,
-              borderRadius: 18,
+              borderRadius: 20,
               child: Theme(
                 data: Theme.of(context).copyWith(
                   dividerColor: Colors.transparent,
@@ -653,75 +601,108 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               ? 1
                               : (maxW >= 860 ? 4 : (maxW >= 560 ? 3 : 2));
                           const gap = 8.0;
-                          final tileWidth =
-                              ((maxW - gap * (cols - 1)) / cols)
-                                  .floorToDouble()
-                                  .clamp(110.0, maxW);
 
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: [
-                              for (final member in orderedMembers)
-                                Builder(
-                                  builder: (context) {
-                                    final memberNode = nodeByName[member];
-                                    final isTestingMember = memberNode !=
-                                            null &&
-                                        ui.testingNodeIds
-                                            .contains(memberNode.id);
-                                    final memberDelay =
-                                        latencyByNodeName[member];
+                          Widget buildMemberTile(String member) {
+                            final memberNode = nodeByName[member];
+                            final isTestingMember = memberNode != null &&
+                                ui.testingNodeIds.contains(memberNode.id);
+                            final memberDelay = latencyByNodeName[member];
 
-                                    final tile = UnifiedNodeGridTile(
-                                      width: tileWidth,
-                                      label: member,
-                                      customSubLabel: (isSpacious &&
-                                              memberNode != null)
-                                          ? memberNode.protocol.displayName
-                                          : null,
-                                      memberNode: memberNode,
-                                      isPolicyGroup:
-                                          groupNameSet.contains(member),
-                                      selected: currentSelected == member,
-                                      isTesting: isTestingMember,
-                                      delayMs: memberDelay,
-                                      nestedInCard: true,
-                                      spacious: isSpacious,
-                                      onTap: pg.isSelectable
-                                          ? () {
-                                              HapticFeedback.selectionClick();
-                                              notifier.selectClashGroupProxy(
-                                                pg.name,
-                                                member,
-                                              );
-                                            }
-                                          : null,
-                                    );
+                            final tile = UnifiedNodeGridTile(
+                              label: member,
+                              customSubLabel:
+                                  (isSpacious && memberNode != null)
+                                      ? memberNode.protocol.displayName
+                                      : null,
+                              memberNode: memberNode,
+                              isPolicyGroup: groupNameSet.contains(member),
+                              selected: currentSelected == member,
+                              isTesting: isTestingMember,
+                              delayMs: memberDelay,
+                              nestedInCard: true,
+                              spacious: isSpacious,
+                              onTap: pg.isSelectable
+                                  ? () {
+                                      HapticFeedback.selectionClick();
+                                      notifier.selectClashGroupProxy(
+                                        pg.name,
+                                        member,
+                                      );
+                                    }
+                                  : null,
+                            );
 
-                                    if (memberNode == null) return tile;
-                                    return GestureDetector(
-                                      onSecondaryTapUp: (d) =>
-                                          _showNodeContextMenu(
-                                        context,
-                                        d.globalPosition,
-                                        memberNode,
-                                        fullProfileGroupName: pg.name,
-                                      ),
-                                      onLongPressStart: (d) {
-                                        HapticFeedback.mediumImpact();
-                                        _showNodeContextMenu(
-                                          context,
-                                          d.globalPosition,
-                                          memberNode,
-                                          fullProfileGroupName: pg.name,
-                                        );
-                                      },
-                                      child: tile,
-                                    );
-                                  },
+                            if (memberNode == null) return tile;
+                            return GestureDetector(
+                              onSecondaryTapUp: (d) => _showNodeContextMenu(
+                                context,
+                                d.globalPosition,
+                                memberNode,
+                                fullProfileGroupName: pg.name,
+                              ),
+                              onLongPressStart: (d) {
+                                HapticFeedback.mediumImpact();
+                                _showNodeContextMenu(
+                                  context,
+                                  d.globalPosition,
+                                  memberNode,
+                                  fullProfileGroupName: pg.name,
+                                );
+                              },
+                              child: tile,
+                            );
+                          }
+
+                          if (cols == 1) {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0;
+                                    i < orderedMembers.length;
+                                    i++) ...[
+                                  if (i > 0) const SizedBox(height: gap),
+                                  buildMemberTile(orderedMembers[i]),
+                                ],
+                              ],
+                            );
+                          }
+
+                          final rows = <Widget>[];
+                          for (var start = 0;
+                              start < orderedMembers.length;
+                              start += cols) {
+                            if (rows.isNotEmpty) {
+                              rows.add(const SizedBox(height: gap));
+                            }
+                            final rowChildren = <Widget>[];
+                            for (var col = 0; col < cols; col++) {
+                              if (col > 0) {
+                                rowChildren.add(const SizedBox(width: gap));
+                              }
+                              final idx = start + col;
+                              if (idx < orderedMembers.length) {
+                                rowChildren.add(
+                                  Expanded(
+                                    child: buildMemberTile(orderedMembers[idx]),
+                                  ),
+                                );
+                              } else {
+                                rowChildren
+                                    .add(const Expanded(child: SizedBox.shrink()));
+                              }
+                            }
+                            rows.add(
+                              IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: rowChildren,
                                 ),
-                            ],
+                              ),
+                            );
+                          }
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: rows,
                           );
                         },
                       ),
@@ -838,7 +819,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               isTesting: ui.testingNodeIds.contains(node.id),
               delayMs: delay,
               nestedInCard: false,
-              showProtocolIcon: true,
               spacious: true,
               onTap: () {
                 HapticFeedback.selectionClick();
@@ -871,7 +851,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       sliver: SliverGrid.builder(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: cols,
-          mainAxisExtent: 58,
+          mainAxisExtent: 64,
           crossAxisSpacing: 8,
           mainAxisSpacing: 8,
         ),
@@ -906,7 +886,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             isTesting: ui.testingNodeIds.contains(node.id),
             delayMs: delay,
             nestedInCard: false,
-            showProtocolIcon: true,
             onTap: () {
               HapticFeedback.selectionClick();
               notifier.selectNode(node.id);

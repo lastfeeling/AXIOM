@@ -54,19 +54,21 @@ class CleanedNodeDisplay {
       };
 }
 
-/// A regional bucket of nodes for Plan B collapsible region cards.
+/// A regional bucket of nodes for unified collapsible region rows.
 class RegionalNodeBucket {
   const RegionalNodeBucket({
     required this.countryCode,
     required this.regionName,
     required this.items,
     this.fastestLatencyMs,
+    this.fastestNode,
   });
 
   final String countryCode;
   final String regionName;
   final List<CleanedNodeDisplay> items;
   final int? fastestLatencyMs;
+  final ProxyNode? fastestNode;
 
   String get key => countryCode.isNotEmpty ? countryCode : 'OTHER';
 }
@@ -341,7 +343,7 @@ class NodeDisplayCleaner {
     var primary = segments.isNotEmpty ? segments.first : noEmoji;
     final extraRaw = segments.length > 1 ? segments.sublist(1) : <String>[];
 
-    // Also pull trailing bracket tags like `[0.1x]` or `[IEPL]` out of primary if primary is long
+    // Also pull short bracket tags like `[0.1x]` or `[IEPL]` out of primary
     primary = primary.replaceAllMapped(
       RegExp(r'\s*[\[【(（]([^\]】)）]{1,8})[\]】)）]'),
       (m) {
@@ -352,6 +354,13 @@ class NodeDisplayCleaner {
         return '';
       },
     ).trim();
+
+    // Strip decorative outer bracket characters from longer names while preserving content
+    // e.g. `【ipv6-香港A-移动联通专用01】` -> `ipv6-香港A-移动联通专用01`
+    primary = primary
+        .replaceAll(RegExp(r'[【】\[\]]+'), ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
 
     // Simplify verbose JustMySocks hostnames (`JMS-1373838@c65s4.domain:port` -> `JMS c65s4`)
     final jmsMatch = _jmsNodeRegex.firstMatch(primary);
@@ -425,23 +434,29 @@ class NodeDisplayCleaner {
     }
 
     final buckets = <RegionalNodeBucket>[];
+    final singleFallbackOnly = order.length == 1 && order.first == 'OTHER';
     for (final key in order) {
       final list = map[key]!;
       int? fastest;
+      ProxyNode? fastestNode;
       for (final item in list) {
         final d = item.node.latencyMs ?? item.node.tcpPingMs;
         if (d != null && d > 0 && (fastest == null || d < fastest)) {
           fastest = d;
+          fastestNode = item.node;
         }
       }
       final code = key == 'OTHER' ? '' : key;
-      final name = code.isEmpty ? '其他节点' : (_regionNames[code] ?? code);
+      final name = code.isEmpty
+          ? (singleFallbackOnly ? '全部节点' : '其他节点')
+          : (_regionNames[code] ?? code);
       buckets.add(
         RegionalNodeBucket(
           countryCode: code,
           regionName: name,
           items: list,
           fastestLatencyMs: fastest,
+          fastestNode: fastestNode,
         ),
       );
     }
