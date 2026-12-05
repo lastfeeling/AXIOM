@@ -672,12 +672,6 @@ class _DesktopSidebar extends ConsumerWidget {
               decoration: BoxDecoration(
                 color: blockBg,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isConnected
-                      ? scheme.primary.withValues(alpha: 0.35)
-                      : scheme.onSurface.withValues(alpha: 0.06),
-                  width: isConnected ? 1.0 : 0.7,
-                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

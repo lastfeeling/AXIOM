@@ -159,7 +159,7 @@ class HeroConnectionCard extends ConsumerWidget {
 
     return LiquidGlassCard(
       liquidGlass: liquidGlass,
-      highlighted: isConnected,
+      highlighted: false,
       borderRadius: 20,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       child: Row(
@@ -430,7 +430,7 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
 
     return LiquidGlassCard(
       liquidGlass: widget.liquidGlass,
-      highlighted: widget.isConnected,
+      highlighted: false,
       borderRadius: 24,
       padding: EdgeInsets.zero,
       child: Stack(
@@ -2100,12 +2100,6 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
                       : MifanSurfaceLevel.card.colorOf(scheme),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: selected
-                        ? BorderSide(
-                            color: scheme.primary.withValues(alpha: 0.65),
-                            width: 1.3,
-                          )
-                        : BorderSide.none,
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -2414,12 +2408,6 @@ class UnifiedNodeGridTile extends StatelessWidget {
       color: bgColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: selected
-            ? BorderSide(
-                color: scheme.primary.withValues(alpha: isDark ? 0.76 : 0.56),
-                width: 1.2,
-              )
-            : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

@@ -75,18 +75,11 @@ class LiquidGlassCard extends StatelessWidget {
       fillColor = Color.lerp(
         baseCardColor,
         scheme.primary,
-        isDark ? 0.12 : 0.05,
+        isDark ? 0.16 : 0.08,
       )!;
     } else {
       fillColor = baseCardColor;
     }
-
-    final border = highlighted
-        ? Border.all(
-            color: scheme.primary.withValues(alpha: isDark ? 0.68 : 0.58),
-            width: 1.4,
-          )
-        : null;
 
     // Subtle ambient elevation shadow ONLY for hero/floating cards (never scrolling lists!)
     final List<BoxShadow>? shadows = enableBackdropBlur
@@ -133,7 +126,6 @@ class LiquidGlassCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: fillColor,
         borderRadius: radius,
-        border: border,
         boxShadow: shadows,
       ),
       clipBehavior: Clip.antiAlias,

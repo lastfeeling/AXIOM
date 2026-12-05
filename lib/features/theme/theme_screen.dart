@@ -672,16 +672,10 @@ class _MiniDesktopWindow extends StatelessWidget {
                           Container(
                             decoration: BoxDecoration(
                               color: i == 0
-                                  ? colorScheme.primary.withValues(alpha: 0.16)
+                                  ? colorScheme.primary.withValues(alpha: 0.18)
                                   : cardBg,
                               borderRadius:
                                   BorderRadius.circular(compact ? 2 : 6),
-                              border: i == 0
-                                  ? Border.all(
-                                      color: colorScheme.primary,
-                                      width: compact ? 0.8 : 1.1,
-                                    )
-                                  : null,
                             ),
                           ),
                       ],
