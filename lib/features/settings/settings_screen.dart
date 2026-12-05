@@ -8,6 +8,7 @@ import '../../core/constants/app_version.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
+import '../../ui/desktop_chrome.dart';
 import '../connections_logs/connections_logs_screen.dart';
 import '../theme/theme_screen.dart';
 import 'settings_subscreens.dart';
@@ -249,89 +250,94 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _SettingsPane.about => const AboutScreen(embedded: true),
     };
 
+    final dk = AxiomDesktopColors.of(context);
+
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Row(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 212,
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(
-                  color: scheme.onSurface.withValues(alpha: 0.08),
-                  width: 0.7,
-                ),
-              ),
-            ),
-            padding: const EdgeInsets.fromLTRB(14, 18, 12, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          const DesktopSheetTopBar(title: '设置'),
+          Expanded(
+            child: Row(
               children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(10, 0, 8, 14),
-                  child: Text(
-                    '设置',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
+                Container(
+                  width: 196,
+                  decoration: BoxDecoration(
+                    color: dk.subtleBg,
+                    border: Border(
+                      right: BorderSide(color: dk.border, width: 1),
                     ),
                   ),
-                ),
-                Expanded(
+                  padding: const EdgeInsets.fromLTRB(10, 12, 10, 14),
                   child: ListView.separated(
                     itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 4),
+                    separatorBuilder: (_, _) => const SizedBox(height: 2),
                     itemBuilder: (context, idx) {
                       final item = items[idx];
                       final selected = item.pane == activePane;
-                      final isDark =
-                          Theme.of(context).brightness == Brightness.dark;
-                      return Material(
-                        color: selected
-                            ? scheme.primary
-                                .withValues(alpha: isDark ? 0.16 : 0.10)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
+                      final fill = selected
+                          ? (dk.isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : dk.sheetBg)
+                          : Colors.transparent;
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: fill,
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: (selected && !dk.isDark)
+                              ? [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.045),
+                                    blurRadius: 3,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ]
+                              : const [],
+                        ),
                         clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () =>
-                              setState(() => _selectedPane = item.pane),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  item.icon,
-                                  size: 19,
-                                  color: selected
-                                      ? scheme.primary
-                                      : scheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: selected
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () =>
+                                setState(() => _selectedPane = item.pane),
+                            hoverColor: dk.hoverBg,
+                            child: SizedBox(
+                              height: 36,
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      item.icon,
+                                      size: 17,
                                       color: selected
                                           ? scheme.primary
-                                          : scheme.onSurface,
+                                          : dk.ink2,
                                     ),
-                                  ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        item.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                          color: selected ? dk.ink : dk.ink2,
+                                        ),
+                                      ),
+                                    ),
+                                    if (item.trailing != null) ...[
+                                      const SizedBox(width: 6),
+                                      item.trailing!,
+                                    ],
+                                  ],
                                 ),
-                                if (item.trailing != null) ...[
-                                  const SizedBox(width: 6),
-                                  item.trailing!,
-                                ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -339,10 +345,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     },
                   ),
                 ),
+                Expanded(child: detailWidget),
               ],
             ),
           ),
-          Expanded(child: detailWidget),
         ],
       ),
     );

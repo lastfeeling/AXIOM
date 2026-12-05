@@ -33,6 +33,7 @@ import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
 import 'package:mifan/models/telemetry.dart';
+import 'package:mifan/ui/axiom_launch_actuator.dart';
 import 'package:mifan/ui/icons/country_flag_icon.dart';
 import 'package:mifan/ui/icons/service_brand_icons.dart';
 import 'package:mifan/ui/liquid_glass/droplet_nav_bar.dart';
@@ -285,9 +286,67 @@ rules:
     await tester.pumpAndSettle();
 
     expect(find.byType(DropletLiquidGlassNavBar), findsNothing);
-    expect(find.text('系统代理'), findsAtLeastNWidgets(1));
+    expect(find.byType(AxiomLaunchActuator), findsOneWidget);
+    expect(find.text('启动代理'), findsNothing);
+    expect(find.text('断开代理'), findsNothing);
+    expect(find.text('系统'), findsAtLeastNWidgets(1));
     expect(find.text('TUN'), findsAtLeastNWidgets(1));
-    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
+    expect(find.text('端口'), findsAtLeastNWidgets(1));
+    expect(find.text('127.0.0.1:10808'), findsOneWidget);
+  });
+
+  testWidgets(
+      'AxiomLaunchActuator renders zero-text 52dp desktop / 58dp mobile and animates connect/disconnect cleanly',
+      (tester) async {
+    var connected = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MifanTheme.light(),
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AxiomLaunchActuator(
+                    isConnected: connected,
+                    isBusy: false,
+                    isMobile: false,
+                    onToggle: () => setState(() => connected = !connected),
+                  ),
+                  const SizedBox(height: 16),
+                  AxiomLaunchActuator(
+                    isConnected: connected,
+                    isBusy: false,
+                    isMobile: true,
+                    onToggle: () => setState(() => connected = !connected),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final actuators = find.byType(AxiomLaunchActuator);
+    expect(actuators, findsNWidgets(2));
+    expect(find.descendant(of: actuators.first, matching: find.byType(Text)), findsNothing);
+    expect(tester.getSize(actuators.first), const Size(52, 52));
+    expect(tester.getSize(actuators.last), const Size(58, 58));
+
+    // Tap to connect and pump through mid-morph + active sonar frames
+    await tester.tap(actuators.first);
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(connected, isTrue);
+
+    // Tap again to disconnect and verify clean settle with zero lingering tickers
+    await tester.tap(actuators.last);
+    await tester.pumpAndSettle();
+    expect(connected, isFalse);
   });
 
   test('AppRepository persists liquidGlassEnabled, selectedGroupOverrides, and per-group update policies', () async {
@@ -915,15 +974,17 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // 1. Desktop sidebar displays exact `本地:[mixed:10808]` and `局域网:[未开启]`
-    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
-    expect(find.text('局域网:[未开启]'), findsOneWidget);
+    // 1. Desktop sidebar displays compact `127.0.0.1:10808` and `本机` pill + zero-text launch actuator
+    expect(find.text('127.0.0.1:10808'), findsOneWidget);
+    expect(find.text('本机'), findsOneWidget);
     expect(find.text('连接与日志'), findsOneWidget);
+    expect(find.byType(AxiomLaunchActuator), findsOneWidget);
 
-    // 2. Clicking LAN row toggles allowLan on -> displays `局域网:[mixed:10808]`
-    await tester.tap(find.text('局域网:[未开启]'));
+    // 2. Clicking `本机` pill toggles allowLan on -> displays `局域网` and `0.0.0.0:10808`
+    await tester.tap(find.text('本机'));
     await tester.pumpAndSettle();
-    expect(find.text('局域网:[mixed:10808]'), findsOneWidget);
+    expect(find.text('局域网'), findsOneWidget);
+    expect(find.text('0.0.0.0:10808'), findsOneWidget);
 
     // 3. Switch to 订阅 (2-column grid), 连接与日志 (direct desktop tab), and 设置
     await tester.tap(find.text('订阅').first);
@@ -961,7 +1022,7 @@ rules:
     await tester.pumpAndSettle();
     expect(find.text('混合端口'), findsOneWidget);
     expect(find.text('10808'), findsOneWidget);
-    expect(find.text('本地:[mixed:10808]'), findsOneWidget);
+    expect(find.text('0.0.0.0:10808'), findsOneWidget);
   });
 
   test('ServiceBrandIcon bundles all built-in SVGs and prevents substring false matches', () {
@@ -1892,7 +1953,7 @@ rules:
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 520));
 
     // 1. Exit IP + vector CountryFlagIcon + ISO code badge rendered cleanly (zero emojis)
     expect(find.byType(CountryFlagIcon), findsAtLeastNWidgets(1));
@@ -1910,11 +1971,11 @@ rules:
     expect(find.text('智能'), findsOneWidget);
 
     await tester.tap(find.text('海外'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 240));
     expect(container.read(appStateProvider).data.routing.preset, RoutingPreset.gfwOnly);
 
     await tester.tap(find.text('手动'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 240));
     expect(
       container.read(appStateProvider).data.settings.nodeSelectionMode,
       NodeSelectionMode.manual,
@@ -1925,13 +1986,13 @@ rules:
     expect(find.byTooltip('节点排序'), findsOneWidget);
     expect(find.text('延迟 ↑'), findsNothing);
     await tester.tap(find.text('新加坡'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 240));
     // Region collapses cleanly while showing concise `当前` indicator if active
     expect(find.text('新加坡'), findsOneWidget);
     expect(find.text('高速 02'), findsNothing);
 
     await tester.tap(find.text('新加坡'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 240));
     expect(find.text('高速 02'), findsOneWidget);
 
     // 4. ChainDiagnosisSheet renders hop-by-hop status cleanly
@@ -2198,7 +2259,7 @@ rules:
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 520));
     expect(find.text('新加坡专线 02'), findsOneWidget);
     expect(find.text('JMS c65s4'), findsOneWidget);
 
@@ -2210,7 +2271,7 @@ rules:
               .settings
               .copyWith(nodeListLayout: NodeListLayout.spacious),
         );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(rawName1), findsAtLeastNWidgets(1));
     expect(find.text(rawName2), findsOneWidget);
   });
@@ -2680,8 +2741,9 @@ rules:
     expect(slowColor, const Color(0xFFC2410C));
     expect(timeoutColor, const Color(0xFFDC2626));
 
-    // Hero idle prompt, stripped 【】 title, 未测 & 超时 labels, and expanded 选最快 button
-    expect(find.text('点击右侧按钮连接'), findsOneWidget);
+    // Hero idle zero-text actuator, idle throughput readout, stripped 【】 title, 未测 & 超时 labels, and expanded 选最快 button
+    expect(find.byType(AxiomLaunchActuator), findsOneWidget);
+    expect(find.text('↑ 0.0 KB/s'), findsOneWidget);
     expect(find.text('ipv6-香港A-移动联通专用 01'), findsAtLeastNWidgets(1));
     expect(find.text('未测'), findsOneWidget);
     expect(find.text('超时'), findsOneWidget);
@@ -2707,7 +2769,7 @@ rules:
     await tester.pump(const Duration(milliseconds: 160));
     expect(tester.takeException(), isNull);
     notifier.setConnectionStateForTest(VpnConnectionState.connected);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 560));
     expect(find.text('已连接'), findsOneWidget);
     notifier.setConnectionStateForTest(VpnConnectionState.disconnected);
     await tester.pump(const Duration(milliseconds: 180));

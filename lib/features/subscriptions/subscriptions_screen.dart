@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/desktop_chrome.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../../ui/local_profile_import.dart';
 import '../settings/settings_subscreens.dart';
@@ -96,112 +97,183 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       );
     }
 
+    final bodyWidget = filtered.isEmpty
+        ? Center(
+            child: Text(
+              q.isNotEmpty ? '无匹配订阅' : '暂无订阅',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        : Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: ListView.separated(
+                padding: EdgeInsets.fromLTRB(hPad, isWide ? 16 : 8, hPad, bPad),
+                itemCount: filtered.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, idx) => buildItem(filtered[idx]),
+              ),
+            ),
+          );
+
     final scaffold = Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: _searching
-            ? TextField(
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: '搜索订阅',
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                ),
-                onChanged: (v) => setState(() => _query = v),
-              )
-            : const Text('订阅'),
-        actions: [
-          if (visible.length >= 4 || _searching)
-            IconButton(
-              tooltip: _searching ? '关闭搜索' : '搜索订阅',
-              icon: Icon(
-                _searching ? Icons.close_rounded : Icons.search_rounded,
-              ),
-              onPressed: () => setState(() {
-                _searching = !_searching;
-                if (!_searching) _query = '';
-              }),
-            ),
-          if (hasRemote)
-            progress != null
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '${progress.completed}/${progress.total}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: [FontFeature.tabularFigures()],
+      appBar: isWide
+          ? null
+          : AppBar(
+              title: _searching
+                  ? TextField(
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        hintText: '搜索订阅',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                      ),
+                      onChanged: (v) => setState(() => _query = v),
+                    )
+                  : const Text('订阅'),
+              actions: [
+                if (visible.length >= 4 || _searching)
+                  IconButton(
+                    tooltip: _searching ? '关闭搜索' : '搜索订阅',
+                    icon: Icon(
+                      _searching ? Icons.close_rounded : Icons.search_rounded,
+                    ),
+                    onPressed: () => setState(() {
+                      _searching = !_searching;
+                      if (!_searching) _query = '';
+                    }),
+                  ),
+                if (hasRemote)
+                  progress != null
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${progress.completed}/${progress.total}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        )
+                      : IconButton(
+                          tooltip: '全部更新',
+                          icon: const Icon(Icons.sync_rounded),
+                          onPressed: ui.isUpdatingSubscription
+                              ? null
+                              : () => _refreshAll(context),
+                        ),
+                IconButton(
+                  tooltip: '导入本地文件',
+                  icon: const Icon(Icons.upload_file_outlined),
+                  onPressed: () => importLocalProfileWithDialog(context, ref),
+                ),
+                IconButton(
+                  tooltip: '新建分组',
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  onPressed: () => _showNewGroupTypeSheet(context),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
                       ),
                     ),
-                  )
-                : IconButton(
-                    tooltip: '全部更新',
-                    icon: const Icon(Icons.sync_rounded),
-                    onPressed: ui.isUpdatingSubscription
-                        ? null
-                        : () => _refreshAll(context),
+                    onPressed: () => _showAddSubscriptionDialog(context),
+                    icon: const Icon(Icons.add_link_rounded, size: 17),
+                    label: const Text('添加订阅'),
                   ),
-          IconButton(
-            tooltip: '导入本地文件',
-            icon: const Icon(Icons.upload_file_outlined),
-            onPressed: () => importLocalProfileWithDialog(context, ref),
-          ),
-          IconButton(
-            tooltip: '新建分组',
-            icon: const Icon(Icons.create_new_folder_outlined),
-            onPressed: () => _showNewGroupTypeSheet(context),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              ),
-              onPressed: () => _showAddSubscriptionDialog(context),
-              icon: const Icon(Icons.add_link_rounded, size: 17),
-              label: const Text('添加订阅'),
-            ),
-          ),
-        ],
-      ),
-      body: filtered.isEmpty
-          ? Center(
-              child: Text(
-                q.isNotEmpty ? '无匹配订阅' : '暂无订阅',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
-              ),
+              ],
+            ),
+      body: isWide
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DesktopSheetTopBar(
+                  title: '订阅',
+                  trailing: [
+                    DesktopInlineSearch(
+                      hintText: '搜索订阅...',
+                      value: _query,
+                      width: MediaQuery.sizeOf(context).width >= 1040
+                          ? 200
+                          : 150,
+                      onChanged: (v) => setState(() => _query = v),
+                      onClear: () => setState(() => _query = ''),
+                    ),
+                    const SizedBox(width: 8),
+                    if (hasRemote) ...[
+                      DesktopActionButton(
+                        label: progress != null
+                            ? '${progress.completed}/${progress.total}'
+                            : '全部更新',
+                        leadingWidget: progress != null
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
+                                ),
+                              )
+                            : null,
+                        icon: progress != null ? null : Icons.sync_rounded,
+                        onTap: ui.isUpdatingSubscription
+                            ? null
+                            : () => _refreshAll(context),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    DesktopIconButton(
+                      icon: Icons.upload_file_outlined,
+                      tooltip: '导入本地文件',
+                      onTap: () => importLocalProfileWithDialog(context, ref),
+                    ),
+                    const SizedBox(width: 4),
+                    DesktopIconButton(
+                      icon: Icons.create_new_folder_outlined,
+                      tooltip: '新建分组',
+                      onTap: () => _showNewGroupTypeSheet(context),
+                    ),
+                    const SizedBox(width: 8),
+                    DesktopActionButton(
+                      label: '添加订阅',
+                      icon: Icons.add_link_rounded,
+                      primary: true,
+                      onTap: () => _showAddSubscriptionDialog(context),
+                    ),
+                  ],
+                ),
+                Expanded(child: bodyWidget),
+              ],
             )
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 820),
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(hPad, 8, hPad, bPad),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, idx) => buildItem(filtered[idx]),
-                ),
-              ),
-            ),
+          : bodyWidget,
     );
 
     if (widget.embedded) return scaffold;

@@ -12,6 +12,7 @@ import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
+import '../../ui/desktop_chrome.dart';
 import '../../ui/icons/service_brand_icons.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
@@ -69,87 +70,97 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         ? '${rsProgress.completed}/${rsProgress.total}'
         : '${rulesetStatus?.installedCount ?? RulesetManager.allRuleSetTags.length} 份';
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(title: const Text('分流')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: isWide ? 960 : 760),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(hPad, 8, hPad, isWide ? 28 : 112),
-            children: [
-              // Unified FlClash top navigation card (5 crisp single-line rows)
-              SettingsSection(
-                children: [
-                  SettingsNavRow(
-                    icon: Platform.isAndroid
-                        ? Icons.apps_rounded
-                        : Icons.terminal_rounded,
-                    title: Platform.isAndroid ? '分应用代理' : '按进程分流',
-                    trailingValue: Platform.isAndroid
-                        ? (routing.perAppConfig.mode == PerAppProxyMode.off
-                            ? '全部应用'
-                            : '已选 ${routing.perAppConfig.packages.length} 个')
-                        : '${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条',
-                    onTap: () {
-                      if (Platform.isAndroid) {
-                        pushPage(const PerAppProxyScreen());
-                      } else {
-                        _showDesktopProcessRuleSheet(context, ref);
-                      }
-                    },
-                  ),
-                  SettingsNavRow(
-                    icon: Icons.link_rounded,
-                    title: '链式代理',
-                    trailingValue: chainCount > 0 ? '$chainCount 条' : null,
-                    onTap: () => pushPage(
-                      ChainProxyScreen(
-                        initialGroupId: group.id,
-                        allowGroupSelection: true,
-                      ),
+    final bodyList = Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: isWide ? 960 : 760),
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(hPad, isWide ? 16 : 8, hPad, isWide ? 28 : 112),
+          children: [
+            // Unified FlClash top navigation card (5 crisp single-line rows)
+            SettingsSection(
+              children: [
+                SettingsNavRow(
+                  icon: Platform.isAndroid
+                      ? Icons.apps_rounded
+                      : Icons.terminal_rounded,
+                  title: Platform.isAndroid ? '分应用代理' : '按进程分流',
+                  trailingValue: Platform.isAndroid
+                      ? (routing.perAppConfig.mode == PerAppProxyMode.off
+                          ? '全部应用'
+                          : '已选 ${routing.perAppConfig.packages.length} 个')
+                      : '${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条',
+                  onTap: () {
+                    if (Platform.isAndroid) {
+                      pushPage(const PerAppProxyScreen());
+                    } else {
+                      _showDesktopProcessRuleSheet(context, ref);
+                    }
+                  },
+                ),
+                SettingsNavRow(
+                  icon: Icons.link_rounded,
+                  title: '链式代理',
+                  trailingValue: chainCount > 0 ? '$chainCount 条' : null,
+                  onTap: () => pushPage(
+                    ChainProxyScreen(
+                      initialGroupId: group.id,
+                      allowGroupSelection: true,
                     ),
                   ),
-                  SettingsNavRow(
-                    icon: Icons.tune_rounded,
-                    title: '自定义规则',
-                    trailingValue: customTotal > 0 ? '$customTotal 条' : null,
-                    onTap: () => pushPage(const CustomRulesScreen()),
-                  ),
-                  SettingsNavRow(
-                    icon: Icons.dns_outlined,
-                    title: 'DNS 与嗅探',
-                    trailingValue: routing.dnsMode == DnsMode.fakeIp
-                        ? 'FakeIP'
-                        : 'Real-IP',
-                    onTap: () => pushPage(const DnsAdvancedScreen()),
-                  ),
-                  SettingsNavRow(
-                    icon: Icons.folder_zip_outlined,
-                    title: '规则库',
-                    trailingValue: rulesetTrailing,
-                    trailingWidget: rsProgress != null
-                        ? const SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : null,
-                    onTap: () => pushPage(const ResourcesSettingsScreen()),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
+                ),
+                SettingsNavRow(
+                  icon: Icons.tune_rounded,
+                  title: '自定义规则',
+                  trailingValue: customTotal > 0 ? '$customTotal 条' : null,
+                  onTap: () => pushPage(const CustomRulesScreen()),
+                ),
+                SettingsNavRow(
+                  icon: Icons.dns_outlined,
+                  title: 'DNS 与嗅探',
+                  trailingValue: routing.dnsMode == DnsMode.fakeIp
+                      ? 'FakeIP'
+                      : 'Real-IP',
+                  onTap: () => pushPage(const DnsAdvancedScreen()),
+                ),
+                SettingsNavRow(
+                  icon: Icons.folder_zip_outlined,
+                  title: '规则库',
+                  trailingValue: rulesetTrailing,
+                  trailingWidget: rsProgress != null
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onTap: () => pushPage(const ResourcesSettingsScreen()),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
 
-              // Mode-aware rules section immediately below
-              if (group.isFullProfile)
-                ..._buildFullProfileRulesSection(context, group)
-              else
-                ..._buildNodeModeRulesSection(context, ui, notifier),
-            ],
-          ),
+            // Mode-aware rules section immediately below
+            if (group.isFullProfile)
+              ..._buildFullProfileRulesSection(context, group)
+            else
+              ..._buildNodeModeRulesSection(context, ui, notifier),
+          ],
         ),
       ),
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: isWide ? null : AppBar(title: const Text('分流')),
+      body: isWide
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const DesktopSheetTopBar(title: '分流'),
+                Expanded(child: bodyList),
+              ],
+            )
+          : bodyList,
     );
   }
 

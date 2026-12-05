@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +14,8 @@ import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
+import '../../ui/axiom_launch_actuator.dart';
+import '../../ui/desktop_chrome.dart';
 import '../../ui/icons/country_flag_icon.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 
@@ -78,31 +79,31 @@ class HeroConnectionCard extends ConsumerWidget {
         ui.exitIpError != null;
 
     final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final isMonochrome =
+        ui.data.settings.colorStyle == ThemeColorStyle.monochrome;
 
     if (isWide) {
-      return _buildDesktopStatusBar(
+      return _buildDesktopCommandDeck(
         context: context,
         scheme: scheme,
         notifier: notifier,
         isConnected: isConnected,
         isBusy: isBusy,
+        isMonochrome: isMonochrome,
         group: group,
-        nodeCount: nodeCount,
         activeTitle: activeTitle,
         activeSubtitle: activeSubtitle,
         activeDelay: activeDelay,
         selectionMode: selectionMode,
         isChainedActive: isChainedActive,
-        showExitIpRow: showExitIpRow,
       );
     }
 
     return _ExpressiveHeroCard(
       liquidGlass: liquidGlass,
       isConnected: isConnected,
-      isMorphActive: isConnected ||
-          ui.connectionState == VpnConnectionState.connecting,
       isBusy: isBusy,
+      isMonochrome: isMonochrome,
       statusText: ui.connectionState.displayName,
       isFullProfile: group.isFullProfile,
       isSmartMode: !group.isFullProfile &&
@@ -140,203 +141,383 @@ class HeroConnectionCard extends ConsumerWidget {
     );
   }
 
-  Widget _buildDesktopStatusBar({
+  Widget _buildDesktopCommandDeck({
     required BuildContext context,
     required ColorScheme scheme,
     required AppStateNotifier notifier,
     required bool isConnected,
     required bool isBusy,
+    required bool isMonochrome,
     required SubscriptionGroup group,
-    required int nodeCount,
     required String activeTitle,
     required String activeSubtitle,
     required int? activeDelay,
     required NodeSelectionMode selectionMode,
     required bool isChainedActive,
-    required bool showExitIpRow,
   }) {
-    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final dk = AxiomDesktopColors.of(context);
+    final takeoverFull = switch (ui.data.settings.takeoverMode) {
+      InboundTakeoverMode.tun => 'TUN 虚拟网卡',
+      InboundTakeoverMode.systemProxy => '系统代理',
+      InboundTakeoverMode.proxyOnly => '仅端口代理',
+    };
+    final exitInfo = ui.exitIp;
 
-    return LiquidGlassCard(
-      liquidGlass: liquidGlass,
-      highlighted: false,
-      borderRadius: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      child: Row(
+    Widget buildMetrics({required bool compact}) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isConnected
-                  ? const Color(0xFF10B981)
-                  : (isBusy ? const Color(0xFFF59E0B) : scheme.outline),
+          _DesktopMetricColumn(
+            label: '节点延迟',
+            first: compact,
+            child: Text(
+              (activeDelay != null && activeDelay != 0)
+                  ? formatLatency(activeDelay)
+                  : '—',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: (activeDelay != null && activeDelay != 0)
+                    ? (isConnected
+                        ? MifanTheme.latencyColor(activeDelay, context)
+                        : dk.ink2)
+                    : dk.ink3,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        activeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
+          _DesktopMetricColumn(
+            label: '出口地址',
+            child: isConnected
+                ? InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: notifier.refreshExitIp,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 1),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ui.isProbingExitIp && exitInfo == null) ...[
+                            SizedBox(
+                              width: 11,
+                              height: 11,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.7,
+                                color: scheme.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '检测中...',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: dk.ink2,
+                              ),
+                            ),
+                          ] else if (exitInfo != null) ...[
+                            if (exitInfo.normalizedCountryCode.isNotEmpty) ...[
+                              CountryFlagIcon(
+                                countryCode: exitInfo.normalizedCountryCode,
+                                width: 17,
+                                height: 12,
+                                borderRadius: 2.5,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Text(
+                              exitInfo.ip,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: dk.ink,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ] else
+                            Text(
+                              ui.exitIpError != null ? '点击重试' : '点击探测',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: dk.ink3,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    if (activeDelay != null && activeDelay > 0) ...[
-                      const SizedBox(width: 8),
-                      _LatencyPill(delayMs: activeDelay),
-                    ],
-                    if (!group.isFullProfile &&
-                        selectionMode == NodeSelectionMode.smart) ...[
-                      const SizedBox(width: 8),
-                      _HeroMiniBadge(
-                        label: '智能避障',
-                        color: scheme.tertiary,
-                        bgColor: scheme.tertiary.withValues(alpha: 0.12),
-                      ),
-                    ],
-                    if (isChainedActive) ...[
-                      const SizedBox(width: 6),
-                      _HeroMiniBadge(
-                        label: '链式',
-                        color: scheme.primary,
-                        bgColor: scheme.primary.withValues(alpha: 0.12),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 4),
-                if (isConnected)
-                  RepaintBoundary(
+                  )
+                : Text(
+                    '未建立隧道',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: dk.ink3,
+                    ),
+                  ),
+          ),
+          _DesktopMetricColumn(
+            label: '实时吞吐',
+            minWidth: 138,
+            child: isConnected
+                ? RepaintBoundary(
                     child: Consumer(
                       builder: (context, ref, _) {
                         final traffic = ref.watch(liveTrafficProvider);
                         return Text(
-                          '${ui.connectionState.displayName} · $activeSubtitle · ↑ ${formatSpeed(traffic.upBytesPerSec)}  ↓ ${formatSpeed(traffic.downBytesPerSec)}',
+                          '↓ ${formatSpeed(traffic.downBytesPerSec)} / ↑ ${formatSpeed(traffic.upBytesPerSec)}',
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12,
-                            color: scheme.onSurfaceVariant,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: dk.ink,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         );
                       },
                     ),
                   )
-                else
-                  Text(
-                    '${ui.connectionState.displayName} · $activeSubtitle',
+                : Text(
+                    '0.0 KB/s',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: dk.ink3,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+          ),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrowDeck = constraints.maxWidth < 760;
+
+        final primaryBlock = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                AxiomStatusBeacon(
+                  isConnected: isConnected,
+                  isBusy: isBusy,
+                  size: 7.5,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  ui.connectionState.displayName,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isConnected
+                        ? const Color(0xFF10B981)
+                        : dk.ink3,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text('·', style: TextStyle(fontSize: 12, color: dk.ink3)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    takeoverFull,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (showExitIpRow) ...[
-            const SizedBox(width: 12),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 280),
-              child: Material(
-                color: blockBg,
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: isConnected ? notifier.refreshExitIp : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    child: _ExitIpStrip(
-                      exitIp: ui.exitIp,
-                      isProbing: ui.isProbingExitIp,
-                      error: ui.exitIpError,
-                      activeDelayMs: null,
-                      canRefresh: isConnected,
-                      compact: true,
-                      onRefresh: null,
+                      fontWeight: FontWeight.w500,
+                      color: dk.ink2,
                     ),
                   ),
                 ),
+                if (!group.isFullProfile &&
+                    selectionMode == NodeSelectionMode.smart) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '· 智能避障',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.tertiary,
+                    ),
+                  ),
+                ],
+                if (isChainedActive) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '· 链式',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              activeTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 20,
+                height: 1.22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: dk.ink,
               ),
             ),
-          ] else if (group.isFullProfile) ...[
-            const SizedBox(width: 10),
-            _HeroMiniBadge(
-              label: '配置档分流',
-              color: scheme.onSurfaceVariant,
-              bgColor: blockBg,
+            const SizedBox(height: 4),
+            Text(
+              activeSubtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: dk.ink3,
+              ),
             ),
           ],
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
+        );
+
+        final actuator = AxiomLaunchActuator(
+          isConnected: isConnected,
+          isBusy: isBusy,
+          isMobile: false,
+          isMonochrome: isMonochrome,
+          onToggle: notifier.toggleConnect,
+        );
+
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                isConnected
+                    ? scheme.primary.withValues(alpha: dk.isDark ? 0.08 : 0.05)
+                    : dk.subtleBg,
+                dk.sheetBg,
+              ],
             ),
-            onPressed: isBusy ? null : notifier.toggleConnect,
-            icon: isBusy
-                ? SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: scheme.onPrimary,
-                    ),
-                  )
-                : Icon(
-                    isConnected
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                    size: 18,
-                  ),
-            label: Text(
-              isConnected ? '断开代理' : '启动代理',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
+            border: Border(
+              bottom: BorderSide(color: dk.border, width: 1),
             ),
           ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: AxiomDeckIgnitionSweep(
+                  isConnected: isConnected,
+                  color: scheme.primary,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 18,
+                ),
+                child: narrowDeck
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: primaryBlock),
+                              const SizedBox(width: 16),
+                              actuator,
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: buildMetrics(compact: true),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: primaryBlock),
+                          const SizedBox(width: 18),
+                          buildMetrics(compact: false),
+                          const SizedBox(width: 20),
+                          actuator,
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DesktopMetricColumn extends StatelessWidget {
+  const _DesktopMetricColumn({
+    required this.label,
+    required this.child,
+    this.first = false,
+    this.minWidth = 0,
+  });
+
+  final String label;
+  final Widget child;
+  final bool first;
+  final double minWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final dk = AxiomDesktopColors.of(context);
+    return Container(
+      constraints: BoxConstraints(minWidth: minWidth),
+      margin: EdgeInsets.only(left: first ? 0 : 18),
+      padding: EdgeInsets.only(left: first ? 0 : 18),
+      decoration: first
+          ? null
+          : BoxDecoration(
+              border: Border(left: BorderSide(color: dk.border, width: 1)),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: dk.ink3,
+            ),
+          ),
+          const SizedBox(height: 3),
+          child,
         ],
       ),
     );
   }
 }
 
-/// FlClash-inspired Hero Connection Card with a single synchronized `AnimationController`
-/// driving 5 choreographed motion layers:
-/// 1) 230dp giant 12-lobe backdrop cookie rotating 30° (`2π/12`), scaling +12%, and tinting
-/// 2) 72dp M3 Expressive connect button morphing Circle <-> 9-lobe Cookie-9 & twisting 40° (`2π/9`)
-/// 3) Continuous vector morph of center Play (`▶`) <-> Pause (`||`) halves in exact lockstep
-/// 4) Tactile ElasticPress finger-down squish (`0.91x`) + spring bounce release
-/// 5) Smooth `AnimatedSize` glide for the Exit IP row (never jolting the morph!)
-class _ExpressiveHeroCard extends StatefulWidget {
+/// Mobile Hero Connection Card paired with the unified zero-text 6-layer
+/// `AxiomLaunchActuator`, right-to-left `AxiomDeckIgnitionSweep`, clean
+/// primary-tinted ambient glow, and smooth `AnimatedSize` Exit IP glide.
+class _ExpressiveHeroCard extends StatelessWidget {
   const _ExpressiveHeroCard({
     required this.liquidGlass,
     required this.isConnected,
-    required this.isMorphActive,
     required this.isBusy,
+    required this.isMonochrome,
     required this.statusText,
     required this.isFullProfile,
     required this.isSmartMode,
@@ -356,8 +537,8 @@ class _ExpressiveHeroCard extends StatefulWidget {
 
   final bool liquidGlass;
   final bool isConnected;
-  final bool isMorphActive;
   final bool isBusy;
+  final bool isMonochrome;
   final String statusText;
   final bool isFullProfile;
   final bool isSmartMode;
@@ -375,98 +556,52 @@ class _ExpressiveHeroCard extends StatefulWidget {
   final VoidCallback onRefreshExitIp;
 
   @override
-  State<_ExpressiveHeroCard> createState() => _ExpressiveHeroCardState();
-}
-
-class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
-    with SingleTickerProviderStateMixin {
-  static const _morphDuration = Duration(milliseconds: 480);
-  static const _decorationGrowth = 0.12;
-  static const _decorationTurn = 2 * math.pi / 12; // 30°
-
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: _morphDuration,
-    value: widget.isMorphActive ? 1.0 : 0.0,
-  );
-  late final CurvedAnimation _progress = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
-
-  bool _pressed = false;
-
-  @override
-  void didUpdateWidget(_ExpressiveHeroCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isMorphActive != widget.isMorphActive) {
-      if (widget.isMorphActive) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _progress.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
-    final idleBackdropColor =
-        scheme.onSurface.withValues(alpha: isDark ? 0.045 : 0.038);
-    final activeBackdropColor = Color.alphaBlend(
-      scheme.primary.withValues(alpha: isDark ? 0.16 : 0.11),
-      cardBg,
-    );
 
     return LiquidGlassCard(
-      liquidGlass: widget.liquidGlass,
+      liquidGlass: liquidGlass,
       highlighted: false,
       borderRadius: 24,
       padding: EdgeInsets.zero,
       child: Stack(
         children: [
-          // 1. Giant 230dp 12-lobe Cookie backdrop: rotates 30°, scales +12%, shifts color in lockstep
+          // 1. Subtle primary-tinted orbital ambient wash + Ignition Sweep
           Positioned.fill(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
               child: IgnorePointer(
                 child: Stack(
-                  clipBehavior: Clip.none,
                   children: [
                     Positioned(
-                      right: -68,
-                      top: -64,
-                      child: AnimatedBuilder(
-                        animation: _progress,
-                        builder: (_, _) {
-                          final p = _progress.value;
-                          final clamped = p.clamp(0.0, 1.0);
-                          final color = Color.lerp(
-                            idleBackdropColor,
-                            activeBackdropColor,
-                            clamped,
-                          )!;
-                          return Transform.rotate(
-                            angle: _decorationTurn * p,
-                            child: Transform.scale(
-                              scale: 1.0 + _decorationGrowth * p,
-                              child: CustomPaint(
-                                size: const Size.square(268),
-                                painter: _BackdropCookiePainter(color: color),
+                      right: -48,
+                      top: -52,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 360),
+                        curve: Curves.easeOutCubic,
+                        width: 210,
+                        height: 210,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              scheme.primary.withValues(
+                                alpha: isConnected
+                                    ? (isDark ? 0.16 : 0.10)
+                                    : (isDark ? 0.07 : 0.05),
                               ),
-                            ),
-                          );
-                        },
+                              scheme.primary.withValues(alpha: 0.0),
+                            ],
+                            stops: const [0.0, 0.70],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: AxiomDeckIgnitionSweep(
+                        isConnected: isConnected,
+                        color: scheme.primary,
                       ),
                     ),
                   ],
@@ -477,7 +612,7 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
 
           // 2. Foreground Hero Content
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
+            padding: const EdgeInsets.fromLTRB(18, 16, 16, 14),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -491,30 +626,23 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                           // Status + Mode Badges
                           Row(
                             children: [
-                              Container(
-                                width: 8.5,
-                                height: 8.5,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: widget.isConnected
-                                      ? const Color(0xFF10B981)
-                                      : (widget.isBusy
-                                          ? const Color(0xFFF59E0B)
-                                          : scheme.outline),
-                                ),
+                              AxiomStatusBeacon(
+                                isConnected: isConnected,
+                                isBusy: isBusy,
+                                size: 8.5,
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 7),
                               Text(
-                                widget.statusText,
+                                statusText,
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
-                                  color: widget.isConnected
+                                  color: isConnected
                                       ? const Color(0xFF10B981)
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
-                              if (widget.isFullProfile) ...[
+                              if (isFullProfile) ...[
                                 const SizedBox(width: 8),
                                 _HeroMiniBadge(
                                   label: '配置档',
@@ -522,7 +650,7 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                                   bgColor:
                                       MifanSurfaceLevel.block.colorOf(scheme),
                                 ),
-                              ] else if (widget.isSmartMode) ...[
+                              ] else if (isSmartMode) ...[
                                 const SizedBox(width: 8),
                                 _HeroMiniBadge(
                                   label: '智能避障',
@@ -531,7 +659,7 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                                       scheme.tertiary.withValues(alpha: 0.12),
                                 ),
                               ],
-                              if (widget.isChainedActive) ...[
+                              if (isChainedActive) ...[
                                 const SizedBox(width: 6),
                                 _HeroMiniBadge(
                                   label: '链式',
@@ -540,12 +668,12 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                                       scheme.primary.withValues(alpha: 0.12),
                                 ),
                               ],
-                              if (widget.takeoverLabel != null) ...[
+                              if (takeoverLabel != null) ...[
                                 const SizedBox(width: 6),
                                 GestureDetector(
-                                  onTap: widget.onCycleTakeoverMode,
+                                  onTap: onCycleTakeoverMode,
                                   child: _HeroMiniBadge(
-                                    label: widget.takeoverLabel!,
+                                    label: takeoverLabel!,
                                     color: scheme.onSurfaceVariant,
                                     bgColor:
                                         MifanSurfaceLevel.block.colorOf(scheme),
@@ -563,7 +691,7 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                               Flexible(
                                 fit: FlexFit.loose,
                                 child: Text(
-                                  widget.activeTitle,
+                                  activeTitle,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -574,16 +702,16 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                                   ),
                                 ),
                               ),
-                              if (widget.activeDelay != null &&
-                                  widget.activeDelay != 0) ...[
+                              if (activeDelay != null &&
+                                  activeDelay != 0) ...[
                                 const SizedBox(width: 8),
-                                _LatencyPill(delayMs: widget.activeDelay!),
+                                _LatencyPill(delayMs: activeDelay!),
                               ],
                             ],
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            widget.activeSubtitle,
+                            activeSubtitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -595,82 +723,26 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                         ],
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
 
-                    // 3. 72dp M3 Expressive Circle (▶) <-> 9-Lobe Cookie (||) Morph Toggle
-                    Semantics(
-                      button: true,
-                      label: widget.isConnected ? '断开代理' : '启动代理',
-                      child: GestureDetector(
-                        onTapDown: widget.isBusy
-                            ? null
-                            : (_) => setState(() => _pressed = true),
-                        onTapUp: widget.isBusy
-                            ? null
-                            : (_) {
-                                setState(() => _pressed = false);
-                                widget.onToggleConnect();
-                              },
-                        onTapCancel: () {
-                          if (_pressed) setState(() => _pressed = false);
-                        },
-                        child: AnimatedScale(
-                          scale: _pressed ? 0.90 : 1.0,
-                          duration: const Duration(milliseconds: 130),
-                          curve: _pressed
-                              ? Curves.easeOutCubic
-                              : Curves.easeOutBack,
-                          child: SizedBox.square(
-                            dimension: 72,
-                            child: AnimatedBuilder(
-                              animation: _progress,
-                              builder: (_, _) {
-                                final p = _progress.value;
-                                return CustomPaint(
-                                  painter: _ScallopedMorphPainter(
-                                    color: scheme.primary,
-                                    progress: p,
-                                  ),
-                                  child: Center(
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        if (widget.isBusy)
-                                          SizedBox.square(
-                                            dimension: 46,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.2,
-                                              color: scheme.onPrimary
-                                                  .withValues(alpha: 0.85),
-                                            ),
-                                          ),
-                                        CustomPaint(
-                                          size: const Size.square(24),
-                                          painter: _MorphPlayPausePainter(
-                                            color: scheme.onPrimary,
-                                            progress: p.clamp(0.0, 1.0),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
+                    // 3. Unified Zero-Text 6-Layer Choreographed Launch Actuator
+                    AxiomLaunchActuator(
+                      isConnected: isConnected,
+                      isBusy: isBusy,
+                      isMobile: true,
+                      isMonochrome: isMonochrome,
+                      onToggle: onToggleConnect,
                     ),
                   ],
                 ),
 
                 const SizedBox(height: 11),
 
-                // Speed Readout Row (Connected) or concise action prompt (Disconnected)
+                // Speed Readout Row
                 Row(
                   children: [
                     Expanded(
-                      child: widget.isConnected
+                      child: isConnected
                           ? RepaintBoundary(
                               child: Consumer(
                                 builder: (context, ref, _) {
@@ -713,25 +785,53 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                                 },
                               ),
                             )
-                          : Text(
-                              '点击右侧按钮连接',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: scheme.onSurfaceVariant,
-                              ),
+                          : Row(
+                              children: [
+                                Text(
+                                  '↑ 0.0 KB/s',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: scheme.onSurfaceVariant
+                                        .withValues(alpha: 0.72),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  width: 1,
+                                  height: 11,
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  color: scheme.onSurface
+                                      .withValues(alpha: 0.10),
+                                ),
+                                Text(
+                                  '↓ 0.0 KB/s',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: scheme.onSurfaceVariant
+                                        .withValues(alpha: 0.72),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                     ),
                   ],
                 ),
 
-                // 4. Smoothly expanding Exit IP strip (prevents abrupt height snap during morph)
+                // 4. Smoothly expanding Exit IP strip
                 AnimatedSize(
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
                   alignment: Alignment.topCenter,
-                  child: widget.showExitIpRow
+                  child: showExitIpRow
                       ? Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -743,12 +843,12 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
                             ),
                             const SizedBox(height: 9),
                             _ExitIpStrip(
-                              exitIp: widget.exitIp,
-                              isProbing: widget.isProbingExitIp,
-                              error: widget.exitIpError,
+                              exitIp: exitIp,
+                              isProbing: isProbingExitIp,
+                              error: exitIpError,
                               activeDelayMs: null,
-                              canRefresh: widget.isConnected,
-                              onRefresh: widget.onRefreshExitIp,
+                              canRefresh: isConnected,
+                              onRefresh: onRefreshExitIp,
                             ),
                           ],
                         )
@@ -761,186 +861,6 @@ class _ExpressiveHeroCardState extends State<_ExpressiveHeroCard>
       ),
     );
   }
-}
-
-/// Giant 12-lobe Material 3 Expressive Cookie backdrop (mirrors FlClash `cookie12Sided`).
-class _BackdropCookiePainter extends CustomPainter {
-  const _BackdropCookiePainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (color.a == 0 || size.isEmpty) return;
-    final center = Offset(size.width / 2, size.height / 2);
-    final maxR = size.shortestSide / 2;
-    final baseR = maxR * 0.935;
-    final lobeAmp = maxR * 0.065;
-    const lobes = 12;
-    const samples = 192;
-
-    final path = Path();
-    for (var i = 0; i <= samples; i++) {
-      final theta = (i / samples) * math.pi * 2;
-      final r = baseR + lobeAmp * math.cos(lobes * theta);
-      final pt = Offset(
-        center.dx + r * math.cos(theta),
-        center.dy + r * math.sin(theta),
-      );
-      if (i == 0) {
-        path.moveTo(pt.dx, pt.dy);
-      } else {
-        path.lineTo(pt.dx, pt.dy);
-      }
-    }
-    path.close();
-
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill
-        ..isAntiAlias = true,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_BackdropCookiePainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-/// Morphs a perfect Circle (`progress = 0`) into a sculpted 9-lobe M3 Expressive
-/// Cookie-9 (`progress = 1`), twisting a full 40° (`2π / 9`) with spring overshoot.
-class _ScallopedMorphPainter extends CustomPainter {
-  const _ScallopedMorphPainter({
-    required this.color,
-    required this.progress,
-  });
-
-  final Color color;
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final t = progress.clamp(0.0, 1.15);
-    final clamped = progress.clamp(0.0, 1.0);
-    final center = Offset(size.width / 2, size.height / 2);
-    final maxR = size.shortestSide / 2 - 2.5;
-    final baseR = maxR * (1.0 - 0.065 * t);
-    final lobeAmp = maxR * 0.095 * t;
-    final rotation = progress * (2 * math.pi / 9); // Full 40° petal pitch turn!
-    const lobes = 9;
-    const samples = 180;
-
-    final path = Path();
-    for (var i = 0; i <= samples; i++) {
-      final theta = (i / samples) * math.pi * 2;
-      final r = baseR + lobeAmp * math.cos(lobes * (theta - rotation));
-      final pt = Offset(
-        center.dx + r * math.cos(theta),
-        center.dy + r * math.sin(theta),
-      );
-      if (i == 0) {
-        path.moveTo(pt.dx, pt.dy);
-      } else {
-        path.lineTo(pt.dx, pt.dy);
-      }
-    }
-    path.close();
-
-    // Soft primary ambient shadow (mirrors FlClash shadow offset (0, 6) & blur 14)
-    final shadowPaint = Paint()
-      ..color = color.withValues(alpha: 0.24 + 0.12 * clamped)
-      ..maskFilter = MaskFilter.blur(
-        BlurStyle.normal,
-        5.5 + 4.5 * clamped,
-      );
-    canvas.save();
-    canvas.translate(0, 3.0 + 2.5 * clamped);
-    canvas.drawPath(path, shadowPaint);
-    canvas.restore();
-
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill
-        ..isAntiAlias = true,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ScallopedMorphPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.progress != progress;
-}
-
-/// Continuously morphs a rounded Play triangle (`progress = 0`) into two rounded
-/// vertical Pause bars (`progress = 1`) by splitting & straightening its two halves.
-class _MorphPlayPausePainter extends CustomPainter {
-  const _MorphPlayPausePainter({
-    required this.color,
-    required this.progress,
-  });
-
-  final Color color;
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final t = progress.clamp(0.0, 1.0);
-    final s = size.shortestSide / 24.0;
-
-    Offset lerpPt(Offset a, Offset b) =>
-        Offset((a.dx + (b.dx - a.dx) * t) * s, (a.dy + (b.dy - a.dy) * t) * s);
-
-    // Half 1: Play left trapezoid -> Pause left vertical pill
-    final l0 = lerpPt(const Offset(6.8, 4.8), const Offset(6.9, 5.6));
-    final l1 = lerpPt(const Offset(13.2, 8.4), const Offset(9.1, 5.6));
-    final l2 = lerpPt(const Offset(13.2, 15.6), const Offset(9.1, 18.4));
-    final l3 = lerpPt(const Offset(6.8, 19.2), const Offset(6.9, 18.4));
-
-    // Half 2: Play right tip -> Pause right vertical pill
-    final r0 = lerpPt(const Offset(12.8, 8.2), const Offset(14.9, 5.6));
-    final r1 = lerpPt(const Offset(19.4, 12.0), const Offset(17.1, 5.6));
-    final r2 = lerpPt(const Offset(19.4, 12.0), const Offset(17.1, 18.4));
-    final r3 = lerpPt(const Offset(12.8, 15.8), const Offset(14.9, 18.4));
-
-    final leftPath = Path()
-      ..moveTo(l0.dx, l0.dy)
-      ..lineTo(l1.dx, l1.dy)
-      ..lineTo(l2.dx, l2.dy)
-      ..lineTo(l3.dx, l3.dy)
-      ..close();
-
-    final rightPath = Path()
-      ..moveTo(r0.dx, r0.dy)
-      ..lineTo(r1.dx, r1.dy)
-      ..lineTo(r2.dx, r2.dy)
-      ..lineTo(r3.dx, r3.dy)
-      ..close();
-
-    final fillPaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    final roundStrokePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.1 * s
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-
-    canvas
-      ..drawPath(leftPath, fillPaint)
-      ..drawPath(leftPath, roundStrokePaint)
-      ..drawPath(rightPath, fillPaint)
-      ..drawPath(rightPath, roundStrokePaint);
-  }
-
-  @override
-  bool shouldRepaint(_MorphPlayPausePainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.progress != progress;
 }
 
 class _LatencyPill extends StatelessWidget {
@@ -1009,7 +929,6 @@ class _ExitIpStrip extends StatelessWidget {
     required this.error,
     required this.activeDelayMs,
     required this.canRefresh,
-    this.compact = false,
     required this.onRefresh,
   });
 
@@ -1018,7 +937,6 @@ class _ExitIpStrip extends StatelessWidget {
   final String? error;
   final int? activeDelayMs;
   final bool canRefresh;
-  final bool compact;
   final VoidCallback? onRefresh;
 
   @override
@@ -1029,7 +947,6 @@ class _ExitIpStrip extends StatelessWidget {
     Widget content;
     if (isProbing && info == null) {
       content = Row(
-        mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
           SizedBox(
             width: 13,
@@ -1048,15 +965,14 @@ class _ExitIpStrip extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
-          if (!compact) const Spacer(),
-          if (!compact && activeDelayMs != null && activeDelayMs! > 0)
+          const Spacer(),
+          if (activeDelayMs != null && activeDelayMs! > 0)
             _LatencyPill(delayMs: activeDelayMs!),
         ],
       );
     } else if (info != null) {
       final code = info.normalizedCountryCode;
       content = Row(
-        mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
           if (code.isNotEmpty) ...[
             Container(
@@ -1092,35 +1008,20 @@ class _ExitIpStrip extends StatelessWidget {
             Icon(Icons.public_rounded, size: 15, color: scheme.primary),
             const SizedBox(width: 6),
           ],
-          if (compact)
-            Flexible(
-              child: Text(
-                info.ip,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            )
-          else
-            Expanded(
-              child: Text(
-                info.ip,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+          Expanded(
+            child: Text(
+              info.ip,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-          if (!compact && activeDelayMs != null && activeDelayMs! > 0) ...[
+          ),
+          if (activeDelayMs != null && activeDelayMs! > 0) ...[
             const SizedBox(width: 8),
             _LatencyPill(delayMs: activeDelayMs!),
           ],
@@ -1145,7 +1046,6 @@ class _ExitIpStrip extends StatelessWidget {
       );
     } else {
       content = Row(
-        mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
           Icon(
             Icons.public_off_rounded,
@@ -1153,33 +1053,19 @@ class _ExitIpStrip extends StatelessWidget {
             color: error != null ? scheme.error : scheme.onSurfaceVariant,
           ),
           const SizedBox(width: 6),
-          if (compact)
-            Flexible(
-              child: Text(
-                error != null ? '出口检测失败 · 重试' : '检测出口 IP',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: error != null ? scheme.error : scheme.onSurfaceVariant,
-                ),
-              ),
-            )
-          else
-            Expanded(
-              child: Text(
-                error != null ? '出口检测失败 · 重试' : '检测出口 IP',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: error != null ? scheme.error : scheme.onSurfaceVariant,
-                ),
+          Expanded(
+            child: Text(
+              error != null ? '出口检测失败 · 重试' : '检测出口 IP',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: error != null ? scheme.error : scheme.onSurfaceVariant,
               ),
             ),
-          if (!compact && activeDelayMs != null && activeDelayMs! > 0) ...[
+          ),
+          if (activeDelayMs != null && activeDelayMs! > 0) ...[
             const SizedBox(width: 8),
             _LatencyPill(delayMs: activeDelayMs!),
           ],
@@ -2436,6 +2322,622 @@ class UnifiedNodeGridTile extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 60),
       child: card,
+    );
+  }
+}
+
+/// Compact `44dp` Desktop Control Strip (`分流` + `选路` + `排序`) anchored cleanly
+/// under the Command Deck with a `1px` bottom hairline divider.
+class DesktopNodeControlStrip extends StatelessWidget {
+  const DesktopNodeControlStrip({
+    super.key,
+    required this.showRoutingAndStrategy,
+    required this.routingPreset,
+    required this.onRoutingPresetChanged,
+    required this.selectionMode,
+    required this.onSelectionModeChanged,
+    required this.sortMode,
+    required this.onSortSelected,
+  });
+
+  final bool showRoutingAndStrategy;
+  final RoutingPreset routingPreset;
+  final ValueChanged<RoutingPreset> onRoutingPresetChanged;
+  final NodeSelectionMode selectionMode;
+  final ValueChanged<NodeSelectionMode> onSelectionModeChanged;
+  final NodeSortMode sortMode;
+  final ValueChanged<NodeSortMode> onSortSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final dk = AxiomDesktopColors.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      decoration: BoxDecoration(
+        color: dk.sheetBg,
+        border: Border(bottom: BorderSide(color: dk.border, width: 1)),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        runAlignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 14,
+        runSpacing: 8,
+        children: [
+          if (showRoutingAndStrategy)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 14,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '分流',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: dk.ink3,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DesktopSegmentBar<RoutingPreset>(
+                      selected: routingPreset,
+                      onChanged: onRoutingPresetChanged,
+                      items: const [
+                        (
+                          value: RoutingPreset.bypassLanAndCn,
+                          label: '规则',
+                          icon: null,
+                        ),
+                        (
+                          value: RoutingPreset.gfwOnly,
+                          label: '海外',
+                          icon: null,
+                        ),
+                        (
+                          value: RoutingPreset.globalProxy,
+                          label: '全局',
+                          icon: null,
+                        ),
+                        (
+                          value: RoutingPreset.directAll,
+                          label: '直连',
+                          icon: null,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '选路',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: dk.ink3,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DesktopSegmentBar<NodeSelectionMode>(
+                      selected: selectionMode,
+                      onChanged: onSelectionModeChanged,
+                      items: const [
+                        (
+                          value: NodeSelectionMode.manual,
+                          label: '手动',
+                          icon: null,
+                        ),
+                        (
+                          value: NodeSelectionMode.auto,
+                          label: '自动',
+                          icon: null,
+                        ),
+                        (
+                          value: NodeSelectionMode.smart,
+                          label: '智能',
+                          icon: null,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            )
+          else
+            Text(
+              '配置档分流模式',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: dk.ink3,
+              ),
+            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '排序',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: dk.ink3,
+                ),
+              ),
+              const SizedBox(width: 8),
+              DesktopSegmentBar<NodeSortMode>(
+                selected: sortMode,
+                onChanged: onSortSelected,
+                items: const [
+                  (value: NodeSortMode.defaultOrder, label: '默认', icon: null),
+                  (value: NodeSortMode.latency, label: '延迟', icon: null),
+                  (value: NodeSortMode.name, label: '名称', icon: null),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Precision Desktop Regional Node Matrix (`1px` neutral hairline grid cells,
+/// Idle-Selected vs Connected-Selected visual hierarchy, ZERO blue wireframes).
+class DesktopPrecisionNodeMatrix extends StatelessWidget {
+  const DesktopPrecisionNodeMatrix({
+    super.key,
+    required this.buckets,
+    required this.expandedRegions,
+    required this.selectedNodeId,
+    required this.isConnected,
+    required this.testingNodeIds,
+    required this.sourceNamesById,
+    required this.nodeListLayout,
+    required this.onToggleRegion,
+    required this.onSelectNode,
+    required this.onDoubleTapNode,
+    required this.onPickFastestNode,
+    required this.onNodeContextMenu,
+  });
+
+  final List<RegionalNodeBucket> buckets;
+  final Set<String> expandedRegions;
+  final String? selectedNodeId;
+  final bool isConnected;
+  final Set<String> testingNodeIds;
+  final Map<String, String> sourceNamesById;
+  final NodeListLayout nodeListLayout;
+  final ValueChanged<String> onToggleRegion;
+  final ValueChanged<ProxyNode> onSelectNode;
+  final ValueChanged<ProxyNode> onDoubleTapNode;
+  final ValueChanged<ProxyNode> onPickFastestNode;
+  final void Function(Offset globalPosition, ProxyNode node) onNodeContextMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final dk = AxiomDesktopColors.of(context);
+    final isSpacious = nodeListLayout == NodeListLayout.spacious;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < buckets.length; i++) ...[
+            if (i > 0) const SizedBox(height: 18),
+            _buildBucket(context, dk, buckets[i], isSpacious),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBucket(
+    BuildContext context,
+    AxiomDesktopColors dk,
+    RegionalNodeBucket bucket,
+    bool isSpacious,
+  ) {
+    final expanded = expandedRegions.contains(bucket.key);
+    final fastest = bucket.fastestLatencyMs;
+    final fastestNode = bucket.fastestNode;
+    final fastestColor = fastest != null && fastest > 0
+        ? MifanTheme.latencyColor(fastest, context)
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => onToggleRegion(bucket.key),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            child: Row(
+              children: [
+                if (bucket.countryCode.isNotEmpty) ...[
+                  CountryFlagIcon(
+                    countryCode: bucket.countryCode,
+                    width: 19,
+                    height: 13.5,
+                    borderRadius: 3,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  bucket.regionName,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: dk.ink,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${bucket.items.length}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: dk.ink3,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                AnimatedRotation(
+                  turns: expanded ? 0.0 : 0.5,
+                  duration: const Duration(milliseconds: 160),
+                  child: Icon(
+                    Icons.keyboard_arrow_up_rounded,
+                    size: 18,
+                    color: dk.ink3,
+                  ),
+                ),
+                if (fastest != null &&
+                    fastest > 0 &&
+                    fastestColor != null &&
+                    fastestNode != null) ...[
+                  const SizedBox(width: 10),
+                  Material(
+                    color: dk.subtleBg,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(7),
+                      side: BorderSide(color: dk.border, width: 1),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onPickFastestNode(fastestNode),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3.5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '选最快 ',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: dk.ink2,
+                              ),
+                            ),
+                            Text(
+                              formatLatency(fastest),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: fastestColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (expanded) ...[
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final cols = isSpacious
+                  ? 1
+                  : (w >= 960
+                      ? 4
+                      : (w >= 680 ? 3 : (w >= 440 ? 2 : 1)));
+              const gap = 10.0;
+
+              final rows = <Widget>[];
+              for (var start = 0; start < bucket.items.length; start += cols) {
+                if (rows.isNotEmpty) rows.add(const SizedBox(height: gap));
+                final cells = <Widget>[];
+                for (var col = 0; col < cols; col++) {
+                  if (col > 0) cells.add(const SizedBox(width: gap));
+                  final idx = start + col;
+                  if (idx < bucket.items.length) {
+                    final cleaned = bucket.items[idx];
+                    final node = cleaned.node;
+                    final srcLabel = node.sourceId != null
+                        ? sourceNamesById[node.sourceId]
+                        : null;
+                    final sub = isSpacious
+                        ? (srcLabel != null && srcLabel.isNotEmpty
+                            ? '$srcLabel · ${node.protocol.displayName}'
+                            : node.protocol.displayName)
+                        : cleaned.buildSubtitle(sourceLabel: srcLabel);
+
+                    cells.add(
+                      Expanded(
+                        child: DesktopPrecisionNodeCell(
+                          title: isSpacious
+                              ? node.name
+                              : cleaned.regionalShortTitle,
+                          subtitle: sub,
+                          delayMs: node.latencyMs ?? node.tcpPingMs,
+                          selected: node.id == selectedNodeId,
+                          connectedActive:
+                              isConnected && node.id == selectedNodeId,
+                          isChained: node.isChained,
+                          isTesting: testingNodeIds.contains(node.id),
+                          onTap: () => onSelectNode(node),
+                          onDoubleTap: () => onDoubleTapNode(node),
+                          onContextMenu: (pos) => onNodeContextMenu(pos, node),
+                        ),
+                      ),
+                    );
+                  } else {
+                    cells.add(const Expanded(child: SizedBox.shrink()));
+                  }
+                }
+                rows.add(
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: cells,
+                    ),
+                  ),
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: rows,
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Single `1px` neutral hairline Desktop node cell matching `desktop-pro.css`:
+/// - Resting: `dk.sheetBg` + `1px dk.border`
+/// - Idle Selected: neutral high-contrast `dk.ink` contour + hollow dot
+/// - Connected Selected: soft tonal `scheme.primary` wash + neutral `dk.borderStrong`
+///   + emerald active dot (NEVER a blue wireframe outline!)
+class DesktopPrecisionNodeCell extends StatefulWidget {
+  const DesktopPrecisionNodeCell({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.connectedActive,
+    this.delayMs,
+    this.isChained = false,
+    this.isTesting = false,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onContextMenu,
+  });
+
+  final String title;
+  final String subtitle;
+  final int? delayMs;
+  final bool selected;
+  final bool connectedActive;
+  final bool isChained;
+  final bool isTesting;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final ValueChanged<Offset> onContextMenu;
+
+  @override
+  State<DesktopPrecisionNodeCell> createState() =>
+      _DesktopPrecisionNodeCellState();
+}
+
+class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dk = AxiomDesktopColors.of(context);
+
+    final Color bg;
+    final Color borderColor;
+    final double borderWidth;
+
+    if (widget.connectedActive) {
+      bg = scheme.primary.withValues(alpha: dk.isDark ? 0.16 : 0.085);
+      borderColor = dk.borderStrong;
+      borderWidth = 1.0;
+    } else if (widget.selected) {
+      bg = _hovered ? dk.hoverBg : dk.subtleBg;
+      borderColor = dk.ink.withValues(alpha: dk.isDark ? 0.72 : 0.65);
+      borderWidth = 1.1;
+    } else {
+      bg = _hovered ? dk.subtleBg : dk.sheetBg;
+      borderColor = _hovered ? dk.borderStrong : dk.border;
+      borderWidth = 1.0;
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        onDoubleTap: () {
+          HapticFeedback.mediumImpact();
+          widget.onDoubleTap();
+        },
+        onSecondaryTapUp: (d) => widget.onContextMenu(d.globalPosition),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          constraints: const BoxConstraints(minHeight: 62),
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: borderColor, width: borderWidth),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  // Status Indicator Dot: Emerald solid (Connected), Hollow ink ring (Idle Selected), Muted dot (Default)
+                  if (widget.connectedActive)
+                    Container(
+                      width: 6.5,
+                      height: 6.5,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFF10B981),
+                      ),
+                    )
+                  else if (widget.selected)
+                    Container(
+                      width: 6.5,
+                      height: 6.5,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: dk.ink, width: 1.6),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dk.ink3.withValues(alpha: 0.36),
+                      ),
+                    ),
+                  const SizedBox(width: 7),
+                  if (widget.isChained) ...[
+                    Icon(
+                      Icons.link_rounded,
+                      size: 13,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: (widget.selected || widget.connectedActive)
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        color: dk.ink,
+                      ),
+                    ),
+                  ),
+                  if (_hovered)
+                    Builder(
+                      builder: (btnCtx) => InkWell(
+                        borderRadius: BorderRadius.circular(5),
+                        onTap: () {
+                          final box = btnCtx.findRenderObject() as RenderBox?;
+                          final pos = box != null
+                              ? box.localToGlobal(box.size.center(Offset.zero))
+                              : Offset.zero;
+                          widget.onContextMenu(pos);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Icons.more_horiz_rounded,
+                            size: 15,
+                            color: dk.ink2,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: dk.ink3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (widget.isTesting)
+                    const SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: CircularProgressIndicator(strokeWidth: 1.7),
+                    )
+                  else if (widget.delayMs != null)
+                    Text(
+                      formatLatency(widget.delayMs),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: MifanTheme.latencyColor(widget.delayMs, context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    )
+                  else
+                    Text(
+                      '未测',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: dk.ink3.withValues(alpha: 0.78),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -47,11 +47,10 @@ class ThemeScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
             ],
-            if (isDesktop)
-              _DesktopWindowPreviewCard(settings: settings)
-            else
+            if (!isDesktop) ...[
               _ThemeLivePreviewCard(settings: settings),
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
+            ],
             _ThemeModeSection(
               settings: settings,
               isDesktop: isDesktop,
@@ -450,68 +449,8 @@ class _ThemeLivePreviewCardState extends State<_ThemeLivePreviewCard>
 }
 
 // =============================================================================
-// 1b. Desktop Live Window Preview (Windows / macOS / Linux wide viewports)
+// 1b. Desktop Backdrop Thumbnail Primitives (Windows / macOS / Linux)
 // =============================================================================
-
-class _DesktopWindowPreviewCard extends StatelessWidget {
-  const _DesktopWindowPreviewCard({required this.settings});
-
-  final AppSettings settings;
-
-  @override
-  Widget build(BuildContext context) {
-    final hostScheme = Theme.of(context).colorScheme;
-    final brightness = switch (settings.themePreference) {
-      ThemePreference.light => Brightness.light,
-      ThemePreference.dark => Brightness.dark,
-      ThemePreference.system => MediaQuery.platformBrightnessOf(context),
-    };
-    final previewScheme = MifanTheme.buildColorScheme(
-      seedColor: settings.primaryColor,
-      brightness: brightness,
-      style: settings.colorStyle,
-      pureBlack: settings.pureBlack,
-    );
-
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: MifanSurfaceLevel.card.colorOf(hostScheme),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: TweenAnimationBuilder<ColorScheme>(
-        tween: _ColorSchemeTween(end: previewScheme),
-        duration: const Duration(milliseconds: 240),
-        builder: (_, animatedScheme, _) => Container(
-          width: 312,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: hostScheme.brightness == Brightness.dark ? 0.36 : 0.12,
-                ),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: AspectRatio(
-            aspectRatio: 16 / 10,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: _MiniDesktopWindow(
-                colorScheme: animatedScheme,
-                translucent: settings.liquidGlassEnabled,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _MiniDesktopWindow extends StatelessWidget {
   const _MiniDesktopWindow({

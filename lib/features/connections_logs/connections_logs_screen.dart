@@ -11,6 +11,7 @@ import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
+import '../../ui/desktop_chrome.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../settings/settings_subscreens.dart';
 
@@ -81,53 +82,93 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     final liquidGlass = ui.data.settings.liquidGlassEnabled;
     final isWide = MediaQuery.sizeOf(context).width >= 720;
 
+    final tabBody = TabBarView(
+      controller: _tabController,
+      children: [
+        Consumer(
+          builder: (context, ref, _) {
+            final connections = ref.watch(
+              appStateProvider.select((s) => s.connections),
+            );
+            return _buildConnectionsTab(
+              context,
+              ui,
+              connections,
+              _notifier,
+              liquidGlass,
+              isWide: isWide,
+            );
+          },
+        ),
+        Consumer(
+          builder: (context, ref, _) {
+            final logs = ref.watch(appStateProvider.select((s) => s.logs));
+            return _buildLogsTab(context, logs, _notifier, isWide: isWide);
+          },
+        ),
+      ],
+    );
+
     final scaffold = Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('连接与日志'),
-        actions: [
-          if (ui.lastCompiledConfigJson != null)
-            IconButton(
-              tooltip: '配置预览',
-              icon: const Icon(Icons.code_rounded),
-              onPressed: () =>
-                  _showCompiledConfigModal(context, ui.lastCompiledConfigJson!),
+      appBar: isWide
+          ? null
+          : AppBar(
+              title: const Text('连接与日志'),
+              actions: [
+                if (ui.lastCompiledConfigJson != null)
+                  IconButton(
+                    tooltip: '配置预览',
+                    icon: const Icon(Icons.code_rounded),
+                    onPressed: () => _showCompiledConfigModal(
+                      context,
+                      ui.lastCompiledConfigJson!,
+                    ),
+                  ),
+              ],
+              bottom: TabBar(
+                controller: _tabController,
+                tabs: [
+                  Tab(text: '活跃连接 ($connCount)'),
+                  Tab(text: '内核日志 ($logCount)'),
+                ],
+              ),
             ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: '活跃连接 ($connCount)'),
-            Tab(text: '内核日志 ($logCount)'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          Consumer(
-            builder: (context, ref, _) {
-              final connections = ref.watch(
-                appStateProvider.select((s) => s.connections),
-              );
-              return _buildConnectionsTab(
-                context,
-                ui,
-                connections,
-                _notifier,
-                liquidGlass,
-                isWide: isWide,
-              );
-            },
-          ),
-          Consumer(
-            builder: (context, ref, _) {
-              final logs = ref.watch(appStateProvider.select((s) => s.logs));
-              return _buildLogsTab(context, logs, _notifier, isWide: isWide);
-            },
-          ),
-        ],
-      ),
+      body: isWide
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AnimatedBuilder(
+                  animation: _tabController,
+                  builder: (context, _) => DesktopSheetTopBar(
+                    title: '连接与日志',
+                    leadingExtras: [
+                      DesktopSegmentBar<int>(
+                        selected: _tabController.index,
+                        onChanged: (idx) => _tabController.animateTo(idx),
+                        items: [
+                          (value: 0, label: '活跃连接 ($connCount)', icon: null),
+                          (value: 1, label: '内核日志 ($logCount)', icon: null),
+                        ],
+                      ),
+                    ],
+                    trailing: [
+                      if (ui.lastCompiledConfigJson != null)
+                        DesktopActionButton(
+                          label: '配置预览',
+                          icon: Icons.code_rounded,
+                          onTap: () => _showCompiledConfigModal(
+                            context,
+                            ui.lastCompiledConfigJson!,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(child: tabBody),
+              ],
+            )
+          : tabBody,
     );
 
     if (widget.embedded) return scaffold;

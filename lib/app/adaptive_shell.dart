@@ -13,10 +13,11 @@ import '../features/settings/settings_screen.dart';
 import '../features/subscriptions/subscriptions_screen.dart';
 import '../models/app_settings.dart';
 import '../models/telemetry.dart';
+import '../ui/axiom_launch_actuator.dart';
+import '../ui/desktop_chrome.dart';
 import '../ui/liquid_glass/droplet_nav_bar.dart';
 import '../ui/liquid_glass/liquid_glass_widgets.dart';
 import 'providers.dart';
-import 'theme.dart';
 
 enum _ShellTab { dashboard, subscriptions, routing, monitor, settings }
 
@@ -219,50 +220,101 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
               _desktopMonitorActive.value = monitorActive;
             }
 
-            return Scaffold(
-              backgroundColor: Colors.transparent,
-              body: Row(
-                children: [
-                  _DesktopSidebar(
-                    destinations: _desktopDestinations,
-                    selectedIndex: safeDesktopIndex,
-                    onSelected: (i) {
-                      if (i == safeDesktopIndex) {
-                        _desktopNavKeys[i]
-                            .currentState
-                            ?.popUntil((route) => route.isFirst);
-                      } else {
-                        setState(() => _activeTab = _desktopTabs[i]);
-                      }
-                    },
-                    ui: uiState,
-                    liquidGlass: liquidGlass,
-                  ),
-                  Expanded(
-                    child: IndexedStack(
-                      index: safeDesktopIndex,
-                      children: [
-                        _buildDesktopTabNavigator(0, const DashboardScreen()),
-                        _buildDesktopTabNavigator(
-                          1,
-                          const SubscriptionsScreen(embedded: true),
-                        ),
-                        _buildDesktopTabNavigator(2, const RoutingDnsScreen()),
-                        _buildDesktopTabNavigator(
-                          3,
-                          ValueListenableBuilder<bool>(
-                            valueListenable: _desktopMonitorActive,
-                            builder: (_, active, _) => ConnectionsLogsScreen(
-                              embedded: true,
-                              isActive: active,
-                            ),
+            final dk = AxiomDesktopColors.of(context);
+            final connState = uiState.connectionState;
+            final isBusy = connState == VpnConnectionState.connecting ||
+                connState == VpnConnectionState.disconnecting;
+
+            return CallbackShortcuts(
+              bindings: {
+                const SingleActivator(
+                  LogicalKeyboardKey.keyA,
+                  control: true,
+                  shift: true,
+                ): () {
+                  if (!isBusy) {
+                    ref.read(appStateProvider.notifier).toggleConnect();
+                  }
+                },
+              },
+              child: Scaffold(
+                backgroundColor: liquidGlass ? Colors.transparent : dk.railBg,
+                body: ColoredBox(
+                  color: liquidGlass
+                      ? dk.railBg.withValues(alpha: dk.isDark ? 0.86 : 0.88)
+                      : dk.railBg,
+                  child: Row(
+                    children: [
+                      _DesktopSidebar(
+                        destinations: _desktopDestinations,
+                        selectedIndex: safeDesktopIndex,
+                        onSelected: (i) {
+                          if (i == safeDesktopIndex) {
+                            _desktopNavKeys[i]
+                                .currentState
+                                ?.popUntil((route) => route.isFirst);
+                          } else {
+                            setState(() => _activeTab = _desktopTabs[i]);
+                          }
+                        },
+                        ui: uiState,
+                      ),
+                      Expanded(
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(0, 10, 10, 10),
+                          decoration: BoxDecoration(
+                            color: dk.sheetBg,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: dk.border, width: 1),
+                            boxShadow: dk.isDark
+                                ? const []
+                                : [
+                                    BoxShadow(
+                                      color: Colors.black
+                                          .withValues(alpha: 0.035),
+                                      blurRadius: 12,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: IndexedStack(
+                            index: safeDesktopIndex,
+                            children: [
+                              _buildDesktopTabNavigator(
+                                0,
+                                const DashboardScreen(),
+                              ),
+                              _buildDesktopTabNavigator(
+                                1,
+                                const SubscriptionsScreen(embedded: true),
+                              ),
+                              _buildDesktopTabNavigator(
+                                2,
+                                const RoutingDnsScreen(),
+                              ),
+                              _buildDesktopTabNavigator(
+                                3,
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: _desktopMonitorActive,
+                                  builder: (_, active, _) =>
+                                      ConnectionsLogsScreen(
+                                    embedded: true,
+                                    isActive: active,
+                                  ),
+                                ),
+                              ),
+                              _buildDesktopTabNavigator(
+                                4,
+                                const SettingsScreen(),
+                              ),
+                            ],
                           ),
                         ),
-                        _buildDesktopTabNavigator(4, const SettingsScreen()),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             );
           }
@@ -295,24 +347,22 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   }
 }
 
-/// FlClash / v2rayN-inspired modern desktop sidebar:
-/// clean brand header, 5 destinations with active accent indicator,
-/// live `本地:[mixed:10808]` & `局域网:[mixed:10808]` endpoint card,
-/// 3-segment takeover switcher, and 1-click connect control.
+/// Architectural Inset-Sheet Desktop Sidebar Rail:
+/// Clean `224dp` rail with compact brand header, 5 hairline-calm destinations,
+/// compact takeover segmented pill (`系统 | TUN | 端口`), single-line proxy
+/// endpoint readout (`127.0.0.1:10808`), and live active-node status footer.
 class _DesktopSidebar extends ConsumerWidget {
   const _DesktopSidebar({
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
     required this.ui,
-    required this.liquidGlass,
   });
 
   final List<DropletNavDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
   final AppUiState ui;
-  final bool liquidGlass;
 
   Future<void> _showQuickPortDialog(
     BuildContext context,
@@ -364,7 +414,7 @@ class _DesktopSidebar extends ConsumerWidget {
       await notifier.updateSettings(settings.copyWith(mixedPort: parsed));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('代理端口已切换为 mixed:$parsed')),
+          SnackBar(content: Text('代理端口已更新为 $parsed')),
         );
       }
     }
@@ -373,7 +423,7 @@ class _DesktopSidebar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dk = AxiomDesktopColors.of(context);
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
     final isConnected = ui.connectionState == VpnConnectionState.connected;
@@ -383,503 +433,290 @@ class _DesktopSidebar extends ConsumerWidget {
     final port = settings.mixedPort;
     final allowLan = settings.allowLan;
 
-    final sidebarBg = isDark
-        ? scheme.surfaceContainerLow
-        : MifanSurfaceLevel.card.colorOf(scheme);
-    final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+    final connCount = ref.watch(
+      appStateProvider.select((s) => s.connections.length),
+    );
 
     final badgeValues = <String?>[
       ui.activeGroupNodes.isNotEmpty ? '${ui.activeGroupNodes.length}' : null,
-      ui.visibleGroups.length > 1 ? '${ui.visibleGroups.length}' : null,
+      ui.visibleGroups.isNotEmpty ? '${ui.visibleGroups.length}' : null,
       null,
-      null,
+      connCount > 0 ? '$connCount' : null,
       null,
     ];
 
     return RepaintBoundary(
-      child: Container(
-        width: 248,
-        decoration: BoxDecoration(
-          color: sidebarBg,
-          border: Border(
-            right: BorderSide(
-              color: scheme.onSurface.withValues(alpha: 0.08),
-              width: 0.7,
-            ),
-          ),
-        ),
-        padding: const EdgeInsets.fromLTRB(14, 18, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 1. Brand Header
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(
-                        color: scheme.onSurface.withValues(alpha: 0.08),
-                        width: 0.7,
+      child: SizedBox(
+        width: 224,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 1. Compact Brand Header (`Logo + AXIOM + v1.0.x`)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 2, 6, 18),
+                child: Row(
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: dk.border, width: 0.8),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(7.2),
+                        child: Image.asset(
+                          'assets/images/axiom_logo.png',
+                          width: 26,
+                          height: 26,
+                        ),
                       ),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10.5),
-                      child: Image.asset(
-                        'assets/images/axiom_logo.png',
-                        width: 36,
-                        height: 36,
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        'AXIOM',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                          color: dk.ink,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'AXIOM',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                    const SizedBox(width: 6),
+                    if (Platform.isWindows && ui.windowsIsAdmin) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: const Text(
+                          'ADM',
                           style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.4,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF10B981),
                           ),
                         ),
-                        const SizedBox(height: 1),
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                '${Platform.isWindows ? 'Win' : 'Desktop'} · v$kAxiomVersion',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if (Platform.isWindows && ui.windowsIsAdmin) ...[
-                              const SizedBox(width: 5),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF10B981)
-                                      .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                child: const Text(
-                                  'ADMIN',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF10B981),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-
-            // 2. Navigation Destinations (scroll-safe at compact heights)
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (int i = 0; i < destinations.length; i++) ...[
-                      _SidebarNavTile(
-                        destination: destinations[i],
-                        selected: selectedIndex == i,
-                        badge: i < badgeValues.length ? badgeValues[i] : null,
-                        onTap: () => onSelected(i),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(width: 5),
                     ],
+                    Text(
+                      'v$kAxiomVersion',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: dk.ink3,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
 
-            // 3. Proxy Endpoint Readout Card (`本地:[mixed:10808]` / `局域网:[mixed:10808]`)
-            Container(
-              padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-              decoration: BoxDecoration(
-                color: blockBg,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.onSurface.withValues(alpha: 0.06),
-                  width: 0.7,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+              // 2. Navigation Destinations
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: isConnected
-                              ? const Color(0xFF10B981)
-                              : scheme.outline,
+                      for (int i = 0; i < destinations.length; i++) ...[
+                        _SidebarNavTile(
+                          destination: destinations[i],
+                          selected: selectedIndex == i,
+                          badge: i < badgeValues.length ? badgeValues[i] : null,
+                          onTap: () => onSelected(i),
                         ),
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: () {
-                            Clipboard.setData(
-                              ClipboardData(text: '127.0.0.1:$port'),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('已复制本地代理地址 127.0.0.1:$port'),
-                              ),
-                            );
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Text(
-                              '本地:[mixed:$port]',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.onSurface,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Tooltip(
-                        message: '修改代理端口',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: () =>
-                              _showQuickPortDialog(context, notifier, settings),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.edit_outlined,
-                              size: 13.5,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
+                        const SizedBox(height: 2),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => notifier.updateSettings(
-                      settings.copyWith(allowLan: !allowLan),
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 3. Compact Rail Footer (Takeover Segmented + Endpoint + Live Status)
+              Container(
+                padding: const EdgeInsets.only(top: 12),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: dk.border, width: 1)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 3-Segment Takeover Switcher (`系统 | TUN | 端口`)
+                    DesktopSegmentBar<InboundTakeoverMode>(
+                      expand: true,
+                      selected: currentMode,
+                      onChanged: (m) =>
+                          notifier.setTakeoverModeAndReconnectIfNeeded(m),
+                      items: [
+                        (
+                          value: InboundTakeoverMode.systemProxy,
+                          label: '系统',
+                          icon: null,
+                        ),
+                        (
+                          value: InboundTakeoverMode.tun,
+                          label: 'TUN',
+                          icon: (Platform.isWindows && !ui.windowsIsAdmin)
+                              ? Icons.shield_outlined
+                              : null,
+                        ),
+                        (
+                          value: InboundTakeoverMode.proxyOnly,
+                          label: '端口',
+                          icon: null,
+                        ),
+                      ],
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
+                    const SizedBox(height: 10),
+
+                    // Single-line Endpoint Readout (`127.0.0.1:10808` + `本机/局域网` + Edit)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () {
+                              final addr =
+                                  '${allowLan ? '0.0.0.0' : '127.0.0.1'}:$port';
+                              Clipboard.setData(ClipboardData(text: addr));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('已复制代理地址 $addr')),
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                '${allowLan ? '0.0.0.0' : '127.0.0.1'}:$port',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: dk.ink2,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Material(
+                          color: allowLan
+                              ? scheme.primary.withValues(alpha: 0.14)
+                              : dk.subtleBg,
+                          borderRadius: BorderRadius.circular(6),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => notifier.updateSettings(
+                              settings.copyWith(allowLan: !allowLan),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                allowLan ? '局域网' : '本机',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: allowLan ? scheme.primary : dk.ink2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        DesktopIconButton(
+                          icon: Icons.edit_outlined,
+                          tooltip: '修改代理端口',
+                          size: 26,
+                          iconSize: 13.5,
+                          onTap: () =>
+                              _showQuickPortDialog(context, notifier, settings),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Single-line Live Connection & Active Node Status
+                    Container(
+                      padding: const EdgeInsets.only(top: 8),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(color: dk.border, width: 1),
+                        ),
+                      ),
                       child: Row(
                         children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: allowLan
-                                  ? (isConnected
-                                      ? const Color(0xFF10B981)
-                                      : scheme.primary)
-                                  : scheme.outline.withValues(alpha: 0.55),
-                            ),
+                          AxiomStatusBeacon(
+                            isConnected: isConnected,
+                            isBusy: isBusy,
+                            size: 7.5,
                           ),
                           const SizedBox(width: 7),
                           Expanded(
                             child: Text(
-                              allowLan ? '局域网:[mixed:$port]' : '局域网:[未开启]',
+                              isConnected
+                                  ? ui.activeDisplayNodeName
+                                  : (isBusy ? '切换中...' : '未连接'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12,
-                                fontWeight: allowLan
-                                    ? FontWeight.w700
+                                fontWeight: isConnected
+                                    ? FontWeight.w600
                                     : FontWeight.w500,
-                                color: allowLan
-                                    ? scheme.onSurface
-                                    : scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                                color: isConnected ? dk.ink : dk.ink3,
                               ),
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: allowLan
-                                  ? scheme.primary.withValues(alpha: 0.16)
-                                  : scheme.onSurface.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              allowLan ? '已开' : '开启',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: allowLan
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
+                          const SizedBox(width: 6),
+                          if (isConnected)
+                            RepaintBoundary(
+                              child: Consumer(
+                                builder: (context, ref, _) {
+                                  final traffic =
+                                      ref.watch(liveTrafficProvider);
+                                  return Text(
+                                    '↓${formatSpeed(traffic.downBytesPerSec)}',
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF10B981),
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
+                            )
+                          else
+                            Text(
+                              '—',
+                              style: TextStyle(fontSize: 11.5, color: dk.ink3),
                             ),
-                          ),
                         ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-
-            // 4. Takeover Mode & Quick Connect Card
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: blockBg,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      for (final (idx, m) in const [
-                        (0, InboundTakeoverMode.systemProxy),
-                        (1, InboundTakeoverMode.tun),
-                        (2, InboundTakeoverMode.proxyOnly),
-                      ]) ...[
-                        if (idx > 0) const SizedBox(width: 4),
-                        Expanded(
-                          child: _DesktopModePill(
-                            label: switch (m) {
-                              InboundTakeoverMode.systemProxy => '系统代理',
-                              InboundTakeoverMode.tun => 'TUN',
-                              InboundTakeoverMode.proxyOnly => '仅端口',
-                            },
-                            selected: currentMode == m,
-                            needsAdmin: Platform.isWindows &&
-                                m == InboundTakeoverMode.tun &&
-                                !ui.windowsIsAdmin,
-                            onTap: () =>
-                                notifier.setTakeoverModeAndReconnectIfNeeded(m),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 9),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: isConnected
-                                        ? const Color(0xFF10B981)
-                                        : (isBusy
-                                            ? const Color(0xFFF59E0B)
-                                            : scheme.outline),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    isConnected
-                                        ? '隧道运行中'
-                                        : (isBusy ? '切换中...' : '待机未连接'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isConnected
-                                          ? const Color(0xFF10B981)
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            if (isConnected)
-                              RepaintBoundary(
-                                child: Consumer(
-                                  builder: (context, ref, _) {
-                                    final traffic =
-                                        ref.watch(liveTrafficProvider);
-                                    return Text(
-                                      '↑${formatSpeed(traffic.upBytesPerSec)} ↓${formatSpeed(traffic.downBytesPerSec)}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: scheme.onSurfaceVariant,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              )
-                            else
-                              Text(
-                                (Platform.isWindows && settings.hotkeyEnabled)
-                                    ? '快捷键 ${settings.hotkeyLabel}'
-                                    : ui.activeGroup.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: scheme.outline,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Tooltip(
-                        message: isConnected ? '断开代理' : '启动代理',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(11),
-                          onTap: isBusy ? null : notifier.toggleConnect,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: isConnected
-                                  ? scheme.primary
-                                  : MifanSurfaceLevel.block.colorOf(scheme),
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: Center(
-                              child: isBusy
-                                  ? SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: isConnected
-                                            ? scheme.onPrimary
-                                            : scheme.primary,
-                                      ),
-                                    )
-                                  : Icon(
-                                      isConnected
-                                          ? Icons.power_settings_new_rounded
-                                          : Icons.play_arrow_rounded,
-                                      size: 20,
-                                      color: isConnected
-                                          ? scheme.onPrimary
-                                          : scheme.primary,
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DesktopModePill extends StatelessWidget {
-  const _DesktopModePill({
-    required this.label,
-    required this.selected,
-    required this.needsAdmin,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool needsAdmin;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
-    return Material(
-      color: selected ? scheme.primary : cardBg,
-      borderRadius: BorderRadius.circular(9),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (needsAdmin) ...[
-                Icon(
-                  Icons.shield_outlined,
-                  size: 11,
-                  color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 2),
-              ],
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-                  ),
+                  ],
                 ),
               ),
             ],
@@ -906,72 +743,71 @@ class _SidebarNavTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dk = AxiomDesktopColors.of(context);
     final fill = selected
-        ? scheme.primary.withValues(alpha: isDark ? 0.16 : 0.10)
+        ? (dk.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : dk.sheetBg)
         : Colors.transparent;
-    return Material(
-      color: fill,
-      borderRadius: BorderRadius.circular(13),
+
+    return Container(
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(9),
+        boxShadow: (selected && !dk.isDark)
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.045),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : const [],
+      ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10.5),
-          child: Row(
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 3,
-                height: selected ? 18 : 0,
-                decoration: BoxDecoration(
-                  color: scheme.primary,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                selected ? destination.selectedIcon : destination.icon,
-                size: 19.5,
-                color: selected ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Text(
-                  destination.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.8,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? scheme.primary : scheme.onSurface,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: dk.hoverBg,
+          child: SizedBox(
+            height: 36,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    selected ? destination.selectedIcon : destination.icon,
+                    size: 17.5,
+                    color: selected ? scheme.primary : dk.ink2,
                   ),
-                ),
-              ),
-              if (badge != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? scheme.primary.withValues(alpha: 0.16)
-                        : MifanSurfaceLevel.block.colorOf(scheme),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    badge!,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color:
-                          selected ? scheme.primary : scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      destination.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? dk.ink : dk.ink2,
+                      ),
                     ),
                   ),
-                ),
-            ],
+                  if (badge != null)
+                    Text(
+                      badge!,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? dk.ink2 : dk.ink3,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

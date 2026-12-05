@@ -14,6 +14,7 @@ import '../../models/subscription_group.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
+import '../../ui/desktop_chrome.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 import '../../ui/local_profile_import.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
@@ -33,18 +34,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   String _searchQuery = '';
   bool _searching = false;
   String? _syncedGroupId;
+  bool? _syncedWide;
   final Set<String> _expandedRegions = <String>{};
 
   void _syncRegionalExpansion({
     required String groupId,
     required List<RegionalNodeBucket> buckets,
     required int totalNodeCount,
+    required bool isWide,
   }) {
-    if (_syncedGroupId == groupId) return;
+    if (_syncedGroupId == groupId && _syncedWide == isWide) return;
     _syncedGroupId = groupId;
+    _syncedWide = isWide;
     _expandedRegions.clear();
     if (buckets.isNotEmpty) {
-      if (buckets.length == 1 || totalNodeCount <= 8) {
+      final expandAll = isWide
+          ? totalNodeCount <= 24
+          : (buckets.length == 1 || totalNodeCount <= 8);
+      if (expandAll) {
         for (final b in buckets) {
           _expandedRegions.add(b.key);
         }
@@ -88,11 +95,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           )
         : const <RegionalNodeBucket>[];
 
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+
     if (!group.isFullProfile) {
       _syncRegionalExpansion(
         groupId: group.id,
         buckets: regionBuckets,
         totalNodeCount: groupNodes.length,
+        isWide: isWide,
       );
     }
 
@@ -116,8 +126,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ? {for (final s in group.sources) s.id: s.name}
         : const <String, String>{};
 
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
-    final hPad = isWide ? 24.0 : 16.0;
+    if (isWide) {
+      return _buildDesktopWorkspace(
+        context: context,
+        ui: ui,
+        notifier: notifier,
+        group: group,
+        visibleGroups: visibleGroups,
+        groupNodes: groupNodes,
+        filteredNodes: filteredNodes,
+        regionBuckets: regionBuckets,
+        selectedId: selectedId,
+        packageSummary: packageSummary,
+        hasAnyLatency: hasAnyLatency,
+        showRegionalInsideShell: showRegionalInsideShell,
+        sourceNamesById: sourceNamesById,
+        liquidGlass: liquidGlass,
+        q: q,
+      );
+    }
+
+    const hPad = 16.0;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -443,6 +472,395 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ),
 
           SliverToBoxAdapter(child: SizedBox(height: isWide ? 28 : 104)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopWorkspace({
+    required BuildContext context,
+    required AppUiState ui,
+    required AppStateNotifier notifier,
+    required SubscriptionGroup group,
+    required List<SubscriptionGroup> visibleGroups,
+    required List<ProxyNode> groupNodes,
+    required List<ProxyNode> filteredNodes,
+    required List<RegionalNodeBucket> regionBuckets,
+    required String? selectedId,
+    required String packageSummary,
+    required bool hasAnyLatency,
+    required bool showRegionalInsideShell,
+    required Map<String, String> sourceNamesById,
+    required bool liquidGlass,
+    required String q,
+  }) {
+    final dk = AxiomDesktopColors.of(context);
+    final isConnected = ui.connectionState == VpnConnectionState.connected;
+    final effectiveSort = (!hasAnyLatency &&
+            group.sortMode == NodeSortMode.latency)
+        ? NodeSortMode.defaultOrder
+        : group.sortMode;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Integrated 56dp Architectural Top Bar
+          DesktopSheetTopBar(
+            title: '节点',
+            leadingExtras: [
+              Material(
+                color: dk.subtleBg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(color: dk.border, width: 1),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: visibleGroups.length > 1
+                      ? () => _openGroupPicker(context, ui, notifier)
+                      : null,
+                  hoverColor: dk.hoverBg,
+                  child: SizedBox(
+                    height: 32,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: screenWidth >= 1040 ? 180 : 120,
+                            ),
+                            child: Text(
+                              group.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: dk.ink,
+                              ),
+                            ),
+                          ),
+                          if (packageSummary.isNotEmpty &&
+                              screenWidth >= 1020) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              packageSummary,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: dk.ink3,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (visibleGroups.length > 1) ...[
+                            const SizedBox(width: 5),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: dk.ink2,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (group.isRemote) ...[
+                const SizedBox(width: 4),
+                DesktopIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: '更新当前订阅',
+                  onTap: ui.isUpdatingSubscription
+                      ? null
+                      : () async {
+                          try {
+                            final count =
+                                await notifier.refreshSubscription(group.id);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('已更新「${group.name}」，共 $count 个节点'),
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    e.toString().replaceFirst('Bad state: ', ''),
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                ),
+              ],
+            ],
+            trailing: [
+              DesktopInlineSearch(
+                hintText: '搜索节点或协议...',
+                value: _searchQuery,
+                width: screenWidth >= 1080 ? 220 : 165,
+                onChanged: (v) => setState(() {
+                  _searchQuery = v;
+                  _searching = v.trim().isNotEmpty;
+                }),
+                onClear: () => setState(() {
+                  _searchQuery = '';
+                  _searching = false;
+                }),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: '延迟测速',
+                onSelected: (value) async {
+                  switch (value) {
+                    case 'urltest':
+                      final note = await notifier.runUrlTestForActiveGroup();
+                      if (note != null && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(note)),
+                        );
+                      }
+                    case 'tcpping':
+                      await notifier.runTcpPingForActiveGroup();
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'urltest',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.bolt_outlined),
+                      title: Text('真连接测速'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'tcpping',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.network_ping_rounded),
+                      title: Text('TCP 测速'),
+                    ),
+                  ),
+                ],
+                child: AbsorbPointer(
+                  child: DesktopActionButton(
+                    label: '测速',
+                    leadingWidget: ui.isTestingLatency
+                        ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(strokeWidth: 1.8),
+                          )
+                        : null,
+                    icon: ui.isTestingLatency ? null : Icons.speed_rounded,
+                    onTap: () {},
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: '导入或新建',
+                onSelected: (value) async {
+                  switch (value) {
+                    case 'file':
+                      await importLocalProfileWithDialog(context, ref);
+                    case 'clipboard':
+                      await _importFromClipboard(context);
+                    case 'paste_full':
+                      await _openRawTextImportDialog(context);
+                    case 'manual':
+                      await _openNodeEditor(context, null);
+                    case 'chain':
+                      if (context.mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ChainProxyScreen(
+                              initialGroupId: group.id,
+                              allowGroupSelection: false,
+                            ),
+                          ),
+                        );
+                      }
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'file',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.upload_file_outlined),
+                      title: Text('导入本地文件'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'clipboard',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.content_paste_go_rounded),
+                      title: Text('剪贴板导入'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'paste_full',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.data_object_rounded),
+                      title: Text('粘贴配置文本'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'manual',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.edit_note_rounded),
+                      title: Text('手动新建节点'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'chain',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.link_rounded),
+                      title: Text('新建链式代理'),
+                    ),
+                  ),
+                ],
+                child: AbsorbPointer(
+                  child: DesktopActionButton(
+                    label: '导入',
+                    icon: Icons.add_rounded,
+                    onTap: () {},
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // 2. Scrollable Architectural Command Deck + Control Strip + Precision Matrix
+          Expanded(
+            child: CustomScrollView(
+              slivers: [
+                // Full-bleed Command Deck with 6-layer Launch Actuator
+                SliverToBoxAdapter(
+                  child: HeroConnectionCard(
+                    ui: ui,
+                    liquidGlass: liquidGlass,
+                  ),
+                ),
+
+                // Compact Single-Row Control Strip (`分流` + `选路` + `排序`)
+                SliverToBoxAdapter(
+                  child: DesktopNodeControlStrip(
+                    showRoutingAndStrategy: !group.isFullProfile,
+                    routingPreset: ui.data.routing.preset,
+                    onRoutingPresetChanged: notifier.setRoutingPreset,
+                    selectionMode: ui.effectiveNodeSelectionMode,
+                    onSelectionModeChanged: notifier.setNodeSelectionMode,
+                    sortMode: effectiveSort,
+                    onSortSelected: (mode) =>
+                        notifier.setGroupSortMode(group.id, mode),
+                  ),
+                ),
+
+                // Precision Regional Node Matrix / Search / Full Profile / Empty State
+                if (showRegionalInsideShell)
+                  SliverToBoxAdapter(
+                    child: DesktopPrecisionNodeMatrix(
+                      buckets: regionBuckets,
+                      expandedRegions: _expandedRegions,
+                      selectedNodeId: selectedId,
+                      isConnected: isConnected,
+                      testingNodeIds: ui.testingNodeIds,
+                      sourceNamesById: sourceNamesById,
+                      nodeListLayout: ui.data.settings.nodeListLayout,
+                      onToggleRegion: (regionKey) {
+                        setState(() {
+                          if (_expandedRegions.contains(regionKey)) {
+                            _expandedRegions.remove(regionKey);
+                          } else {
+                            _expandedRegions.add(regionKey);
+                          }
+                        });
+                      },
+                      onSelectNode: (node) => notifier.selectNode(node.id),
+                      onDoubleTapNode: (node) async {
+                        await notifier.selectNode(node.id);
+                        if (!isConnected) {
+                          await notifier.toggleConnect();
+                        }
+                      },
+                      onPickFastestNode: (node) async {
+                        await notifier.selectNode(node.id);
+                        if (context.mounted) {
+                          final cleanName =
+                              NodeDisplayCleaner.clean(node).fullCleanTitle;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('已切换最快：$cleanName')),
+                          );
+                        }
+                      },
+                      onNodeContextMenu: (pos, node) =>
+                          _showNodeContextMenu(context, pos, node),
+                    ),
+                  )
+                else if (_searching && q.isNotEmpty)
+                  _buildUnifiedNodeGridSliver(
+                    context: context,
+                    ui: ui,
+                    notifier: notifier,
+                    nodes: filteredNodes,
+                    includeAutoFastest: false,
+                    hPad: 24,
+                    isWide: true,
+                  )
+                else if (group.isFullProfile) ...[
+                  const SliverToBoxAdapter(child: SizedBox(height: 14)),
+                  ..._buildFullProfilePolicySlivers(
+                    context: context,
+                    ui: ui,
+                    notifier: notifier,
+                    group: group,
+                    liquidGlass: liquidGlass,
+                    hPad: 24,
+                    isWide: true,
+                  ),
+                ] else
+                  _buildUnifiedNodeGridSliver(
+                    context: context,
+                    ui: ui,
+                    notifier: notifier,
+                    nodes: const [],
+                    includeAutoFastest: false,
+                    hPad: 24,
+                    isWide: true,
+                  ),
+
+                const SliverToBoxAdapter(child: SizedBox(height: 28)),
+              ],
+            ),
+          ),
         ],
       ),
     );
