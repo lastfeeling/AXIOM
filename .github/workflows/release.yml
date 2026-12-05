@@ -52,20 +52,21 @@ jobs:
           cat > release_notes.md <<EOF
           ## AXIOM ${TAG}
 
-          跨平台液态玻璃（Liquid Glass）全能代理客户端，内置 \`sing-box v${SB_VER}\` 内核与 20 份精选 MetaCubeX 分流规则集（\`.srs\`）。
+          Cross-platform Liquid Glass network routing & multi-protocol tunneling client for **Windows x64** and **Android**, powered by embedded \`sing-box v${SB_VER}\` and compiled binary rule-sets (\`.srs\`).
 
-          ### 安装包说明
-          - **Windows 免安装桌面版（推荐，打开直接用）**：\`AXIOM-${TAG}-windows-x64-portable.zip\` — 无需安装，解压后双击 \`AXIOM.exe\` 直接使用
-          - **Windows 安装向导版（可选）**：\`AXIOM-${TAG}-windows-x64-setup.exe\` — 双击安装并自动创建桌面/开始菜单快捷方式
-          - **Android 手机精简版（推荐）**：\`AXIOM-${TAG}-android-arm64.apk\` — 仅含 ARM64 纯净架构，内置 \`libbox.aar\`，正式密钥签名支持无缝覆盖升级
-          - **Android 通用全架构版**：\`AXIOM-${TAG}-android-universal.apk\` — 包含全部 CPU 架构
-          - **完整性校验**：\`SHA256SUMS.txt\`
+          ### Packages & Downloads
+          - **Windows x64 Portable (Recommended)**: \`AXIOM-${TAG}-windows-x64-portable.zip\` — Zero-install portable bundle; extract and run \`AXIOM.exe\` directly.
+          - **Windows x64 Installer**: \`AXIOM-${TAG}-windows-x64-setup.exe\` — Standard desktop setup wizard with Start Menu and shortcut integration.
+          - **Android ARM64 APK (Recommended)**: \`AXIOM-${TAG}-android-arm64.apk\` — Lean \`arm64-v8a\` build with embedded \`libbox.aar\`, release-signed for seamless in-place upgrades.
+          - **Android Universal APK**: \`AXIOM-${TAG}-android-universal.apk\` — Multi-ABI package (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`).
+          - **Checksums**: \`SHA256SUMS.txt\`
 
-          ### 核心特性
-          - **纯净无阴影通透液态玻璃（Liquid Glass）**：双端零底层暗影渗透、零色带防抖动柔和光晕、通透折射卡片与水滴光学底栏，支持一键切换省电纯色模式。
-          - **极致后台省电与零唤醒架构**：Android 端采用原生 \`libbox.CommandClient\` + 灭屏自动断流去重通知（灭屏 0 唤醒）；前后台生命周期自动挂起遥测连接、完整配置结构内存缓存、防丢数 \`.bak\` 双重原子存储。
-          - **Windows 桌面端**：提供免安装桌面便携版与安装向导版，支持原生 Mica 标题栏、系统托盘控制、关机/崩溃系统代理自动还原保护、切换 TUN 虚拟网卡自动请求 UAC 管理员提权、全局快捷键 \`Ctrl+Alt+A\` 与开机自启。
-          - **订阅防泄露与分组独立定时更新**：支持「仅在连接时更新订阅（防 IP 地址泄露）」开关，支持全局及按分组独立配置自动更新开关、自定义时间间隔与按延迟自动排序。
+          ### Highlights
+          - **GPU-Accelerated Liquid Glass UI**: Custom GLSL fragment shaders (\`liquid_glass.frag\` & \`liquid_mesh.frag\`) with real-time Snell refraction, chromatic dispersion, 6-layer choreographed M3 superellipse launch actuator, and zero-cost solid fallback mode.
+          - **Bilingual Interface**: Native **English** default with instant in-app switching between **English** and **Simplified Chinese**.
+          - **Zero-Wakeup Mobile Telemetry**: Native Android \`libbox.CommandClient\` integration that automatically suspends IPC tickers when the screen turns off, eliminating background battery wakeups.
+          - **Native Windows Desktop Bridge**: Win32 system tray controller, DWM Mica/Acrylic window integration, automatic system proxy crash-recovery guard, on-demand UAC elevation for TUN mode, and global hotkey (\`Ctrl+Alt+A\`).
+          - **Deterministic Routing & Multi-Hop Chains**: Cycle-checked DAG outbound detour chains, 32 built-in service routing categories, split-horizon DoH/FakeIP DNS, and atomic \`.bak\` state persistence.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

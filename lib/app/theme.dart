@@ -258,6 +258,7 @@ class MifanTheme {
     return _buildThemeData(
       scheme: scheme,
       glassMode: settings.effectiveLiquidGlassMode,
+      language: settings.language,
     );
   }
 
@@ -295,18 +296,23 @@ class MifanTheme {
     );
   }
 
-  /// Unified CJK-safe Windows font family so Simplified Chinese & Kanji never mix
-  /// Yu Gothic (thick) + SimSun/DengXian (thin) inside the same word.
-  static String? get platformFontFamily =>
-      Platform.isWindows ? 'Microsoft YaHei UI' : null;
+  /// Crisp native Windows desktop typography (`Segoe UI` in English, `Microsoft YaHei UI` in Chinese).
+  static String? platformFontFamilyFor(AppLanguage language) {
+    if (!Platform.isWindows) return null;
+    return language == AppLanguage.zh ? 'Microsoft YaHei UI' : 'Segoe UI';
+  }
 
-  static List<String>? get platformFontFallback => Platform.isWindows
-      ? const <String>['Microsoft YaHei', 'Segoe UI', 'Segoe UI Emoji']
-      : null;
+  static List<String>? platformFontFallbackFor(AppLanguage language) {
+    if (!Platform.isWindows) return null;
+    return language == AppLanguage.zh
+        ? const <String>['Microsoft YaHei', 'Segoe UI', 'Arial']
+        : const <String>['Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei UI'];
+  }
 
   static ThemeData _buildThemeData({
     required ColorScheme scheme,
     required LiquidGlassMode glassMode,
+    AppLanguage language = AppLanguage.en,
   }) {
     final isDark = scheme.brightness == Brightness.dark;
     final pageBg = MifanSurfaceLevel.page.colorOf(scheme);
@@ -314,8 +320,8 @@ class MifanTheme {
     final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
     final floatBg = MifanSurfaceLevel.floatingOf(scheme).colorOf(scheme);
     final subtleDivider = scheme.onSurface.withValues(alpha: 0.10);
-    final fontFamily = platformFontFamily;
-    final fontFallback = platformFontFallback;
+    final fontFamily = platformFontFamilyFor(language);
+    final fontFallback = platformFontFallbackFor(language);
 
     final baseTextTheme = (isDark
             ? Typography.material2021().white

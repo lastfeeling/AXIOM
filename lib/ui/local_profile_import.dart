@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
 import '../app/theme.dart';
+import '../core/l10n/app_i18n.dart';
 import '../models/subscription_group.dart';
 
 /// Picks a local `.yaml` / `.yml` / `.json` / `.txt` / `.conf` profile file via
@@ -37,7 +38,7 @@ Future<bool> confirmAndImportLocalProfile(
 
   if (preview.nodes.isEmpty && !preview.isFullProfileCapable) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('未能识别有效节点或配置档')),
+      SnackBar(content: Text(tr('No valid nodes or profile found'))),
     );
     return false;
   }
@@ -51,11 +52,16 @@ Future<bool> confirmAndImportLocalProfile(
   final formatLabel = switch (preview.rawFormat) {
     RawProfileFormat.clashYaml => 'Clash YAML',
     RawProfileFormat.singBoxJson => 'sing-box JSON',
-    RawProfileFormat.none => '节点列表',
+    RawProfileFormat.none => tr('Node List'),
   };
   final summaryText = preview.nodes.isNotEmpty
-      ? '$formatLabel · ${preview.nodes.length} 个节点'
-      : '$formatLabel · 完整配置';
+      ? trArgs('{format} · {count} nodes', {
+          'format': formatLabel,
+          'count': preview.nodes.length,
+        })
+      : trArgs('{format} · Full Profile', {
+          'format': formatLabel,
+        });
 
   final confirmed = await showDialog<({String name, ProfileMode mode})>(
     context: context,
@@ -80,8 +86,14 @@ Future<bool> confirmAndImportLocalProfile(
   if (context.mounted) {
     final msg = res.error ??
         (res.importedFullProfile
-            ? '已导入「${res.groupName}」（完整配置 · ${res.importedCount} 节点）'
-            : '已导入「${res.groupName}」（${res.importedCount} 节点）');
+            ? trArgs('Imported "{name}" (Full Profile · {count} nodes)', {
+                'name': res.groupName,
+                'count': res.importedCount,
+              })
+            : trArgs('Imported "{name}" ({count} nodes)', {
+                'name': res.groupName,
+                'count': res.importedCount,
+              }));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
   return res.error == null;
@@ -136,7 +148,7 @@ class _LocalProfileImportDialogState extends State<_LocalProfileImportDialog> {
     final scheme = Theme.of(context).colorScheme;
     final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
     return AlertDialog(
-      title: const Text('导入本地文件'),
+      title: Text(tr('Import Local File')),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -209,7 +221,7 @@ class _LocalProfileImportDialogState extends State<_LocalProfileImportDialog> {
                 controller: _nameCtrl,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _submit(),
-                decoration: const InputDecoration(labelText: '分组名称'),
+                decoration: InputDecoration(labelText: tr('Group Name')),
               ),
               if (widget.allowModeSwitch) ...[
                 const SizedBox(height: 14),
@@ -217,14 +229,14 @@ class _LocalProfileImportDialogState extends State<_LocalProfileImportDialog> {
                   width: double.infinity,
                   child: SegmentedButton<ProfileMode>(
                     showSelectedIcon: false,
-                    segments: const [
+                    segments: [
                       ButtonSegment(
                         value: ProfileMode.nodeList,
-                        label: Text('节点列表'),
+                        label: Text(tr('Node List')),
                       ),
                       ButtonSegment(
                         value: ProfileMode.fullProfile,
-                        label: Text('完整配置'),
+                        label: Text(tr('Full Profile')),
                       ),
                     ],
                     selected: {_selectedMode},
@@ -240,11 +252,11 @@ class _LocalProfileImportDialogState extends State<_LocalProfileImportDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr('Cancel')),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('导入'),
+          child: Text(tr('Import')),
         ),
       ],
     );

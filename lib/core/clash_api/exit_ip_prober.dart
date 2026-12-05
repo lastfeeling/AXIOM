@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/app_i18n.dart';
+
 /// Exit IP & Geo metadata probed through the active proxy outbound.
 class ExitIpInfo {
   const ExitIpInfo({
@@ -22,55 +24,87 @@ class ExitIpInfo {
 
   String get normalizedCountryCode => countryCode.trim().toUpperCase();
 
-  /// Concise Chinese region name for common proxy exit locations (zero Unicode emojis).
+  /// Concise localized region name for common proxy exit locations (zero Unicode emojis).
   String get regionDisplayName {
     final code = normalizedCountryCode;
-    return _countryNamesZh[code] ?? (code.isNotEmpty ? code : '未知');
+    final en = _countryNamesEn[code];
+    if (en != null) return tr(en);
+    return code.isNotEmpty ? code : tr('Unknown');
   }
 
-  /// Compact badge text, e.g. `JP · 日本` or `HK · 香港`.
+  /// Compact badge text, e.g. `JP Japan` or `HK Hong Kong`.
   String get shortRegionLabel {
     final code = normalizedCountryCode;
-    final zh = _countryNamesZh[code];
-    if (code.isEmpty) return '未知';
-    return zh != null ? '$code $zh' : code;
+    if (code.isEmpty) return tr('Unknown');
+    final en = _countryNamesEn[code];
+    return en != null ? '$code ${tr(en)}' : code;
   }
 
-  static const Map<String, String> _countryNamesZh = <String, String>{
-    'HK': '香港',
-    'TW': '台湾',
-    'MO': '澳门',
-    'JP': '日本',
-    'SG': '新加坡',
-    'KR': '韩国',
-    'US': '美国',
-    'GB': '英国',
-    'UK': '英国',
-    'DE': '德国',
-    'FR': '法国',
-    'NL': '荷兰',
-    'CA': '加拿大',
-    'AU': '澳大利亚',
-    'IN': '印度',
-    'TR': '土耳其',
-    'RU': '俄罗斯',
-    'BR': '巴西',
-    'AR': '阿根廷',
-    'MY': '马来西亚',
-    'TH': '泰国',
-    'VN': '越南',
-    'PH': '菲律宾',
-    'ID': '印度尼西亚',
-    'CH': '瑞士',
-    'SE': '瑞典',
-    'FI': '芬兰',
-    'NO': '挪威',
-    'IE': '爱尔兰',
-    'IT': '意大利',
-    'ES': '西班牙',
-    'PL': '波兰',
-    'AE': '阿联酋',
-    'CN': '中国',
+  static const Map<String, String> _countryNamesEn = <String, String>{
+    'HK': 'Hong Kong',
+    'TW': 'Taiwan',
+    'MO': 'Macao',
+    'JP': 'Japan',
+    'SG': 'Singapore',
+    'KR': 'South Korea',
+    'US': 'United States',
+    'GB': 'United Kingdom',
+    'UK': 'United Kingdom',
+    'DE': 'Germany',
+    'FR': 'France',
+    'NL': 'Netherlands',
+    'CA': 'Canada',
+    'AU': 'Australia',
+    'IN': 'India',
+    'TR': 'Turkey',
+    'RU': 'Russia',
+    'BR': 'Brazil',
+    'AR': 'Argentina',
+    'MY': 'Malaysia',
+    'TH': 'Thailand',
+    'VN': 'Vietnam',
+    'PH': 'Philippines',
+    'ID': 'Indonesia',
+    'CH': 'Switzerland',
+    'SE': 'Sweden',
+    'FI': 'Finland',
+    'NO': 'Norway',
+    'IE': 'Ireland',
+    'IT': 'Italy',
+    'ES': 'Spain',
+    'PL': 'Poland',
+    'AE': 'UAE',
+    'CN': 'China',
+    'LU': 'Luxembourg',
+    'KP': 'North Korea',
+    'AQ': 'Antarctica',
+    'AT': 'Austria',
+    'BE': 'Belgium',
+    'UA': 'Ukraine',
+    'CZ': 'Czechia',
+    'HU': 'Hungary',
+    'RO': 'Romania',
+    'BG': 'Bulgaria',
+    'GR': 'Greece',
+    'PT': 'Portugal',
+    'DK': 'Denmark',
+    'IS': 'Iceland',
+    'IL': 'Israel',
+    'SA': 'Saudi Arabia',
+    'ZA': 'South Africa',
+    'EG': 'Egypt',
+    'NG': 'Nigeria',
+    'MX': 'Mexico',
+    'CL': 'Chile',
+    'CO': 'Colombia',
+    'PE': 'Peru',
+    'NZ': 'New Zealand',
+    'KH': 'Cambodia',
+    'PK': 'Pakistan',
+    'KZ': 'Kazakhstan',
+    'EE': 'Estonia',
+    'LV': 'Latvia',
+    'LT': 'Lithuania',
   };
 
   @override

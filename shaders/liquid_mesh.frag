@@ -34,7 +34,7 @@ void main() {
 
   vec3 col;
   if (uIsDark > 0.5) {
-    // 扫书 Dark Theme (#080D1A) + sapphire, cyan-teal, amethyst orbs
+    // Deep Dark Theme (#080D1A) + sapphire, cyan-teal, amethyst orbs
     col = vec3(0.03137, 0.05098, 0.10196);
     col = evalOrb(
       coord, vec2(sz.x * 0.15, sz.y * 0.12), maxSide * 0.78,
@@ -52,7 +52,7 @@ void main() {
       vec3(0.50588, 0.54902, 0.97255), 0.08, col
     );
   } else {
-    // 扫书 Light Theme (#EEF3FC) + glacier-blue, aqua-lavender, rose-pearl orbs
+    // Soft Light Theme (#EEF3FC) + glacier-blue, aqua-lavender, rose-pearl orbs
     col = vec3(0.93333, 0.95294, 0.98824);
     col = evalOrb(
       coord, vec2(sz.x * 0.12, sz.y * 0.08), maxSide * 0.82,

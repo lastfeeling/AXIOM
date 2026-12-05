@@ -2,6 +2,7 @@ import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
 import '../../models/subscription_group.dart';
+import '../l10n/app_i18n.dart';
 
 /// Cleaned, non-destructive presentation metadata derived from a [ProxyNode].
 ///
@@ -24,7 +25,7 @@ class CleanedNodeDisplay {
   final String regionalShortTitle;
   final List<String> tags;
 
-  /// Concise bottom-line subtitle inside node tiles (e.g. `Hy2 · BGP · 流媒` or `VLESS`).
+  /// Concise bottom-line subtitle inside node tiles (e.g. `Hy2 · BGP · Stream` or `VLESS`).
   String buildSubtitle({String? sourceLabel}) {
     final proto = tags.isNotEmpty
         ? _shortProtocolName(node.protocol)
@@ -37,11 +38,11 @@ class CleanedNodeDisplay {
     return parts.join(' · ');
   }
 
-  /// Subtitle for Hero Connection Card (e.g. `Hysteria2 · 新加坡 · BGP`).
+  /// Subtitle for Hero Connection Card (e.g. `Hysteria2 · Singapore · BGP`).
   String get heroSubtitle {
     final parts = <String>[
       node.protocol.displayName,
-      if (regionName.isNotEmpty && regionName != '其他') regionName,
+      if (regionName.isNotEmpty && regionName != tr('Other')) regionName,
       ...tags.take(2),
     ];
     return parts.join(' · ');
@@ -74,26 +75,26 @@ class RegionalNodeBucket {
 }
 
 class NodeDisplayCleaner {
-  static final Expando<CleanedNodeDisplay> _displayMemo =
-      Expando<CleanedNodeDisplay>('cleanedNodeDisplayMemo');
+  static final Expando<(AppLanguage, CleanedNodeDisplay)> _displayMemo =
+      Expando<(AppLanguage, CleanedNodeDisplay)>('cleanedNodeDisplayMemo');
 
   static final RegExp _infoNodeRegex = RegExp(
-    r'(剩余流量|流量剩余|可用流量|套餐到期|到期时间|过期时间|有效期至|距离下次重置|下次重置|流量重置|重置剩余|最新网址|防失联|发布页|官方频道|售后群|请更新订阅|套餐已到期)',
+    r'(remaining\s*traffic|traffic\s*left|available\s*traffic|data\s*left|plan\s*expir|expir(?:e|y|ation)|valid\s*until|next\s*reset|traffic\s*reset|reset\s*in|latest\s*url|official\s*(?:site|channel)|support\s*group|update\s*subscription|plan\s*expired)',
     caseSensitive: false,
   );
 
   static final RegExp _trafficExtractRegex = RegExp(
-    r'(?:剩余流量|流量剩余|可用流量)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?\s*[TGMK]i?B?)',
+    r'(?:remaining\s*traffic|traffic\s*left|available\s*traffic|data\s*left)\s*[:]?\s*([0-9]+(?:\.[0-9]+)?\s*[TGMK]i?B?)',
     caseSensitive: false,
   );
 
   static final RegExp _resetDaysExtractRegex = RegExp(
-    r'(?:距离下次重置(?:剩余)?|下次重置(?:剩余)?|重置剩余)\s*[:：]?\s*(\d+)\s*天',
+    r'(?:next\s*reset(?:\s*in)?|traffic\s*reset(?:\s*in)?|reset\s*in)\s*[:]?\s*(\d+)\s*d(?:ays?)?',
     caseSensitive: false,
   );
 
   static final RegExp _expireDateExtractRegex = RegExp(
-    r'(?:套餐到期|到期时间|过期时间|有效期至?)\s*[:：]?\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})',
+    r'(?:plan\s*expir(?:es?|y)|expir(?:es?|y|ation)(?:\s*date)?|valid\s*until)\s*[:]?\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})',
     caseSensitive: false,
   );
 
@@ -102,149 +103,161 @@ class NodeDisplayCleaner {
     unicode: true,
   );
 
-  static final RegExp _cjkGluedDigitsRegex = RegExp(
-    r'([\u4e00-\u9fff])(\d{1,3})$',
-  );
-
   static final RegExp _jmsNodeRegex = RegExp(
     r'^JMS-\d+@([a-z0-9\-]+)\.',
     caseSensitive: false,
   );
 
   static const Map<String, String> _regionNames = <String, String>{
-    'HK': '香港',
-    'TW': '台湾',
-    'MO': '澳门',
-    'SG': '新加坡',
-    'JP': '日本',
-    'KR': '韩国',
-    'US': '美国',
-    'GB': '英国',
-    'DE': '德国',
-    'FR': '法国',
-    'NL': '荷兰',
-    'RU': '俄罗斯',
-    'CA': '加拿大',
-    'AU': '澳大利亚',
-    'IN': '印度',
-    'TR': '土耳其',
-    'BR': '巴西',
-    'AR': '阿根廷',
-    'MY': '马来西亚',
-    'TH': '泰国',
-    'VN': '越南',
-    'PH': '菲律宾',
-    'ID': '印尼',
-    'CH': '瑞士',
-    'SE': '瑞典',
-    'FI': '芬兰',
-    'NO': '挪威',
-    'IE': '爱尔兰',
-    'IT': '意大利',
-    'ES': '西班牙',
-    'PL': '波兰',
-    'AE': '阿联酋',
-    'CN': '中国',
-    'LU': '卢森堡',
-    'KP': '朝鲜',
-    'AQ': '南极洲',
-    'AT': '奥地利',
-    'BE': '比利时',
-    'UA': '乌克兰',
-    'CZ': '捷克',
-    'HU': '匈牙利',
-    'RO': '罗马尼亚',
-    'BG': '保加利亚',
-    'GR': '希腊',
-    'PT': '葡萄牙',
-    'DK': '丹麦',
-    'IS': '冰岛',
-    'IL': '以色列',
-    'SA': '沙特',
-    'ZA': '南非',
-    'EG': '埃及',
-    'NG': '尼日利亚',
-    'MX': '墨西哥',
-    'CL': '智利',
-    'CO': '哥伦比亚',
-    'PE': '秘鲁',
-    'NZ': '新西兰',
-    'KH': '柬埔寨',
-    'PK': '巴基斯坦',
-    'KZ': '哈萨克斯坦',
-    'EE': '爱沙尼亚',
-    'LV': '拉脱维亚',
-    'LT': '立陶宛',
+    'HK': 'Hong Kong',
+    'TW': 'Taiwan',
+    'MO': 'Macao',
+    'SG': 'Singapore',
+    'JP': 'Japan',
+    'KR': 'South Korea',
+    'US': 'United States',
+    'GB': 'United Kingdom',
+    'DE': 'Germany',
+    'FR': 'France',
+    'NL': 'Netherlands',
+    'RU': 'Russia',
+    'CA': 'Canada',
+    'AU': 'Australia',
+    'IN': 'India',
+    'TR': 'Turkey',
+    'BR': 'Brazil',
+    'AR': 'Argentina',
+    'MY': 'Malaysia',
+    'TH': 'Thailand',
+    'VN': 'Vietnam',
+    'PH': 'Philippines',
+    'ID': 'Indonesia',
+    'CH': 'Switzerland',
+    'SE': 'Sweden',
+    'FI': 'Finland',
+    'NO': 'Norway',
+    'IE': 'Ireland',
+    'IT': 'Italy',
+    'ES': 'Spain',
+    'PL': 'Poland',
+    'AE': 'UAE',
+    'CN': 'China',
+    'LU': 'Luxembourg',
+    'KP': 'North Korea',
+    'AQ': 'Antarctica',
+    'AT': 'Austria',
+    'BE': 'Belgium',
+    'UA': 'Ukraine',
+    'CZ': 'Czechia',
+    'HU': 'Hungary',
+    'RO': 'Romania',
+    'BG': 'Bulgaria',
+    'GR': 'Greece',
+    'PT': 'Portugal',
+    'DK': 'Denmark',
+    'IS': 'Iceland',
+    'IL': 'Israel',
+    'SA': 'Saudi Arabia',
+    'ZA': 'South Africa',
+    'EG': 'Egypt',
+    'NG': 'Nigeria',
+    'MX': 'Mexico',
+    'CL': 'Chile',
+    'CO': 'Colombia',
+    'PE': 'Peru',
+    'NZ': 'New Zealand',
+    'KH': 'Cambodia',
+    'PK': 'Pakistan',
+    'KZ': 'Kazakhstan',
+    'EE': 'Estonia',
+    'LV': 'Latvia',
+    'LT': 'Lithuania',
   };
 
   static final List<(String, RegExp)> _regionMatchers = <(String, RegExp)>[
-    ('SG', RegExp(r'新加坡|狮城|\bSGP?\b|Singapore', caseSensitive: false)),
-    ('JP', RegExp(r'日本|东京|大阪|名古屋|\bJPN?\b|Japan|Tokyo|Osaka', caseSensitive: false)),
-    ('HK', RegExp(r'香港|\bHKG?\b|Hong\s*Kong', caseSensitive: false)),
-    ('TW', RegExp(r'台湾|台北|新北|彰化|\bTWN?\b|Taiwan|Taipei', caseSensitive: false)),
-    ('MO', RegExp(r'澳门|\bMAC\b|Macao|Macau', caseSensitive: false)),
-    ('KR', RegExp(r'韩国|首尔|春川|\bKOR\b|\bKR\b|Korea|Seoul', caseSensitive: false)),
-    ('US', RegExp(r'美国|洛杉矶|圣何塞|硅谷|西雅图|纽约|芝加哥|达拉斯|\bUSA?\b|America|Los\s*Angeles|Seattle', caseSensitive: false)),
-    ('GB', RegExp(r'英国|伦敦|曼彻斯特|\bGBR?\b|\bUK\b|London|Britain', caseSensitive: false)),
-    ('DE', RegExp(r'德国|法兰克福|柏林|\bDEU?\b|Germany|Frankfurt', caseSensitive: false)),
-    ('FR', RegExp(r'法国|巴黎|马赛|\bFRA?\b|France|Paris', caseSensitive: false)),
-    ('NL', RegExp(r'荷兰|阿姆斯特丹|\bNLD?\b|Netherlands|Amsterdam', caseSensitive: false)),
-    ('RU', RegExp(r'俄罗斯|莫斯科|伯力|新西伯利亚|\bRUS?\b|Russia|Moscow', caseSensitive: false)),
-    ('CA', RegExp(r'加拿大|多伦多|温哥华|蒙特利尔|\bCAN\b|Canada|Toronto|Vancouver', caseSensitive: false)),
-    ('AU', RegExp(r'澳大利亚|澳洲|悉尼|墨尔本|\bAUS?\b|Australia|Sydney', caseSensitive: false)),
-    ('IN', RegExp(r'印度|孟买|新德里|\bIND\b|India|Mumbai', caseSensitive: false)),
-    ('TR', RegExp(r'土耳其|伊斯坦布尔|\bTUR?\b|Turkey|Istanbul', caseSensitive: false)),
-    ('MY', RegExp(r'马来西亚|大马|吉隆坡|\bMYS?\b|Malaysia', caseSensitive: false)),
-    ('TH', RegExp(r'泰国|曼谷|\bTHA?\b|Thailand|Bangkok', caseSensitive: false)),
-    ('VN', RegExp(r'越南|胡志明|河内|\bVNM?\b|Vietnam', caseSensitive: false)),
-    ('PH', RegExp(r'菲律宾|马尼拉|\bPHL?\b|Philippines|Manila', caseSensitive: false)),
-    ('ID', RegExp(r'印尼|印度尼西亚|雅加达|\bIDN\b|Indonesia|Jakarta', caseSensitive: false)),
-    ('BR', RegExp(r'巴西|圣保罗|\bBRA?\b|Brazil', caseSensitive: false)),
-    ('AR', RegExp(r'阿根廷|布宜诺斯|\bARG\b|Argentina', caseSensitive: false)),
-    ('CH', RegExp(r'瑞士|苏黎世|\bCHE\b|Switzerland|Zurich', caseSensitive: false)),
-    ('SE', RegExp(r'瑞典|斯德哥尔摩|\bSWE\b|Sweden', caseSensitive: false)),
-    ('FI', RegExp(r'芬兰|赫尔辛基|\bFIN\b|Finland', caseSensitive: false)),
-    ('NO', RegExp(r'挪威|奥斯陆|\bNOR\b|Norway', caseSensitive: false)),
-    ('IE', RegExp(r'爱尔兰|都柏林|\bIRL\b|Ireland|Dublin', caseSensitive: false)),
-    ('IT', RegExp(r'意大利|米兰|罗马|\bITA\b|Italy|Milan', caseSensitive: false)),
-    ('ES', RegExp(r'西班牙|马德里|\bESP\b|Spain|Madrid', caseSensitive: false)),
-    ('PL', RegExp(r'波兰|华沙|\bPOL\b|Poland|Warsaw', caseSensitive: false)),
-    ('AE', RegExp(r'阿联酋|迪拜|\bARE\b|\bUAE\b|Dubai', caseSensitive: false)),
-    ('LU', RegExp(r'卢森堡|\bLUX\b|Luxembourg', caseSensitive: false)),
-    ('KP', RegExp(r'朝鲜|\bPRK\b|North\s*Korea', caseSensitive: false)),
-    ('AQ', RegExp(r'南极|Antarctica', caseSensitive: false)),
-    ('AT', RegExp(r'奥地利|维也纳|\bAUT\b|Austria|Vienna', caseSensitive: false)),
-    ('BE', RegExp(r'比利时|布鲁塞尔|\bBEL\b|Belgium', caseSensitive: false)),
-    ('UA', RegExp(r'乌克兰|基辅|\bUKR\b|Ukraine', caseSensitive: false)),
-    ('CZ', RegExp(r'捷克|布拉格|\bCZE\b|Czech', caseSensitive: false)),
-    ('HU', RegExp(r'匈牙利|布达佩斯|\bHUN\b|Hungary', caseSensitive: false)),
-    ('RO', RegExp(r'罗马尼亚|\bROU\b|Romania', caseSensitive: false)),
-    ('DK', RegExp(r'丹麦|哥本哈根|\bDNK\b|Denmark', caseSensitive: false)),
-    ('IS', RegExp(r'冰岛|\bISL\b|Iceland', caseSensitive: false)),
-    ('IL', RegExp(r'以色列|\bISR\b|Israel', caseSensitive: false)),
-    ('NZ', RegExp(r'新西兰|\bNZL\b|New\s*Zealand', caseSensitive: false)),
-    ('MX', RegExp(r'墨西哥|\bMEX\b|Mexico', caseSensitive: false)),
-    ('CN', RegExp(r'中国大陆|深圳|上海|北京|广州', caseSensitive: false)),
+    ('SG', RegExp(r'\bSGP?\b|\bSIN\b|Singapore', caseSensitive: false)),
+    ('JP', RegExp(r'\bJPN?\b|\bNRT\b|\bHND\b|\bKIX\b|Japan|Tokyo|Osaka|Nagoya', caseSensitive: false)),
+    ('HK', RegExp(r'\bHKG?\b|Hong\s*Kong', caseSensitive: false)),
+    ('TW', RegExp(r'\bTWN?\b|\bTPE\b|Taiwan|Taipei|Taichung|Changhua', caseSensitive: false)),
+    ('MO', RegExp(r'\bMAC\b|Macao|Macau', caseSensitive: false)),
+    ('KR', RegExp(r'\bKOR\b|\bKR\b|\bICN\b|Korea|Seoul|Chuncheon|Busan', caseSensitive: false)),
+    ('US', RegExp(r'\bUSA?\b|\bLAX\b|\bSJC\b|\bSEA\b|\bJFK\b|\bORD\b|\bDFW\b|United\s*States|America|Los\s*Angeles|San\s*Jose|Silicon\s*Valley|Seattle|New\s*York|Chicago|Dallas', caseSensitive: false)),
+    ('GB', RegExp(r'\bGBR?\b|\bUK\b|\bLHR\b|United\s*Kingdom|London|Manchester|Britain', caseSensitive: false)),
+    ('DE', RegExp(r'\bDEU?\b|Germany|Frankfurt|Berlin', caseSensitive: false)),
+    ('FR', RegExp(r'\bFRA?\b|\bCDG\b|France|Paris|Marseille', caseSensitive: false)),
+    ('NL', RegExp(r'\bNLD?\b|\bAMS\b|Netherlands|Amsterdam', caseSensitive: false)),
+    ('RU', RegExp(r'\bRUS?\b|Russia|Moscow|Novosibirsk|Khabarovsk', caseSensitive: false)),
+    ('CA', RegExp(r'\bCAN\b|\bYYZ\b|\bYVR\b|Canada|Toronto|Vancouver|Montreal', caseSensitive: false)),
+    ('AU', RegExp(r'\bAUS?\b|\bSYD\b|\bMEL\b|Australia|Sydney|Melbourne', caseSensitive: false)),
+    ('IN', RegExp(r'\bIND\b|\bBOM\b|India|Mumbai|New\s*Delhi', caseSensitive: false)),
+    ('TR', RegExp(r'\bTUR?\b|\bIST\b|Turkey|Istanbul', caseSensitive: false)),
+    ('MY', RegExp(r'\bMYS?\b|\bKUL\b|Malaysia|Kuala\s*Lumpur', caseSensitive: false)),
+    ('TH', RegExp(r'\bTHA?\b|\bBKK\b|Thailand|Bangkok', caseSensitive: false)),
+    ('VN', RegExp(r'\bVNM?\b|Vietnam|Ho\s*Chi\s*Minh|Hanoi', caseSensitive: false)),
+    ('PH', RegExp(r'\bPHL?\b|\bMNL\b|Philippines|Manila', caseSensitive: false)),
+    ('ID', RegExp(r'\bIDN\b|\bCGK\b|Indonesia|Jakarta', caseSensitive: false)),
+    ('BR', RegExp(r'\bBRA?\b|\bGRU\b|Brazil|Sao\s*Paulo', caseSensitive: false)),
+    ('AR', RegExp(r'\bARG\b|Argentina|Buenos\s*Aires', caseSensitive: false)),
+    ('CH', RegExp(r'\bCHE\b|\bZRH\b|Switzerland|Zurich', caseSensitive: false)),
+    ('SE', RegExp(r'\bSWE\b|\bARN\b|Sweden|Stockholm', caseSensitive: false)),
+    ('FI', RegExp(r'\bFIN\b|\bHEL\b|Finland|Helsinki', caseSensitive: false)),
+    ('NO', RegExp(r'\bNOR\b|\bOSL\b|Norway|Oslo', caseSensitive: false)),
+    ('IE', RegExp(r'\bIRL\b|\bDUB\b|Ireland|Dublin', caseSensitive: false)),
+    ('IT', RegExp(r'\bITA\b|\bMXP\b|Italy|Milan|Rome', caseSensitive: false)),
+    ('ES', RegExp(r'\bESP\b|\bMAD\b|Spain|Madrid', caseSensitive: false)),
+    ('PL', RegExp(r'\bPOL\b|\bWAW\b|Poland|Warsaw', caseSensitive: false)),
+    ('AE', RegExp(r'\bARE\b|\bUAE\b|\bDXB\b|Dubai', caseSensitive: false)),
+    ('LU', RegExp(r'\bLUX\b|Luxembourg', caseSensitive: false)),
+    ('KP', RegExp(r'\bPRK\b|North\s*Korea', caseSensitive: false)),
+    ('AQ', RegExp(r'Antarctica', caseSensitive: false)),
+    ('AT', RegExp(r'\bAUT\b|\bVIE\b|Austria|Vienna', caseSensitive: false)),
+    ('BE', RegExp(r'\bBEL\b|\bBRU\b|Belgium|Brussels', caseSensitive: false)),
+    ('UA', RegExp(r'\bUKR\b|Ukraine|Kyiv', caseSensitive: false)),
+    ('CZ', RegExp(r'\bCZE\b|\bPRG\b|Czech(?:ia)?|Prague', caseSensitive: false)),
+    ('HU', RegExp(r'\bHUN\b|\bBUD\b|Hungary|Budapest', caseSensitive: false)),
+    ('RO', RegExp(r'\bROU\b|Romania|Bucharest', caseSensitive: false)),
+    ('BG', RegExp(r'\bBGR\b|Bulgaria|Sofia', caseSensitive: false)),
+    ('GR', RegExp(r'\bGRC\b|Greece|Athens', caseSensitive: false)),
+    ('PT', RegExp(r'\bPRT\b|Portugal|Lisbon', caseSensitive: false)),
+    ('DK', RegExp(r'\bDNK\b|\bCPH\b|Denmark|Copenhagen', caseSensitive: false)),
+    ('IS', RegExp(r'\bISL\b|Iceland', caseSensitive: false)),
+    ('IL', RegExp(r'\bISR\b|Israel|Tel\s*Aviv', caseSensitive: false)),
+    ('SA', RegExp(r'\bSAU\b|Saudi\s*Arabia|Riyadh', caseSensitive: false)),
+    ('ZA', RegExp(r'\bZAF\b|South\s*Africa|Johannesburg', caseSensitive: false)),
+    ('EG', RegExp(r'\bEGY\b|Egypt|Cairo', caseSensitive: false)),
+    ('NG', RegExp(r'\bNGA\b|Nigeria|Lagos', caseSensitive: false)),
+    ('CL', RegExp(r'\bCHL\b|Chile|Santiago', caseSensitive: false)),
+    ('CO', RegExp(r'\bCOL\b|Colombia|Bogota', caseSensitive: false)),
+    ('PE', RegExp(r'\bPER\b|Peru|Lima', caseSensitive: false)),
+    ('NZ', RegExp(r'\bNZL\b|\bAKL\b|New\s*Zealand|Auckland', caseSensitive: false)),
+    ('KH', RegExp(r'\bKHM\b|Cambodia', caseSensitive: false)),
+    ('PK', RegExp(r'\bPAK\b|Pakistan', caseSensitive: false)),
+    ('KZ', RegExp(r'\bKAZ\b|Kazakhstan', caseSensitive: false)),
+    ('EE', RegExp(r'\bEST\b|Estonia', caseSensitive: false)),
+    ('LV', RegExp(r'\bLVA\b|Latvia', caseSensitive: false)),
+    ('LT', RegExp(r'\bLTU\b|Lithuania', caseSensitive: false)),
+    ('MX', RegExp(r'\bMEX\b|Mexico', caseSensitive: false)),
+    ('CN', RegExp(r'\bCHN\b|China|Shenzhen|Shanghai|Beijing|Guangzhou', caseSensitive: false)),
   ];
 
   static final Map<String, RegExp> _leadingRegionPrefixStrip = <String, RegExp>{
-    'SG': RegExp(r'^(?:新加坡|狮城|Singapore|SG)[\s\-_·]*', caseSensitive: false),
-    'JP': RegExp(r'^(?:日本|Japan|JP)[\s\-_·]*', caseSensitive: false),
-    'HK': RegExp(r'^(?:香港|Hong\s*Kong|HK)[\s\-_·]*', caseSensitive: false),
-    'TW': RegExp(r'^(?:台湾|Taiwan|TW)[\s\-_·]*', caseSensitive: false),
-    'MO': RegExp(r'^(?:澳门|Macau|MO)[\s\-_·]*', caseSensitive: false),
-    'KR': RegExp(r'^(?:韩国|Korea|KR)[\s\-_·]*', caseSensitive: false),
-    'US': RegExp(r'^(?:美国|USA?|America)[\s\-_·]*', caseSensitive: false),
-    'GB': RegExp(r'^(?:英国|UK|GB|Britain)[\s\-_·]*', caseSensitive: false),
-    'DE': RegExp(r'^(?:德国|Germany|DE)[\s\-_·]*', caseSensitive: false),
-    'FR': RegExp(r'^(?:法国|France|FR)[\s\-_·]*', caseSensitive: false),
-    'NL': RegExp(r'^(?:荷兰|Netherlands|NL)[\s\-_·]*', caseSensitive: false),
-    'RU': RegExp(r'^(?:俄罗斯|Russia|RU)[\s\-_·]*', caseSensitive: false),
-    'CA': RegExp(r'^(?:加拿大|Canada|CA)[\s\-_·]*', caseSensitive: false),
-    'AU': RegExp(r'^(?:澳大利亚|澳洲|Australia|AU)[\s\-_·]*', caseSensitive: false),
+    'SG': RegExp(r'^(?:Singapore|SGP?|SIN)[\s\-_·.]*', caseSensitive: false),
+    'JP': RegExp(r'^(?:Japan|JPN?)[\s\-_·.]*', caseSensitive: false),
+    'HK': RegExp(r'^(?:Hong\s*Kong|HKG?)[\s\-_·.]*', caseSensitive: false),
+    'TW': RegExp(r'^(?:Taiwan|TWN?)[\s\-_·.]*', caseSensitive: false),
+    'MO': RegExp(r'^(?:Macao|Macau|MAC|MO)[\s\-_·.]*', caseSensitive: false),
+    'KR': RegExp(r'^(?:South\s*Korea|Korea|KOR|KR)[\s\-_·.]*', caseSensitive: false),
+    'US': RegExp(r'^(?:United\s*States|USA?|America)[\s\-_·.]*', caseSensitive: false),
+    'GB': RegExp(r'^(?:United\s*Kingdom|UK|GBR?|Britain)[\s\-_·.]*', caseSensitive: false),
+    'DE': RegExp(r'^(?:Germany|DEU?)[\s\-_·.]*', caseSensitive: false),
+    'FR': RegExp(r'^(?:France|FRA?)[\s\-_·.]*', caseSensitive: false),
+    'NL': RegExp(r'^(?:Netherlands|NLD?)[\s\-_·.]*', caseSensitive: false),
+    'RU': RegExp(r'^(?:Russia|RUS?)[\s\-_·.]*', caseSensitive: false),
+    'CA': RegExp(r'^(?:Canada|CAN|CA)[\s\-_·.]*', caseSensitive: false),
+    'AU': RegExp(r'^(?:Australia|AUS?)[\s\-_·.]*', caseSensitive: false),
   };
 
-  /// Returns true when [node] is an airport account/traffic/expiry pseudo-node
+  /// Returns true when [node] is an account/traffic/expiry notice pseudo-node
   /// rather than a real proxy server.
   static bool isInfoNoticeNode(ProxyNode node) {
     if (node.isChained) return false;
@@ -253,8 +266,8 @@ class NodeDisplayCleaner {
     return _infoNodeRegex.hasMatch(raw);
   }
 
-  /// Extracts a concise package summary (e.g. `352.9G · 3天重置`) from either
-  /// HTTP `SubscriptionTrafficInfo` headers OR airport pseudo-nodes in [allGroupNodes].
+  /// Extracts a concise quota summary (e.g. `352.9G · Reset in 3d`) from either
+  /// HTTP `SubscriptionTrafficInfo` headers OR notice pseudo-nodes in [allGroupNodes].
   static String extractSubscriptionSummary(
     SubscriptionGroup group,
     List<ProxyNode> allGroupNodes,
@@ -272,7 +285,7 @@ class NodeDisplayCleaner {
       final dt = DateTime.fromMillisecondsSinceEpoch(t.expireTimestamp! * 1000);
       final days = dt.difference(DateTime.now()).inDays;
       if (days >= 0 && days <= 365) {
-        expireText = '$days天到期';
+        expireText = trArgs('Expires in {days}d', {'days': days});
       } else {
         expireText =
             '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
@@ -306,7 +319,7 @@ class NodeDisplayCleaner {
       if (resetText == null) {
         final m = _resetDaysExtractRegex.firstMatch(name);
         if (m != null) {
-          resetText = '${m.group(1)}天重置';
+          resetText = trArgs('Reset in {days}d', {'days': m.group(1)});
         }
       }
       if (expireText == null) {
@@ -324,18 +337,19 @@ class NodeDisplayCleaner {
     return parts.join(' · ');
   }
 
-  /// Memoized non-destructive display decomposition for [node].
+  /// Memoized non-destructive display decomposition for [node], invalidated on language switch.
   static CleanedNodeDisplay clean(ProxyNode node) {
+    final lang = AppI18n.language;
     final cached = _displayMemo[node];
-    if (cached != null) return cached;
+    if (cached != null && cached.$1 == lang) return cached.$2;
 
     final raw = node.name.trim();
     final flagCode = _extractUnicodeFlagCountryCode(raw);
     final noEmoji = raw.replaceAll(_emojiStripRegex, '').trim();
 
-    // Split pipe-delimited segments: e.g. `新加坡专线02|BGP|流媒体|0.1x`
+    // Split pipe-delimited segments: e.g. `Singapore 02 | BGP | Stream | 0.1x`
     final segments = noEmoji
-        .split(RegExp(r'\s*[|｜丨]\s*'))
+        .split(RegExp(r'\s*\|\s*'))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
@@ -343,22 +357,23 @@ class NodeDisplayCleaner {
     var primary = segments.isNotEmpty ? segments.first : noEmoji;
     final extraRaw = segments.length > 1 ? segments.sublist(1) : <String>[];
 
-    // Also pull short bracket tags like `[0.1x]` or `[IEPL]` out of primary
+    // Pull short bracket tags like `[0.1x]` or `[IEPL]` out of primary
     primary = primary.replaceAllMapped(
-      RegExp(r'\s*[\[【(（]([^\]】)）]{1,8})[\]】)）]'),
+      RegExp(r'\s*[\[(]([^\])]{1,10})[\])]'),
       (m) {
         final inner = m.group(1)!.trim();
-        // Keep `(副本)` in title when user duplicated a node
-        if (inner == '副本') return ' ($inner)';
+        // Keep `(Copy)` in title when user duplicated a node
+        if (inner.toLowerCase() == 'copy' || inner == tr('Copy')) {
+          return ' ($inner)';
+        }
         extraRaw.insert(0, inner);
         return '';
       },
     ).trim();
 
     // Strip decorative outer bracket characters from longer names while preserving content
-    // e.g. `【ipv6-香港A-移动联通专用01】` -> `ipv6-香港A-移动联通专用01`
     primary = primary
-        .replaceAll(RegExp(r'[【】\[\]]+'), ' ')
+        .replaceAll(RegExp(r'[\[\]]+'), ' ')
         .replaceAll(RegExp(r'\s{2,}'), ' ')
         .trim();
 
@@ -368,19 +383,15 @@ class NodeDisplayCleaner {
       primary = 'JMS ${jmsMatch.group(1)!}';
     }
 
-    // Add breathing space between CJK word and trailing number (`新加坡专线02` -> `新加坡专线 02`)
-    primary = primary.replaceFirstMapped(
-      _cjkGluedDigitsRegex,
-      (m) => '${m.group(1)} ${m.group(2)}',
-    );
     if (primary.isEmpty) {
       primary = noEmoji.isNotEmpty ? noEmoji : raw;
     }
 
     final code = _detectCountryCode(raw, primary, flagCode);
-    final regionName = _regionNames[code] ?? '其他';
+    final rawRegion = _regionNames[code];
+    final regionName = rawRegion != null ? tr(rawRegion) : tr('Other');
 
-    // Normalize extra tags (BGP, IEPL, 流媒, 0.1x...)
+    // Normalize extra tags (BGP, IEPL, Stream, 0.1x...)
     final tags = <String>[];
     for (final rawTag in extraRaw) {
       final norm = _normalizeTag(rawTag);
@@ -409,7 +420,7 @@ class NodeDisplayCleaner {
       regionalShortTitle: shortTitle,
       tags: tags,
     );
-    _displayMemo[node] = result;
+    _displayMemo[node] = (lang, result);
     return result;
   }
 
@@ -447,9 +458,10 @@ class NodeDisplayCleaner {
         }
       }
       final code = key == 'OTHER' ? '' : key;
+      final rawRegion = _regionNames[code];
       final name = code.isEmpty
-          ? (singleFallbackOnly ? '全部节点' : '其他节点')
-          : (_regionNames[code] ?? code);
+          ? (singleFallbackOnly ? tr('All Nodes') : tr('Other Nodes'))
+          : (rawRegion != null ? tr(rawRegion) : code);
       buckets.add(
         RegionalNodeBucket(
           countryCode: code,
@@ -521,12 +533,22 @@ class NodeDisplayCleaner {
     if (upper.contains('IPLC')) return 'IPLC';
     if (upper.contains('AIA')) return 'AIA';
     if (upper.contains('CN2')) return 'CN2';
-    if (t.contains('流媒体') || t.contains('解锁')) return '流媒';
-    if (t.contains('家宽') || t.contains('住宅')) return '家宽';
-    if (t.contains('原生')) return '原生';
-    if (t.contains('游戏') || upper == 'UDP') return '游戏';
-    final rateMatch =
-        RegExp(r'(\d+(?:\.\d+)?)\s*[xX倍]').firstMatch(t);
+    if (upper.contains('STREAM') ||
+        upper.contains('UNLOCK') ||
+        upper.contains('NETFLIX') ||
+        upper.contains('MEDIA')) {
+      return tr('Stream');
+    }
+    if (upper.contains('RESIDENTIAL') ||
+        upper.contains('ISP') ||
+        upper.contains('HOME')) {
+      return tr('Residential');
+    }
+    if (upper.contains('NATIVE')) return tr('Native');
+    if (upper.contains('GAME') || upper.contains('GAMING') || upper == 'UDP') {
+      return tr('Gaming');
+    }
+    final rateMatch = RegExp(r'(\d+(?:\.\d+)?)\s*[xX]').firstMatch(t);
     if (rateMatch != null) {
       return '${rateMatch.group(1)}x';
     }

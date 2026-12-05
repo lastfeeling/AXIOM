@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 
 import '../../models/subscription_group.dart';
+import '../l10n/app_i18n.dart';
 
 class StaticPolicyGroup {
   const StaticPolicyGroup({
@@ -56,7 +57,14 @@ class ParsedProfileStructure {
 /// Offline static inspector for Full Profile Mode (Clash YAML & sing-box JSON).
 /// Allows inspecting policy groups & routing rules and pre-selecting outbounds BEFORE connecting.
 class ProfileStructureParser {
-  static final Map<int, ({String raw, RawProfileFormat? format, ParsedProfileStructure parsed})>
+  static final Map<
+          int,
+          ({
+            String raw,
+            RawProfileFormat? format,
+            AppLanguage lang,
+            ParsedProfileStructure parsed,
+          })>
       _cache = {};
   static const int _maxCacheEntries = 12;
 
@@ -66,15 +74,18 @@ class ProfileStructureParser {
     final content = raw.trim();
     if (content.isEmpty) return ParsedProfileStructure.empty;
 
+    final lang = AppI18n.language;
     final key = Object.hash(
       group.id,
       group.rawFormat,
+      lang,
       content.length,
       content.hashCode,
     );
     final hit = _cache[key];
     if (hit != null &&
         hit.format == group.rawFormat &&
+        hit.lang == lang &&
         (identical(hit.raw, raw) || hit.raw == content)) {
       return hit.parsed;
     }
@@ -83,7 +94,12 @@ class ProfileStructureParser {
     if (_cache.length >= _maxCacheEntries) {
       _cache.remove(_cache.keys.first);
     }
-    _cache[key] = (raw: raw, format: group.rawFormat, parsed: result);
+    _cache[key] = (
+      raw: raw,
+      format: group.rawFormat,
+      lang: lang,
+      parsed: result,
+    );
     return result;
   }
 
@@ -150,7 +166,7 @@ class ProfileStructureParser {
         String payload;
         String target;
         if (type.toUpperCase() == 'MATCH' || type.toUpperCase() == 'FINAL') {
-          payload = '兜底匹配';
+          payload = tr('Fallback Match');
           target = parts[1];
         } else if (parts.length >= 3) {
           payload = parts[1];
@@ -246,7 +262,11 @@ class ProfileStructureParser {
       final finalOut = route['final']?.toString();
       if (finalOut != null && finalOut.isNotEmpty) {
         rules.add(
-          StaticProfileRule(type: 'FINAL', payload: '默认兜底', target: finalOut),
+          StaticProfileRule(
+            type: 'FINAL',
+            payload: tr('Default Fallback'),
+            target: finalOut,
+          ),
         );
         countByTarget[finalOut] = (countByTarget[finalOut] ?? 0) + 1;
       }

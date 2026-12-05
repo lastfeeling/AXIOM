@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/theme.dart';
+import '../core/l10n/app_i18n.dart';
 
 /// Unified minimalist 14px-radius borderless card search field (`AGENTS.md` §2).
 class CompactSearchField extends StatefulWidget {
@@ -75,7 +76,7 @@ class _CompactSearchFieldState extends State<CompactSearchField> {
           hintStyle: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
           suffixIcon: widget.value.isNotEmpty
               ? IconButton(
-                  tooltip: '清空',
+                  tooltip: tr('Clear'),
                   icon: const Icon(Icons.close_rounded, size: 17),
                   onPressed: () {
                     _ctrl.clear();

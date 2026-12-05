@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/compiler/singbox_config_compiler.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
@@ -161,11 +162,13 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          title: Text(widget.initialNode == null ? '新建节点' : '编辑节点'),
+          title: Text(
+            widget.initialNode == null ? tr('New Node') : tr('Edit Node'),
+          ),
           actions: [
             FilledButton(
               onPressed: _save,
-              child: const Text('保存'),
+              child: Text(tr('Save')),
             ),
             const SizedBox(width: 12),
           ],
@@ -178,10 +181,10 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
                 children: [
-                  _formCard(context, '基础信息', [
+                  _formCard(context, tr('Basic Info'), [
                     DropdownButtonFormField<ProxyProtocol>(
                       initialValue: _protocol,
-                      decoration: const InputDecoration(labelText: '协议'),
+                      decoration: InputDecoration(labelText: tr('Protocol')),
                       items: [
                         for (final p in ProxyProtocol.values)
                           DropdownMenuItem(
@@ -203,9 +206,9 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _nameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '节点名称',
-                        hintText: '香港 01',
+                      decoration: InputDecoration(
+                        labelText: tr('Node Name'),
+                        hintText: 'Tokyo-Edge-01',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -215,12 +218,12 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                           flex: 3,
                           child: TextFormField(
                             controller: _serverCtrl,
-                            decoration: const InputDecoration(
-                              labelText: '服务器',
-                              hintText: '域名或 IP',
+                            decoration: InputDecoration(
+                              labelText: tr('Server'),
+                              hintText: tr('Domain or IP'),
                             ),
                             validator: (v) => (v == null || v.trim().isEmpty)
-                                ? '请填写服务器'
+                                ? tr('Server is required')
                                 : null,
                           ),
                         ),
@@ -229,11 +232,11 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                           child: TextFormField(
                             controller: _portCtrl,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: '端口'),
+                            decoration: InputDecoration(labelText: tr('Port')),
                             validator: (v) {
                               final p = int.tryParse(v ?? '');
                               if (p == null || p < 1 || p > 65535) {
-                                return '端口无效';
+                                return tr('Invalid port');
                               }
                               return null;
                             },
@@ -243,7 +246,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                     ),
                   ]),
                   const SizedBox(height: 16),
-                  _formCard(context, '认证参数', [
+                  _formCard(context, tr('Authentication'), [
                     if (_protocol == ProxyProtocol.vless ||
                         _protocol == ProxyProtocol.vmess ||
                         _protocol == ProxyProtocol.tuic) ...[
@@ -262,7 +265,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         _protocol == ProxyProtocol.http) ...[
                       TextFormField(
                         controller: _passwordCtrl,
-                        decoration: const InputDecoration(labelText: '密码'),
+                        decoration: InputDecoration(labelText: tr('Password')),
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -270,7 +273,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         _protocol == ProxyProtocol.http) ...[
                       TextFormField(
                         controller: _usernameCtrl,
-                        decoration: const InputDecoration(labelText: '用户名'),
+                        decoration: InputDecoration(labelText: tr('Username')),
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -279,7 +282,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       TextFormField(
                         controller: _methodCtrl,
                         decoration: InputDecoration(
-                          labelText: '加密方式',
+                          labelText: tr('Cipher'),
                           hintText: _protocol == ProxyProtocol.shadowsocks
                               ? 'aes-256-gcm'
                               : 'auto',
@@ -290,8 +293,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                     if (_protocol == ProxyProtocol.vless)
                       TextFormField(
                         controller: _flowCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '流控',
+                        decoration: InputDecoration(
+                          labelText: tr('Flow'),
                           hintText: 'xtls-rprx-vision',
                         ),
                       ),
@@ -300,10 +303,12 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       _protocol == ProxyProtocol.vmess ||
                       _protocol == ProxyProtocol.trojan) ...[
                     const SizedBox(height: 16),
-                    _formCard(context, '传输层', [
+                    _formCard(context, tr('Transport'), [
                       DropdownButtonFormField<TransportType>(
                         initialValue: _transport,
-                        decoration: const InputDecoration(labelText: '传输协议'),
+                        decoration: InputDecoration(
+                          labelText: tr('Transport Protocol'),
+                        ),
                         items: [
                           for (final t in TransportType.values)
                             DropdownMenuItem(
@@ -321,31 +326,35 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _pathCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '路径',
+                          decoration: InputDecoration(
+                            labelText: tr('Path'),
                             hintText: '/ws',
                           ),
                         ),
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _hostCtrl,
-                          decoration: const InputDecoration(labelText: '伪装域名'),
+                          decoration: InputDecoration(
+                            labelText: tr('Host Header'),
+                          ),
                         ),
                       ],
                       if (_transport == TransportType.grpc) ...[
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _serviceNameCtrl,
-                          decoration: const InputDecoration(labelText: '服务名'),
+                          decoration: InputDecoration(
+                            labelText: tr('gRPC Service Name'),
+                          ),
                         ),
                       ],
                     ]),
                   ],
                   const SizedBox(height: 16),
-                  _formCard(context, '安全传输', [
+                  _formCard(context, tr('TLS & Security'), [
                     DropdownButtonFormField<TlsSecurityType>(
                       initialValue: _tls,
-                      decoration: const InputDecoration(labelText: '安全类型'),
+                      decoration: InputDecoration(labelText: tr('Security')),
                       items: [
                         for (final s in TlsSecurityType.values)
                           DropdownMenuItem(
@@ -369,8 +378,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                           Expanded(
                             child: TextFormField(
                               controller: _fpCtrl,
-                              decoration: const InputDecoration(
-                                labelText: '指纹',
+                              decoration: InputDecoration(
+                                labelText: tr('Fingerprint'),
                                 hintText: 'chrome',
                               ),
                             ),
@@ -391,12 +400,16 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _pbkCtrl,
-                          decoration: const InputDecoration(labelText: '公钥'),
+                          decoration: InputDecoration(
+                            labelText: tr('Public Key'),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _sidCtrl,
-                          decoration: const InputDecoration(labelText: '短 ID'),
+                          decoration: InputDecoration(
+                            labelText: tr('Short ID'),
+                          ),
                         ),
                       ],
                     ],
@@ -407,7 +420,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       children: [
                         SettingsSwitchRow(
                           icon: Icons.gpp_maybe_outlined,
-                          title: '跳过证书验证',
+                          title: tr('Skip Cert Verify'),
                           value: _allowInsecure,
                           onChanged: (v) => setState(() => _allowInsecure = v),
                         ),
@@ -423,8 +436,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                             child: TextFormField(
                               controller: _upMbpsCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: '上行 Mbps',
+                              decoration: InputDecoration(
+                                labelText: tr('Upload Mbps'),
                               ),
                             ),
                           ),
@@ -433,8 +446,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                             child: TextFormField(
                               controller: _downMbpsCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: '下行 Mbps',
+                              decoration: InputDecoration(
+                                labelText: tr('Download Mbps'),
                               ),
                             ),
                           ),
@@ -443,37 +456,39 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _obfsTypeCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '混淆类型',
+                        decoration: InputDecoration(
+                          labelText: tr('Obfs Type'),
                           hintText: 'salamander',
                         ),
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _obfsPassCtrl,
-                        decoration: const InputDecoration(labelText: '混淆密码'),
+                        decoration: InputDecoration(
+                          labelText: tr('Obfs Password'),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _mportCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '端口跳跃',
+                        decoration: InputDecoration(
+                          labelText: tr('Port Hopping'),
                           hintText: '20000-50000',
                         ),
                       ),
                     ]),
                   ],
                   const SizedBox(height: 16),
-                  _formCard(context, '链式代理', [
+                  _formCard(context, tr('Chain Proxy'), [
                     DropdownButtonFormField<String>(
                       initialValue:
                           candidateRelays.any((n) => n.id == _detourNodeId)
                               ? _detourNodeId
                               : '',
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '前置节点'),
+                      decoration: InputDecoration(labelText: tr('Front Proxy')),
                       items: [
-                        const DropdownMenuItem(value: '', child: Text('无')),
+                        DropdownMenuItem(value: '', child: Text(tr('None'))),
                         for (final relay in candidateRelays)
                           DropdownMenuItem(
                             value: relay.id,

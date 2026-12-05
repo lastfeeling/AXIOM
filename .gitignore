@@ -47,3 +47,10 @@ tools/sing-box/*.zip
 tools/sing-box/_extract/
 android/app/libs/libbox.aar
 assets/rulesets/*.srs
+
+# Local design sandboxes & agent notes
+/ui-studio/
+/docs/
+/axiom-nodes-redesign.html
+/.impeccable/
+/AGENTS.md

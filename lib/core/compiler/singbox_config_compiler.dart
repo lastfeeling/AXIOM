@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../constants/app_version.dart';
+import '../l10n/app_i18n.dart';
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
@@ -40,7 +41,7 @@ class CompiledSingBoxConfig {
 
   /// Dedicated loopback-only `mixed` inbound port routed straight to the active
   /// proxy outbound so Exit IP probing always measures node exit IP even when
-  /// `漏网之鱼` (`route.final`) is `direct` or `reject`.
+  /// final fallback (`route.final`) is `direct` or `reject`.
   final int probePort;
 
   String toPrettyJson() => const JsonEncoder.withIndent('  ').convert(configMap);
@@ -55,7 +56,7 @@ class ChainProxyValidator {
   }) {
     if (newDetourId == null || newDetourId.isEmpty) return null;
     if (newDetourId == nodeId) {
-      return '不能将节点自身设为前置代理';
+      return tr('Cannot set a node as its own upstream relay');
     }
     final byId = {for (final n in allNodes) n.id: n};
     final visited = <String>{nodeId};
@@ -63,12 +64,12 @@ class ChainProxyValidator {
     int depth = 0;
     while (cursor != null && cursor.isNotEmpty) {
       if (visited.contains(cursor)) {
-        return '检测到链式代理环路，请重新选择前置节点';
+        return tr('Proxy chain loop detected; please select another upstream node');
       }
       visited.add(cursor);
       depth++;
       if (depth > 8) {
-        return '代理链层级过深（最多支持 8 级）';
+        return tr('Proxy chain exceeds maximum depth (up to 8 hops)');
       }
       cursor = byId[cursor]?.detourNodeId;
     }
@@ -513,7 +514,7 @@ class SingBoxConfigCompiler {
   }) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('sing-box 配置文件不是合法 JSON 对象');
+      throw FormatException(tr('sing-box profile is not a valid JSON object'));
     }
     final config = Map<String, dynamic>.from(decoded);
 
@@ -1340,7 +1341,7 @@ class SingBoxConfigCompiler {
       rules.add(attachAction({'rule_set': availableTags}));
     }
 
-    // 3. Preset base rules & final outbound (`漏网之鱼`)
+    // 3. Preset base rules & final outbound
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
         final cnTags = <String>[

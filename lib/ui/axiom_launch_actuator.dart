@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/l10n/app_i18n.dart';
+
 /// Unified Zero-Text FlClash-inspired M3 Squircle Launch Actuator shared
 /// identically across Windows Desktop (`52x52`, `r=16..17`) and Mobile
 /// (`58x58`, `r=18..19`), implementing 6 choreographed motion layers:
@@ -12,7 +14,7 @@ import 'package:flutter/services.dart';
 /// 3. Dual staggered one-shot ignition burst waves (`0ms` & `100ms`)
 /// 4. Continuous rhythmic sonar heartbeat halos while connected (`2.8s` staggered)
 /// 5. Living 3-stop aurora silk mesh fill + `1.5dp` fiber-optic perimeter comet
-/// 6. Exact 60-120fps `90°` split-wing Play (`▶`) <-> Pause (`||`) vector morph
+/// 6. Exact 60-120fps `90°` split-wing Play (`>`) <-> Pause (`||`) vector morph
 ///    transitioning seamlessly into counter-phase uplink/downlink capsule breathing
 class AxiomLaunchActuator extends StatefulWidget {
   const AxiomLaunchActuator({
@@ -36,7 +38,7 @@ class AxiomLaunchActuator extends StatefulWidget {
 
 class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  // Primary morph controller: 0.0 (Idle ▶) <-> 1.0 (Connected ||)
+  // Primary morph controller: 0.0 (Idle Play) <-> 1.0 (Connected Pause)
   late final AnimationController _morphController;
   // One-shot dual shockwave burst controller on connect ignition
   late final AnimationController _burstController;
@@ -197,9 +199,9 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
       button: true,
       toggled: widget.isConnected,
       enabled: !widget.isBusy,
-      label: widget.isConnected ? '断开连接' : '启动连接',
+      label: widget.isConnected ? tr('Disconnect') : tr('Connect'),
       child: Tooltip(
-        message: widget.isConnected ? '断开连接' : '启动连接',
+        message: widget.isConnected ? tr('Disconnect') : tr('Connect'),
         waitDuration: const Duration(milliseconds: 500),
         child: MouseRegion(
           cursor: widget.isBusy

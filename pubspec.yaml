@@ -34,3 +34,4 @@ flutter:
     - assets/rulesets/
     - assets/images/
     - assets/icons/services/
+    - assets/l10n/

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/node_display_cleaner.dart';
 import '../../core/parser/profile_structure_parser.dart';
 import '../../core/parser/uri_parser.dart';
@@ -154,8 +155,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         title: _searching
             ? TextField(
                 autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: '搜索节点名称、地址或协议',
+                decoration: InputDecoration(
+                  hintText: tr('Search nodes, host, or protocol'),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -164,7 +165,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 onChanged: (v) => setState(() => _searchQuery = v),
               )
             : isWide
-                ? const Text('节点')
+                ? Text(tr('Nodes'))
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -202,7 +203,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               child: SizedBox(
                 width: 214,
                 child: CompactSearchField(
-                  hintText: '搜索节点',
+                  hintText: tr('Search nodes'),
                   value: _searchQuery,
                   onChanged: (v) => setState(() {
                     _searchQuery = v;
@@ -217,7 +218,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             )
           else
             IconButton(
-              tooltip: _searching ? '关闭搜索' : '搜索节点',
+              tooltip: _searching ? tr('Close search') : tr('Search nodes'),
               icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
               onPressed: () {
                 setState(() {
@@ -227,7 +228,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               },
             ),
           PopupMenuButton<String>(
-            tooltip: '延迟测速',
+            tooltip: tr('Test Latency'),
             icon: ui.isTestingLatency
                 ? const SizedBox(
                     width: 20,
@@ -248,14 +249,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   await notifier.runTcpPingForActiveGroup();
               }
             },
-            itemBuilder: (_) => const [
+            itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'urltest',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.bolt_outlined),
-                  title: Text('真连接测速'),
+                  leading: const Icon(Icons.bolt_outlined),
+                  title: Text(tr('URL Test')),
                 ),
               ),
               PopupMenuItem(
@@ -263,14 +264,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.network_ping_rounded),
-                  title: Text('TCP 测速'),
+                  leading: const Icon(Icons.network_ping_rounded),
+                  title: Text(tr('TCP Ping')),
                 ),
               ),
             ],
           ),
           PopupMenuButton<String>(
-            tooltip: '导入或新建',
+            tooltip: tr('Import or Create'),
             icon: const Icon(Icons.add_rounded),
             onSelected: (value) async {
               switch (value) {
@@ -298,59 +299,59 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'file',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.upload_file_outlined),
-                  title: Text('导入本地文件'),
+                  leading: const Icon(Icons.upload_file_outlined),
+                  title: Text(tr('Import Local File')),
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'clipboard',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.content_paste_go_rounded),
-                  title: Text('剪贴板导入'),
+                  leading: const Icon(Icons.content_paste_go_rounded),
+                  title: Text(tr('Import URI')),
                 ),
               ),
               if (Platform.isAndroid || Platform.isIOS)
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'qr',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.qr_code_scanner_rounded),
-                    title: Text('扫码导入'),
+                    leading: const Icon(Icons.qr_code_scanner_rounded),
+                    title: Text(tr('Scan QR')),
                   ),
                 ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'paste_full',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.data_object_rounded),
-                  title: Text('粘贴配置文本'),
+                  leading: const Icon(Icons.data_object_rounded),
+                  title: Text(tr('Paste Config')),
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'manual',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.edit_note_rounded),
-                  title: Text('手动新建节点'),
+                  leading: const Icon(Icons.edit_note_rounded),
+                  title: Text(tr('Manual Node')),
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'chain',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.link_rounded),
-                  title: Text('新建链式代理'),
+                  leading: const Icon(Icons.link_rounded),
+                  title: Text(tr('New Chain Proxy')),
                 ),
               ),
             ],
@@ -429,7 +430,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     final cleanName =
                         NodeDisplayCleaner.clean(node).fullCleanTitle;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已切换最快：$cleanName')),
+                      SnackBar(
+                        content: Text(
+                          trArgs('Switched to fastest: {name}', {
+                            'name': cleanName,
+                          }),
+                        ),
+                      ),
                     );
                   }
                 },
@@ -509,7 +516,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         children: [
           // 1. Integrated 56dp Architectural Top Bar
           DesktopSheetTopBar(
-            title: '节点',
+            title: tr('Nodes'),
             leadingExtras: [
               Material(
                 color: dk.subtleBg,
@@ -535,7 +542,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               maxWidth: screenWidth >= 1040 ? 180 : 120,
                             ),
                             child: Text(
-                              group.name,
+                              displayGroupName(group),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -580,7 +587,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 const SizedBox(width: 4),
                 DesktopIconButton(
                   icon: Icons.refresh_rounded,
-                  tooltip: '更新当前订阅',
+                  tooltip: tr('Update Subscription'),
                   onTap: ui.isUpdatingSubscription
                       ? null
                       : () async {
@@ -590,7 +597,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('已更新「${group.name}」，共 $count 个节点'),
+                                  content: Text(
+                                    trArgs('Updated "{name}" ({count} nodes)', {
+                                      'name': displayGroupName(group),
+                                      'count': count,
+                                    }),
+                                  ),
                                 ),
                               );
                             }
@@ -611,7 +623,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ],
             trailing: [
               DesktopInlineSearch(
-                hintText: '搜索节点或协议...',
+                hintText: tr('Search nodes...'),
                 value: _searchQuery,
                 width: screenWidth >= 1080 ? 220 : 165,
                 onChanged: (v) => setState(() {
@@ -625,7 +637,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
               const SizedBox(width: 8),
               PopupMenuButton<String>(
-                tooltip: '延迟测速',
+                tooltip: tr('Test Latency'),
                 onSelected: (value) async {
                   switch (value) {
                     case 'urltest':
@@ -639,14 +651,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       await notifier.runTcpPingForActiveGroup();
                   }
                 },
-                itemBuilder: (_) => const [
+                itemBuilder: (_) => [
                   PopupMenuItem(
                     value: 'urltest',
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.bolt_outlined),
-                      title: Text('真连接测速'),
+                      leading: const Icon(Icons.bolt_outlined),
+                      title: Text(tr('URL Test')),
                     ),
                   ),
                   PopupMenuItem(
@@ -654,14 +666,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.network_ping_rounded),
-                      title: Text('TCP 测速'),
+                      leading: const Icon(Icons.network_ping_rounded),
+                      title: Text(tr('TCP Ping')),
                     ),
                   ),
                 ],
                 child: AbsorbPointer(
                   child: DesktopActionButton(
-                    label: '测速',
+                    label: tr('Ping'),
                     leadingWidget: ui.isTestingLatency
                         ? const SizedBox(
                             width: 13,
@@ -676,7 +688,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
               const SizedBox(width: 8),
               PopupMenuButton<String>(
-                tooltip: '导入或新建',
+                tooltip: tr('Import or Create'),
                 onSelected: (value) async {
                   switch (value) {
                     case 'file':
@@ -700,14 +712,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       }
                   }
                 },
-                itemBuilder: (_) => const [
+                itemBuilder: (_) => [
                   PopupMenuItem(
                     value: 'file',
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.upload_file_outlined),
-                      title: Text('导入本地文件'),
+                      leading: const Icon(Icons.upload_file_outlined),
+                      title: Text(tr('Import Local File')),
                     ),
                   ),
                   PopupMenuItem(
@@ -715,8 +727,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.content_paste_go_rounded),
-                      title: Text('剪贴板导入'),
+                      leading: const Icon(Icons.content_paste_go_rounded),
+                      title: Text(tr('Import URI')),
                     ),
                   ),
                   PopupMenuItem(
@@ -724,8 +736,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.data_object_rounded),
-                      title: Text('粘贴配置文本'),
+                      leading: const Icon(Icons.data_object_rounded),
+                      title: Text(tr('Paste Config')),
                     ),
                   ),
                   PopupMenuItem(
@@ -733,8 +745,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.edit_note_rounded),
-                      title: Text('手动新建节点'),
+                      leading: const Icon(Icons.edit_note_rounded),
+                      title: Text(tr('Manual Node')),
                     ),
                   ),
                   PopupMenuItem(
@@ -742,14 +754,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.link_rounded),
-                      title: Text('新建链式代理'),
+                      leading: const Icon(Icons.link_rounded),
+                      title: Text(tr('New Chain Proxy')),
                     ),
                   ),
                 ],
                 child: AbsorbPointer(
                   child: DesktopActionButton(
-                    label: '导入',
+                    label: tr('Import'),
                     icon: Icons.add_rounded,
                     onTap: () {},
                   ),
@@ -770,7 +782,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   ),
                 ),
 
-                // Compact Single-Row Control Strip (`分流` + `选路` + `排序`)
+                // Compact Single-Row Control Strip (Routing + Mode + Sort)
                 SliverToBoxAdapter(
                   child: DesktopNodeControlStrip(
                     showRoutingAndStrategy: !group.isFullProfile,
@@ -817,7 +829,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           final cleanName =
                               NodeDisplayCleaner.clean(node).fullCleanTitle;
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('已切换最快：$cleanName')),
+                            SnackBar(
+                              content: Text(
+                                trArgs('Switched to fastest: {name}', {
+                                  'name': cleanName,
+                                }),
+                              ),
+                            ),
                           );
                         }
                       },
@@ -1160,7 +1178,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                _searchQuery.isNotEmpty ? '没有匹配的节点' : '暂无节点',
+                _searchQuery.isNotEmpty
+                    ? tr('No matching nodes')
+                    : tr('No nodes yet'),
                 style: Theme.of(context)
                     .textTheme
                     .titleMedium
@@ -1175,24 +1195,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   FilledButton.icon(
                     onPressed: () => _importFromClipboard(context),
                     icon: const Icon(Icons.content_paste_go_rounded, size: 18),
-                    label: const Text('剪贴板导入'),
+                    label: Text(tr('Import URI')),
                   ),
                   if (Platform.isAndroid || Platform.isIOS)
                     FilledButton.tonalIcon(
                       onPressed: () => _openQrScanner(context),
                       icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                      label: const Text('扫码导入'),
+                      label: Text(tr('Scan QR')),
                     )
                   else
                     FilledButton.tonalIcon(
                       onPressed: () => _openRawTextImportDialog(context),
                       icon: const Icon(Icons.data_object_rounded, size: 18),
-                      label: const Text('粘贴配置'),
+                      label: Text(tr('Paste Config')),
                     ),
                   OutlinedButton.icon(
                     onPressed: () => _openNodeEditor(context, null),
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('手动新建'),
+                    label: Text(tr('Add Node')),
                   ),
                 ],
               ),
@@ -1278,7 +1298,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           if (includeAutoFastest && idx == 0) {
             return UnifiedNodeGridTile(
               width: double.infinity,
-              label: '自动选择',
+              label: tr('Auto Select'),
               selected: isAutoSelected,
               isTesting: false,
               isAutoFastest: true,
@@ -1329,69 +1349,69 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   }) {
     return [
       if (isChained)
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'chain_diag',
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.troubleshoot_rounded, size: 19),
-            title: Text('链式逐跳诊断'),
+            leading: const Icon(Icons.troubleshoot_rounded, size: 19),
+            title: Text(tr('Chain Diagnostics')),
           ),
         ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'urltest',
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.bolt_rounded, size: 19),
-          title: Text('测真连接延迟'),
+          leading: const Icon(Icons.bolt_rounded, size: 19),
+          title: Text(tr('Test URL Latency')),
         ),
       ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'tcpping',
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.network_ping_rounded, size: 19),
-          title: Text('TCP 握手测速'),
+          leading: const Icon(Icons.network_ping_rounded, size: 19),
+          title: Text(tr('Test TCP Ping')),
         ),
       ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'connect_now',
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.play_circle_outline_rounded, size: 19),
-          title: Text('选中并立即连接'),
+          leading: const Icon(Icons.play_circle_outline_rounded, size: 19),
+          title: Text(tr('Select & Connect')),
         ),
       ),
       const PopupMenuDivider(),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'copy_link',
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.copy_rounded, size: 19),
-          title: Text('复制分享链接'),
+          leading: const Icon(Icons.copy_rounded, size: 19),
+          title: Text(tr('Copy Share URI')),
         ),
       ),
-      const PopupMenuItem(
+      PopupMenuItem(
         value: 'share',
         child: ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.qr_code_rounded, size: 19),
-          title: Text('二维码分享'),
+          leading: const Icon(Icons.qr_code_rounded, size: 19),
+          title: Text(tr('Share QR Code')),
         ),
       ),
       if (!isPolicyGroupChip) ...[
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'edit',
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.edit_outlined, size: 19),
-            title: Text('编辑节点'),
+            leading: const Icon(Icons.edit_outlined, size: 19),
+            title: Text(tr('Edit Node')),
           ),
         ),
         PopupMenuItem(
@@ -1403,7 +1423,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.delete_outline, size: 19, color: errColor),
-                title: Text('删除节点', style: TextStyle(color: errColor)),
+                title: Text(
+                  tr('Delete Node'),
+                  style: TextStyle(color: errColor),
+                ),
               );
             },
           ),
@@ -1486,9 +1509,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         await Clipboard.setData(ClipboardData(text: uri));
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              duration: Duration(seconds: 2),
-              content: Text('已复制节点分享链接'),
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text(tr('Copied share URI')),
             ),
           );
         }
@@ -1504,12 +1527,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         final ok = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('删除节点'),
-            content: Text('确认删除「${node.name}」？'),
+            title: Text(tr('Delete Node')),
+            content: Text(trArgs('Delete "{name}"?', {'name': node.name})),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
+                child: Text(tr('Cancel')),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -1517,7 +1540,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   foregroundColor: Theme.of(ctx).colorScheme.onError,
                 ),
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('删除'),
+                child: Text(tr('Delete')),
               ),
             ],
           ),
@@ -1526,7 +1549,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           await notifier.deleteNode(node.id);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('已删除节点')),
+              SnackBar(content: Text(tr('Node deleted'))),
             );
           }
         }
@@ -1539,7 +1562,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     if (text.trim().isEmpty) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('剪贴板为空')),
+          SnackBar(content: Text(tr('Clipboard is empty'))),
         );
       }
       return;
@@ -1551,8 +1574,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           content: Text(
             res.error ??
                 (res.importedFullProfile
-                    ? '已导入完整配置档 (${res.importedCount} 节点)'
-                    : '已导入 ${res.importedCount} 个节点'),
+                    ? trArgs('Imported full profile ({count} nodes)', {
+                        'count': res.importedCount,
+                      })
+                    : trArgs('Imported {count} nodes', {
+                        'count': res.importedCount,
+                      })),
           ),
         ),
       );
@@ -1568,7 +1595,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           await ref.read(appStateProvider.notifier).importRawText(scanned);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.error ?? '扫码导入 ${res.importedCount} 个节点')),
+          SnackBar(
+            content: Text(
+              res.error ??
+                  trArgs('Imported {count} nodes via QR', {
+                    'count': res.importedCount,
+                  }),
+            ),
+          ),
         );
       }
     }
@@ -1589,7 +1623,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('导入配置 / 订阅'),
+          title: Text(tr('Import Profile / URI')),
           content: SizedBox(
             width: 480,
             child: Column(
@@ -1598,15 +1632,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 TextField(
                   controller: controller,
                   maxLines: 7,
-                  decoration: const InputDecoration(
-                    hintText:
-                        '粘贴订阅 URL / Clash YAML / sing-box JSON 或节点链接',
+                  decoration: InputDecoration(
+                    hintText: tr(
+                      'Paste subscription URL, Clash YAML, sing-box JSON, or share links',
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('作为完整配置档运行'),
+                  title: Text(tr('Run as Full Profile')),
                   value: asFullProfile,
                   onChanged: (v) => setLocal(() => asFullProfile = v),
                 ),
@@ -1620,15 +1655,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 await importLocalProfileWithDialog(context, ref);
               },
               icon: const Icon(Icons.upload_file_outlined, size: 17),
-              label: const Text('选择文件'),
+              label: Text(tr('Choose File')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
+              child: Text(tr('Import')),
             ),
           ],
         ),
@@ -1646,8 +1681,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             content: Text(
               res.error ??
                   (res.importedFullProfile
-                      ? '已导入完整配置档 (${res.importedCount} 节点)'
-                      : '已导入 ${res.importedCount} 个节点'),
+                      ? trArgs('Imported full profile ({count} nodes)', {
+                          'count': res.importedCount,
+                        })
+                      : trArgs('Imported {count} nodes', {
+                          'count': res.importedCount,
+                        })),
             ),
           ),
         );

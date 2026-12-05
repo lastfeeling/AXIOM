@@ -401,7 +401,7 @@ rules:
       const chainedNode = ProxyNode(
         id: 'chain_1',
         groupId: 'clash_full',
-        name: '日本中转 ➔ 美国住宅',
+        name: 'JP-Relay -> US-Residential',
         protocol: ProxyProtocol.socks,
         server: 'us.home.example.com',
         port: 1080,
@@ -418,7 +418,7 @@ rules:
         clashSecret: 'chain_clash_secret',
         includeTun: true,
         isAndroid: true,
-        selectedGroupOverrides: const {'ProxySelect': '日本中转 ➔ 美国住宅'},
+        selectedGroupOverrides: const {'ProxySelect': 'JP-Relay -> US-Residential'},
         extraChainedNodes: const [chainedNode],
         allNodesById: const {
           'ext_relay': extRelay,
@@ -429,10 +429,10 @@ rules:
       final outs = (compiled.configMap['outbounds'] as List<dynamic>)
           .cast<Map<String, dynamic>>();
       final sel = outs.firstWhere((o) => o['tag'] == 'ProxySelect');
-      expect(sel['outbounds'], contains('日本中转 ➔ 美国住宅'));
-      expect(sel['default'], '日本中转 ➔ 美国住宅');
+      expect(sel['outbounds'], contains('JP-Relay -> US-Residential'));
+      expect(sel['default'], 'JP-Relay -> US-Residential');
 
-      final chainedOut = outs.firstWhere((o) => o['tag'] == '日本中转 ➔ 美国住宅');
+      final chainedOut = outs.firstWhere((o) => o['tag'] == 'JP-Relay -> US-Residential');
       expect(chainedOut['detour'], 'JP-IPLC');
       expect(outs.any((o) => o['tag'] == 'JP-IPLC'), isTrue);
 

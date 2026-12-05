@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../models/proxy_node.dart';
+import '../l10n/app_i18n.dart';
 import 'clash_api_client.dart';
 import 'exit_ip_prober.dart';
 
@@ -101,10 +102,10 @@ class ChainDiagnosisReport {
 /// against an already-started ephemeral sing-box diagnostic core.
 class ChainDiagnosticsRunner {
   static String hopRoleLabel(int index, int total) {
-    if (total <= 1) return '单节点';
-    if (index == total - 1) return '落地节点';
-    if (total == 2) return '中转节点';
-    return '中转 ${index + 1}';
+    if (total <= 1) return tr('Single Node');
+    if (index == total - 1) return tr('Landing Node');
+    if (total == 2) return tr('Relay Node');
+    return trArgs('Relay {index}', {'index': index + 1});
   }
 
   static List<ChainHopDiagResult> initialResults(List<ProxyNode> chain) {
@@ -172,7 +173,9 @@ class ChainDiagnosticsRunner {
         results[i] = results[i].copyWith(
           status: ChainHopDiagStatus.failed,
           delayMs: -1,
-          errorMessage: i == 0 ? '中转握手超时或不可达' : '经前置中转连接落地失败',
+          errorMessage: i == 0
+              ? tr('Relay handshake timed out or unreachable')
+              : tr('Failed to reach landing node via upstream relay'),
         );
         onProgress?.call(List.unmodifiable(results));
         continue;

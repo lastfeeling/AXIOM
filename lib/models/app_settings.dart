@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../core/l10n/app_i18n.dart';
+
+export '../core/l10n/app_i18n.dart' show AppLanguage;
+
 enum CoreEngineType {
   singBox,
   xray,
   mihomo;
 
   String get displayName => switch (this) {
-        CoreEngineType.singBox => 'sing-box (主力全协议内核)',
-        CoreEngineType.xray => 'Xray-core (桌面扩展内核)',
-        CoreEngineType.mihomo => 'Mihomo / Clash Meta (桌面扩展内核)',
+        CoreEngineType.singBox => tr('sing-box (Universal Core)'),
+        CoreEngineType.xray => tr('Xray-core (Desktop Add-on)'),
+        CoreEngineType.mihomo => tr('Mihomo / Clash Meta (Desktop Add-on)'),
       };
 
   static CoreEngineType fromString(String? value) {
@@ -26,9 +30,9 @@ enum NodeSelectionMode {
   smart;
 
   String get shortLabel => switch (this) {
-        NodeSelectionMode.manual => '手动',
-        NodeSelectionMode.auto => '自动',
-        NodeSelectionMode.smart => '智能',
+        NodeSelectionMode.manual => tr('Manual'),
+        NodeSelectionMode.auto => tr('Auto'),
+        NodeSelectionMode.smart => tr('Smart'),
       };
 
   static NodeSelectionMode fromString(String? value) {
@@ -47,8 +51,8 @@ enum NodeListLayout {
   spacious;
 
   String get shortLabel => switch (this) {
-        NodeListLayout.standard => '标准',
-        NodeListLayout.spacious => '宽松',
+        NodeListLayout.standard => tr('Compact'),
+        NodeListLayout.spacious => tr('Spacious'),
       };
 
   static NodeListLayout fromString(String? value) {
@@ -65,15 +69,15 @@ enum InboundTakeoverMode {
   proxyOnly;
 
   String get displayName => switch (this) {
-        InboundTakeoverMode.tun => 'VPN / TUN 虚拟网卡',
-        InboundTakeoverMode.systemProxy => '系统代理（HTTP/SOCKS）',
-        InboundTakeoverMode.proxyOnly => '仅本地代理端口',
+        InboundTakeoverMode.tun => tr('VPN / TUN Virtual Adapter'),
+        InboundTakeoverMode.systemProxy => tr('System Proxy (HTTP/SOCKS)'),
+        InboundTakeoverMode.proxyOnly => tr('Local Proxy Port Only'),
       };
 
   String get shortLabel => switch (this) {
-        InboundTakeoverMode.tun => 'TUN 网卡',
-        InboundTakeoverMode.systemProxy => '系统代理',
-        InboundTakeoverMode.proxyOnly => '仅本地端口',
+        InboundTakeoverMode.tun => tr('TUN Adapter'),
+        InboundTakeoverMode.systemProxy => tr('System Proxy'),
+        InboundTakeoverMode.proxyOnly => tr('Port Only'),
       };
 
   static InboundTakeoverMode fromString(String? value) {
@@ -111,9 +115,9 @@ enum ThemePreference {
       };
 
   String get displayName => switch (this) {
-        ThemePreference.system => '跟随系统',
-        ThemePreference.light => '浅色',
-        ThemePreference.dark => '深色',
+        ThemePreference.system => tr('Follow System'),
+        ThemePreference.light => tr('Light'),
+        ThemePreference.dark => tr('Dark'),
       };
 
   static ThemePreference fromString(String? value) {
@@ -124,7 +128,7 @@ enum ThemePreference {
   }
 }
 
-/// FlClash-inspired 4-style color seeding (vivid / tinted / soft / monochrome).
+/// 4-style color seeding (`vivid` / `tinted` / `soft` / `monochrome`).
 enum ThemeColorStyle {
   vivid,
   tinted,
@@ -132,17 +136,21 @@ enum ThemeColorStyle {
   monochrome;
 
   String get displayName => switch (this) {
-        ThemeColorStyle.vivid => '鲜明',
-        ThemeColorStyle.tinted => '浅染',
-        ThemeColorStyle.soft => '柔和',
-        ThemeColorStyle.monochrome => '单色',
+        ThemeColorStyle.vivid => tr('Vivid'),
+        ThemeColorStyle.tinted => tr('Tinted'),
+        ThemeColorStyle.soft => tr('Soft'),
+        ThemeColorStyle.monochrome => tr('Mono'),
       };
 
   String get description => switch (this) {
-        ThemeColorStyle.vivid => '保留纯正主题色，页面保持通透中性灰白',
-        ThemeColorStyle.tinted => '保留纯正主题色，页面与卡片融入柔和同色微染',
-        ThemeColorStyle.soft => '柔和色调点缀，降低视觉饱和度更耐看',
-        ThemeColorStyle.monochrome => '黑白灰极简单色风格，专注信息层级',
+        ThemeColorStyle.vivid =>
+          tr('Pure accent color paired with crisp neutral surfaces'),
+        ThemeColorStyle.tinted =>
+          tr('Subtle accent wash blended across pages and cards'),
+        ThemeColorStyle.soft =>
+          tr('Muted tonal saturation for calm long-session comfort'),
+        ThemeColorStyle.monochrome =>
+          tr('Minimalist grayscale palette focused on hierarchy'),
       };
 
   static ThemeColorStyle fromString(String? value) {
@@ -153,22 +161,25 @@ enum ThemeColorStyle {
   }
 }
 
-/// FlClash-inspired 3-tier Liquid Glass rendering quality.
+/// 3-tier Liquid Glass shader rendering quality.
 enum LiquidGlassMode {
   none,
   standard,
   ultra;
 
   String get displayName => switch (this) {
-        LiquidGlassMode.none => '关闭',
-        LiquidGlassMode.standard => '标准',
-        LiquidGlassMode.ultra => '极致',
+        LiquidGlassMode.none => tr('Off'),
+        LiquidGlassMode.standard => tr('Standard'),
+        LiquidGlassMode.ultra => tr('Ultra'),
       };
 
   String get description => switch (this) {
-        LiquidGlassMode.none => '纯色悬浮层级，零着色器开销更省电',
-        LiquidGlassMode.standard => 'iOS 光学折射边缘与柔和磨砂，兼顾流畅与续航',
-        LiquidGlassMode.ultra => '双层光学折射、棱镜边缘色散与自适应对比度',
+        LiquidGlassMode.none =>
+          tr('Solid elevated surfaces with zero GPU shader overhead'),
+        LiquidGlassMode.standard =>
+          tr('Optical edge refraction and frosted blur with balanced power'),
+        LiquidGlassMode.ultra =>
+          tr('Dual-pass optical refraction, chromatic dispersion, and adaptive contrast'),
       };
 
   static LiquidGlassMode fromString(String? value) {
@@ -201,6 +212,7 @@ const List<int> kDefaultPrimaryColors = <int>[
 
 class AppSettings {
   const AppSettings({
+    this.language = AppLanguage.en,
     this.activeCore = CoreEngineType.singBox,
     this.takeoverMode = InboundTakeoverMode.tun,
     this.mixedPort = kDefaultMixedPort,
@@ -241,6 +253,7 @@ class AppSettings {
     this.logLevel = 'info',
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
+  final AppLanguage language;
   final CoreEngineType activeCore;
   final InboundTakeoverMode takeoverMode;
   final int mixedPort;
@@ -298,6 +311,7 @@ class AppSettings {
   Color get primaryColor => Color(primaryColorValue);
 
   AppSettings copyWith({
+    AppLanguage? language,
     CoreEngineType? activeCore,
     InboundTakeoverMode? takeoverMode,
     int? mixedPort,
@@ -352,6 +366,7 @@ class AppSettings {
     }
 
     return AppSettings(
+      language: language ?? this.language,
       activeCore: activeCore ?? this.activeCore,
       takeoverMode: takeoverMode ?? this.takeoverMode,
       mixedPort: mixedPort ?? this.mixedPort,
@@ -401,6 +416,7 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
+        'language': language.name,
         'activeCore': activeCore.name,
         'takeoverMode': takeoverMode.name,
         'mixedPort': mixedPort,
@@ -461,6 +477,7 @@ class AppSettings {
     }
 
     return AppSettings(
+      language: AppLanguage.fromString(json['language']?.toString()),
       activeCore: CoreEngineType.fromString(json['activeCore']?.toString()),
       takeoverMode:
           InboundTakeoverMode.fromString(json['takeoverMode']?.toString()),

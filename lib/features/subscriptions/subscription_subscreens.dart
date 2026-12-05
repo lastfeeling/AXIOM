@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/node_rename_engine.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
@@ -9,6 +10,11 @@ import '../../models/proxy_protocol.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
 import '../settings/settings_subscreens.dart';
+
+String _displayGroupName(SubscriptionGroup group) =>
+    group.id == 'default' && group.name == 'Default Group'
+        ? tr('Default Group')
+        : group.name;
 
 const _uaOptions = [
   ('clash.meta/v1.18.0', 'Clash Meta'),
@@ -18,7 +24,7 @@ const _uaOptions = [
 ];
 
 // =============================================================================
-// Sub-Screen 1: Manage Aggregated Subscription Group (`管理订阅`)
+// Sub-Screen 1: Manage Aggregated Group
 // =============================================================================
 
 class ManageAggregatedGroupScreen extends ConsumerWidget {
@@ -29,8 +35,9 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
 
   final String groupId;
 
-  String _formatHours(int h) =>
-      h >= 24 && h % 24 == 0 ? '${h ~/ 24}天' : '${h}h';
+  String _formatHours(int h) => h >= 24 && h % 24 == 0
+      ? trArgs('{days}d', {'days': h ~/ 24})
+      : trArgs('{hours}h', {'hours': h});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -42,7 +49,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
 
     if (group == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('管理订阅')),
+        appBar: AppBar(title: Text(tr('Manage Profiles'))),
         body: const SizedBox.shrink(),
       );
     }
@@ -63,7 +70,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('管理订阅'),
+        title: Text(tr('Manage Profiles')),
         actions: [
           TextButton(
             onPressed: () {
@@ -73,7 +80,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                 ),
               );
             },
-            child: const Text('节点命名'),
+            child: Text(tr('Node Naming')),
           ),
           const SizedBox(width: 6),
         ],
@@ -85,19 +92,23 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
             children: [
               SettingsSection(
-                title: '分组设置',
+                title: tr('Group Settings'),
                 children: [
                   SettingsNavRow(
                     icon: Icons.drive_file_rename_outline_rounded,
-                    title: '分组名称',
-                    trailingValue: group.name,
+                    title: tr('Group Name'),
+                    trailingValue: _displayGroupName(group),
                     onTap: () => _editGroupNameDialog(context, notifier, group),
                   ),
                   SettingsNavRow(
                     icon: Icons.schedule_rounded,
-                    title: '定时更新',
-                    trailingValue:
-                        autoOn ? '每 ${_formatHours(autoHours)}' : '关闭',
+                    title: tr('Auto Update'),
+                    trailingValue: autoOn
+                        ? trArgs(
+                            'Every {interval}',
+                            {'interval': _formatHours(autoHours)},
+                          )
+                        : tr('Off'),
                     onTap: () => _editAutoUpdateDialog(
                       context,
                       notifier,
@@ -108,7 +119,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                   ),
                   SettingsSwitchRow(
                     icon: Icons.shield_outlined,
-                    title: '仅连接更新',
+                    title: tr('Update When Connected'),
                     value: onlyConn,
                     onChanged: (v) => notifier.updateGroupMetadata(
                       group.copyWith(updateOnlyWhenConnected: v),
@@ -118,7 +129,10 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: '子订阅 (${group.sources.length})',
+                title: trArgs(
+                  'Sub-Profiles ({count})',
+                  {'count': group.sources.length},
+                ),
                 children: [
                   for (int i = 0; i < group.sources.length; i++)
                     _ManagedSourceRow(
@@ -157,7 +171,14 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                         );
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('已拆出「${src.name}」')),
+                            SnackBar(
+                              content: Text(
+                                trArgs(
+                                  'Split out "{name}"',
+                                  {'name': src.name},
+                                ),
+                              ),
+                            ),
                           );
                         }
                       },
@@ -166,12 +187,17 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                         final ok = await showDialog<bool>(
                           context: context,
                           builder: (ctx) => AlertDialog(
-                            title: const Text('删除子订阅'),
-                            content: Text('确认删除「${src.name}」及其节点？'),
+                            title: Text(tr('Delete Sub-Profile')),
+                            content: Text(
+                              trArgs(
+                                'Delete "{name}" and its nodes?',
+                                {'name': src.name},
+                              ),
+                            ),
                             actions: [
                               TextButton(
                                 onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('取消'),
+                                child: Text(tr('Cancel')),
                               ),
                               FilledButton(
                                 style: FilledButton.styleFrom(
@@ -181,7 +207,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                                       Theme.of(ctx).colorScheme.onError,
                                 ),
                                 onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('删除'),
+                                child: Text(tr('Delete')),
                               ),
                             ],
                           ),
@@ -196,15 +222,15 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                     ),
                   SettingsNavRow(
                     icon: Icons.add_link_rounded,
-                    title: '添加订阅链接',
+                    title: tr('Add Subscription URL'),
                     showChevron: false,
                     onTap: () => _showAddSourceDialog(context, ref, group.id),
                   ),
                   if (mergeableSingles.isNotEmpty)
                     SettingsNavRow(
                       icon: Icons.merge_type_rounded,
-                      title: '并入已有订阅',
-                      trailingValue: '${mergeableSingles.length} 个',
+                      title: tr('Merge Existing Profiles'),
+                      trailingValue: '${mergeableSingles.length}',
                       showChevron: false,
                       onTap: () => _showMergeSinglesSheet(
                         context,
@@ -221,24 +247,30 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                   if (group.sources.isNotEmpty)
                     SettingsNavRow(
                       icon: Icons.call_split_rounded,
-                      title: '解散分组',
+                      title: tr('Ungroup'),
                       showChevron: false,
                       onTap: () async {
                         final ok = await showDialog<bool>(
                           context: context,
                           builder: (ctx) => AlertDialog(
-                            title: const Text('解散分组'),
+                            title: Text(tr('Ungroup')),
                             content: Text(
-                              '将「${group.name}」拆回 ${group.sources.length} 个独立订阅，并恢复原始节点名称？',
+                              trArgs(
+                                'Split "{name}" back into {count} standalone profiles and restore original node names?',
+                                {
+                                  'name': _displayGroupName(group),
+                                  'count': group.sources.length,
+                                },
+                              ),
                             ),
                             actions: [
                               TextButton(
                                 onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('取消'),
+                                child: Text(tr('Cancel')),
                               ),
                               FilledButton(
                                 onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('解散'),
+                                child: Text(tr('Split')),
                               ),
                             ],
                           ),
@@ -253,7 +285,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                     ),
                   SettingsNavRow(
                     icon: Icons.delete_outline,
-                    title: '删除分组',
+                    title: tr('Delete Group'),
                     destructive: true,
                     showChevron: false,
                     onTap: () async {
@@ -261,16 +293,25 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                       final ok = await showDialog<bool>(
                         context: context,
                         builder: (ctx) => AlertDialog(
-                          title: const Text('删除分组'),
+                          title: Text(tr('Delete Group')),
                           content: Text(
                             group.sources.isNotEmpty
-                                ? '确认删除「${group.name}」及其包含的 ${group.sources.length} 个子订阅与节点？'
-                                : '确认删除「${group.name}」？',
+                                ? trArgs(
+                                    'Delete "{name}" and all {count} sub-profiles and nodes?',
+                                    {
+                                      'name': _displayGroupName(group),
+                                      'count': group.sources.length,
+                                    },
+                                  )
+                                : trArgs(
+                                    'Delete "{name}"?',
+                                    {'name': _displayGroupName(group)},
+                                  ),
                           ),
                           actions: [
                             TextButton(
                               onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('取消'),
+                              child: Text(tr('Cancel')),
                             ),
                             FilledButton(
                               style: FilledButton.styleFrom(
@@ -278,7 +319,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                                 foregroundColor: scheme.onError,
                               ),
                               onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('删除'),
+                              child: Text(tr('Delete')),
                             ),
                           ],
                         ),
@@ -305,27 +346,34 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
     AppStateNotifier notifier,
     SubscriptionGroup group,
   ) async {
-    final ctrl = TextEditingController(text: group.name);
+    final initialDisplayName = _displayGroupName(group);
+    final ctrl = TextEditingController(text: initialDisplayName);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('分组名称'),
+        title: Text(tr('Group Name')),
         content: TextField(controller: ctrl, autofocus: true),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
+    final trimmed = ctrl.text.trim();
+    if (ok == true && trimmed.isNotEmpty) {
+      final resolvedName = (group.id == 'default' &&
+              group.name == 'Default Group' &&
+              trimmed == initialDisplayName)
+          ? 'Default Group'
+          : trimmed;
       await notifier.updateGroupMetadata(
-        group.copyWith(name: ctrl.text.trim()),
+        group.copyWith(name: resolvedName),
       );
     }
   }
@@ -343,7 +391,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('定时更新'),
+          title: Text(tr('Auto Update')),
           content: SizedBox(
             width: 380,
             child: Column(
@@ -351,7 +399,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
               children: [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('启用定时更新'),
+                  title: Text(tr('Enable Auto Update')),
                   value: enabled,
                   onChanged: (v) => setLocal(() => enabled = v),
                 ),
@@ -360,8 +408,8 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                   TextField(
                     controller: hoursCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '间隔小时',
+                    decoration: InputDecoration(
+                      labelText: tr('Interval (Hours)'),
                       hintText: '24',
                     ),
                   ),
@@ -372,11 +420,11 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存'),
+              child: Text(tr('Save')),
             ),
           ],
         ),
@@ -410,7 +458,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('添加订阅链接'),
+          title: Text(tr('Add Subscription URL')),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -419,29 +467,32 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                 children: [
                   TextField(
                     controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: '订阅名称'),
+                    decoration: InputDecoration(
+                      labelText: tr('Profile Name'),
+                      hintText: tr('e.g. Core Cluster'),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: urlCtrl,
                     maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: '订阅 URL',
-                      hintText: 'https://...',
+                    decoration: InputDecoration(
+                      labelText: tr('Subscription URL'),
+                      hintText: 'https://example.com/profile',
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: prefixCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '节点前缀',
-                      hintText: '可选，如 主力 · ',
+                    decoration: InputDecoration(
+                      labelText: tr('Node Prefix'),
+                      hintText: tr('Optional, e.g. Core · '),
                     ),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: ua,
-                    decoration: const InputDecoration(labelText: 'User-Agent'),
+                    decoration: InputDecoration(labelText: tr('User-Agent')),
                     items: [
                       for (final opt in _uaOptions)
                         DropdownMenuItem(value: opt.$1, child: Text(opt.$2)),
@@ -457,11 +508,11 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('添加'),
+              child: Text(tr('Add')),
             ),
           ],
         ),
@@ -481,7 +532,9 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
             );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已拉取 $count 个节点')),
+            SnackBar(
+              content: Text(trArgs('Fetched {count} nodes', {'count': count})),
+            ),
           );
         }
       } catch (e) {
@@ -510,7 +563,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('编辑子订阅'),
+        title: Text(tr('Edit Sub-Profile')),
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
@@ -519,26 +572,29 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
               children: [
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: '订阅名称'),
+                  decoration: InputDecoration(labelText: tr('Profile Name')),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: urlCtrl,
                   maxLines: 2,
-                  decoration: const InputDecoration(labelText: '订阅 URL'),
+                  decoration: InputDecoration(
+                    labelText: tr('Subscription URL'),
+                    hintText: 'https://example.com/profile',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: prefixCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '节点前缀',
-                    hintText: '可选，如 主力 · ',
+                  decoration: InputDecoration(
+                    labelText: tr('Node Prefix'),
+                    hintText: tr('Optional, e.g. Core · '),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: uaCtrl,
-                  decoration: const InputDecoration(labelText: 'User-Agent'),
+                  decoration: InputDecoration(labelText: tr('User-Agent')),
                 ),
               ],
             ),
@@ -547,11 +603,11 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -590,11 +646,14 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 6, bottom: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 12),
                 child: Text(
-                  '并入已有订阅',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  tr('Merge Existing Profiles'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               SettingsSection(
@@ -602,9 +661,16 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                   for (final g in singles)
                     SettingsNavRow(
                       icon: Icons.cloud_done_outlined,
-                      title: g.name,
-                      trailingValue:
-                          '${ref.read(appStateProvider).nodesForGroup(g.id).length} 节点',
+                      title: _displayGroupName(g),
+                      trailingValue: trArgs(
+                        '{count} nodes',
+                        {
+                          'count': ref
+                              .read(appStateProvider)
+                              .nodesForGroup(g.id)
+                              .length,
+                        },
+                      ),
                       showChevron: false,
                       onTap: () => Navigator.pop(ctx, g),
                     ),
@@ -623,7 +689,11 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
           );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已并入「${picked.name}」')),
+          SnackBar(
+            content: Text(
+              trArgs('Merged "{name}"', {'name': _displayGroupName(picked)}),
+            ),
+          ),
         );
       }
     }
@@ -692,7 +762,7 @@ class _ManagedSourceRow extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '$prefixHint$nodeCount 节点',
+                      '$prefixHint${trArgs('{count} nodes', {'count': nodeCount})}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -705,7 +775,7 @@ class _ManagedSourceRow extends StatelessWidget {
               ),
               if (canMoveUp)
                 IconButton(
-                  tooltip: '上移',
+                  tooltip: tr('Move Up'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 17,
                   icon: const Icon(Icons.arrow_upward_rounded),
@@ -713,14 +783,14 @@ class _ManagedSourceRow extends StatelessWidget {
                 ),
               if (canMoveDown)
                 IconButton(
-                  tooltip: '下移',
+                  tooltip: tr('Move Down'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 17,
                   icon: const Icon(Icons.arrow_downward_rounded),
                   onPressed: onMoveDown,
                 ),
               IconButton(
-                tooltip: '拆为独立订阅',
+                tooltip: tr('Split Profile'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
                 icon: Icon(
@@ -730,7 +800,7 @@ class _ManagedSourceRow extends StatelessWidget {
                 onPressed: onSplitOut,
               ),
               IconButton(
-                tooltip: '删除',
+                tooltip: tr('Delete'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
                 icon: Icon(Icons.delete_outline, color: scheme.error),
@@ -745,7 +815,7 @@ class _ManagedSourceRow extends StatelessWidget {
 }
 
 // =============================================================================
-// Sub-Screen 2: Node Cleaning, Regex Renaming & Live Preview (`节点命名`)
+// Sub-Screen 2: Node Cleaning, Regex Renaming & Live Preview
 // =============================================================================
 
 class NodeNamingScreen extends ConsumerStatefulWidget {
@@ -767,7 +837,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     ProxyNode(
       id: 's0',
       groupId: '_sample',
-      name: '官网: example.com 剩余流量 128GB',
+      name: 'Portal: example.com - 128GB Remaining',
       protocol: ProxyProtocol.vless,
       server: '1.1.1.1',
       port: 443,
@@ -775,7 +845,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     ProxyNode(
       id: 's1',
       groupId: '_sample',
-      name: '[主力] 香港 IEPL 专线 01 [1.5x]',
+      name: '[Core] Hong Kong BGP 01 [1.5x]',
       protocol: ProxyProtocol.vless,
       server: 'hk1.example.com',
       port: 443,
@@ -783,7 +853,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     ProxyNode(
       id: 's2',
       groupId: '_sample',
-      name: 'HK-BGP-Premium-Node-3',
+      name: 'HK-Cloud-Edge-Node-03',
       protocol: ProxyProtocol.trojan,
       server: 'hk2.example.com',
       port: 443,
@@ -791,7 +861,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     ProxyNode(
       id: 's3',
       groupId: '_sample',
-      name: 'Tokyo 日本高速节点 A',
+      name: 'Tokyo-JP-Relay-Node-A',
       protocol: ProxyProtocol.anytls,
       server: 'jp1.example.com',
       port: 443,
@@ -799,7 +869,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     ProxyNode(
       id: 's4',
       groupId: '_sample',
-      name: 'US-LosAngeles-GIA-02',
+      name: 'US-LosAngeles-Core-02',
       protocol: ProxyProtocol.vless,
       server: 'us1.example.com',
       port: 443,
@@ -816,7 +886,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
 
     if (group == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('节点命名')),
+        appBar: AppBar(title: Text(tr('Node Naming'))),
         body: const SizedBox.shrink(),
       );
     }
@@ -837,7 +907,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('节点命名'),
+        title: Text(tr('Node Naming')),
         actions: [
           TextButton(
             onPressed: () {
@@ -857,7 +927,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                 );
               });
             },
-            child: const Text('插入预设'),
+            child: Text(tr('Presets')),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -872,7 +942,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                   Navigator.pop(context);
                 }
               },
-              child: const Text('保存'),
+              child: Text(tr('Save')),
             ),
           ),
         ],
@@ -884,11 +954,11 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
             children: [
               SettingsSection(
-                title: '快捷清洗',
+                title: tr('Quick Clean'),
                 children: [
                   SettingsSwitchRow(
                     icon: Icons.filter_alt_outlined,
-                    title: '过滤提示节点',
+                    title: tr('Filter Info Nodes'),
                     value: draft.filterInfoNodes,
                     onChanged: (v) => setState(
                       () => _draft = draft.copyWith(filterInfoNodes: v),
@@ -896,7 +966,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                   ),
                   SettingsSwitchRow(
                     icon: Icons.cleaning_services_outlined,
-                    title: '去除 Emoji',
+                    title: tr('Strip Emoji'),
                     value: draft.stripEmoji,
                     onChanged: (v) => setState(
                       () => _draft = draft.copyWith(stripEmoji: v),
@@ -904,7 +974,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                   ),
                   SettingsSwitchRow(
                     icon: Icons.format_list_numbered_rounded,
-                    title: '同名自动编号',
+                    title: tr('Auto-Number Duplicates'),
                     value: draft.autoNumberDuplicates,
                     onChanged: (v) => setState(
                       () => _draft = draft.copyWith(autoNumberDuplicates: v),
@@ -914,19 +984,19 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: '过滤条件',
+                title: tr('Filter Rules'),
                 children: [
                   SettingsNavRow(
                     icon: Icons.block_outlined,
-                    title: '排除正则',
+                    title: tr('Exclude Regex'),
                     trailingValue: draft.excludePattern.isEmpty
-                        ? '未设置'
+                        ? tr('Not Set')
                         : draft.excludePattern,
                     onTap: () => _editPatternDialog(
                       context,
-                      title: '排除正则',
+                      title: tr('Exclude Regex'),
                       initial: draft.excludePattern,
-                      hint: '如 倍率|测试|3x',
+                      hint: tr('e.g. trial|test|3x'),
                       onSave: (v) => setState(
                         () => _draft = draft.copyWith(excludePattern: v),
                       ),
@@ -934,15 +1004,15 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                   ),
                   SettingsNavRow(
                     icon: Icons.check_circle_outline_rounded,
-                    title: '仅保留正则',
+                    title: tr('Include Regex'),
                     trailingValue: draft.includePattern.isEmpty
-                        ? '未设置'
+                        ? tr('Not Set')
                         : draft.includePattern,
                     onTap: () => _editPatternDialog(
                       context,
-                      title: '仅保留正则',
+                      title: tr('Include Regex'),
                       initial: draft.includePattern,
-                      hint: '如 香港|日本|新加坡|美国',
+                      hint: tr('e.g. HK|JP|SG|US'),
                       onSave: (v) => setState(
                         () => _draft = draft.copyWith(includePattern: v),
                       ),
@@ -952,7 +1022,10 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: '正则重命名 (${draft.rules.length})',
+                title: trArgs(
+                  'Regex Rename ({count})',
+                  {'count': draft.rules.length},
+                ),
                 children: [
                   for (int i = 0; i < draft.rules.length; i++)
                     _RenameRuleRow(
@@ -992,7 +1065,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                     ),
                   SettingsNavRow(
                     icon: Icons.add_rounded,
-                    title: '添加规则',
+                    title: tr('Add Rule'),
                     showChevron: false,
                     onTap: () => _showRuleDialog(
                       context,
@@ -1010,8 +1083,14 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
               const SizedBox(height: 18),
               SettingsSection(
                 title: usingSamples
-                    ? '实时预览 · 示例 ($keptCount/${previews.length})'
-                    : '实时预览 ($keptCount/${previews.length})',
+                    ? trArgs(
+                        'Live Preview · Sample ({kept}/{total})',
+                        {'kept': keptCount, 'total': previews.length},
+                      )
+                    : trArgs(
+                        'Live Preview ({kept}/{total})',
+                        {'kept': keptCount, 'total': previews.length},
+                      ),
                 children: [
                   for (final item in shownPreviews)
                     Padding(
@@ -1048,7 +1127,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                '已过滤',
+                                tr('Filtered'),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
@@ -1121,11 +1200,11 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确定'),
+            child: Text(tr('OK')),
           ),
         ],
       ),
@@ -1146,7 +1225,7 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(initial == null ? '添加规则' : '编辑规则'),
+        title: Text(initial == null ? tr('Add Rule') : tr('Edit Rule')),
         content: SizedBox(
           width: 440,
           child: Column(
@@ -1155,17 +1234,17 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
               TextField(
                 controller: patCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '匹配正则',
-                  hintText: r'如 ^.*(香港|HK).*?(\d+).*$',
+                decoration: InputDecoration(
+                  labelText: tr('Match Regex'),
+                  hintText: tr(r'e.g. ^.*(Hong Kong|HK).*?(\d+).*$'),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: repCtrl,
-                decoration: const InputDecoration(
-                  labelText: '替换模板',
-                  hintText: r'支持 $1 $2 与 {sub}，留空则删除匹配内容',
+                decoration: InputDecoration(
+                  labelText: tr('Replacement'),
+                  hintText: tr(r'Supports $1, $2, {sub}; empty deletes match'),
                 ),
               ),
             ],
@@ -1174,11 +1253,11 @@ class _NodeNamingScreenState extends ConsumerState<NodeNamingScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确定'),
+            child: Text(tr('OK')),
           ),
         ],
       ),
@@ -1221,7 +1300,9 @@ class _RenameRuleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final repLabel = rule.replacement.isEmpty ? '删除匹配' : rule.replacement;
+    final repLabel = rule.replacement.isEmpty
+        ? tr('Delete Match')
+        : rule.replacement;
 
     return InkWell(
       onTap: onEdit,
@@ -1264,7 +1345,7 @@ class _RenameRuleRow extends StatelessWidget {
               ),
               if (canMoveUp)
                 IconButton(
-                  tooltip: '上移',
+                  tooltip: tr('Move Up'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 17,
                   icon: const Icon(Icons.arrow_upward_rounded),
@@ -1272,14 +1353,14 @@ class _RenameRuleRow extends StatelessWidget {
                 ),
               if (canMoveDown)
                 IconButton(
-                  tooltip: '下移',
+                  tooltip: tr('Move Down'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 17,
                   icon: const Icon(Icons.arrow_downward_rounded),
                   onPressed: onMoveDown,
                 ),
               IconButton(
-                tooltip: '删除',
+                tooltip: tr('Delete'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
                 icon: Icon(Icons.delete_outline, color: scheme.error),

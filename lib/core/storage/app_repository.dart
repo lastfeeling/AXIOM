@@ -7,6 +7,7 @@ import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
+import '../l10n/app_i18n.dart';
 
 class AppDataSnapshot {
   const AppDataSnapshot({
@@ -24,7 +25,7 @@ class AppDataSnapshot {
   static AppDataSnapshot initial() {
     const defaultGroup = SubscriptionGroup(
       id: 'default',
-      name: '默认分组',
+      name: 'Default Group',
       orderIndex: 0,
     );
     return AppDataSnapshot(
@@ -73,7 +74,7 @@ class AppDataSnapshot {
         : <SubscriptionGroup>[];
 
     if (groups.isEmpty) {
-      groups.add(const SubscriptionGroup(id: 'default', name: '默认分组'));
+      groups.add(const SubscriptionGroup(id: 'default', name: 'Default Group'));
     }
 
     final rawNodes = json['nodes'];
@@ -313,16 +314,16 @@ class AppRepository {
     try {
       decoded = jsonDecode(jsonText);
     } catch (_) {
-      throw const FormatException('备份文件不是合法的 JSON 格式');
+      throw FormatException(tr('Backup file is not valid JSON'));
     }
     if (decoded is! Map) {
-      throw const FormatException('备份文件格式无效');
+      throw FormatException(tr('Invalid backup file format'));
     }
     final map = Map<String, dynamic>.from(decoded);
 
     final version = map['schemaVersion'];
     if (version != null && (version is! int || version < 1 || version > 2)) {
-      throw const FormatException('不支持的备份文件版本');
+      throw FormatException(tr('Unsupported backup schema version'));
     }
 
     // Reject empty `{}` or unrelated JSON files (e.g. raw sing-box / Clash / package.json)
@@ -333,27 +334,31 @@ class AppRepository {
     if (rawGroups is! List ||
         rawNodes is! List ||
         (rawRouting == null && rawSettings == null)) {
-      throw const FormatException('不是有效的 AXIOM 备份文件（缺少订阅与配置字段）');
+      throw FormatException(
+        tr('Not a valid AXIOM backup file (missing groups or config fields)'),
+      );
     }
     if (rawRouting != null && rawRouting is! Map) {
-      throw const FormatException('备份文件中的分流配置格式无效');
+      throw FormatException(tr('Invalid routing configuration in backup file'));
     }
     if (rawSettings != null && rawSettings is! Map) {
-      throw const FormatException('备份文件中的设置字段格式无效');
+      throw FormatException(tr('Invalid settings field in backup file'));
     }
 
     for (final g in rawGroups) {
       if (g is! Map ||
           (g['id']?.toString().trim().isEmpty ?? true) ||
           (g['name']?.toString().trim().isEmpty ?? true)) {
-        throw const FormatException('备份文件中的订阅分组条目无效');
+        throw FormatException(
+          tr('Invalid subscription group entry in backup file'),
+        );
       }
     }
     for (final n in rawNodes) {
       if (n is! Map ||
           (n['id']?.toString().trim().isEmpty ?? true) ||
           (n['groupId']?.toString().trim().isEmpty ?? true)) {
-        throw const FormatException('备份文件中的节点条目无效');
+        throw FormatException(tr('Invalid proxy node entry in backup file'));
       }
     }
 

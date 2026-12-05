@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../core/l10n/app_i18n.dart';
+
 enum VpnConnectionState {
   disconnected,
   connecting,
@@ -12,11 +14,11 @@ enum VpnConnectionState {
       this == VpnConnectionState.connecting;
 
   String get displayName => switch (this) {
-        VpnConnectionState.disconnected => '未连接',
-        VpnConnectionState.connecting => '正在连接...',
-        VpnConnectionState.connected => '已连接',
-        VpnConnectionState.disconnecting => '正在断开...',
-        VpnConnectionState.error => '连接异常',
+        VpnConnectionState.disconnected => tr('Disconnected'),
+        VpnConnectionState.connecting => tr('Connecting...'),
+        VpnConnectionState.connected => tr('Connected'),
+        VpnConnectionState.disconnecting => tr('Disconnecting...'),
+        VpnConnectionState.error => tr('Connection Error'),
       };
 }
 

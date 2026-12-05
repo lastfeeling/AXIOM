@@ -178,7 +178,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private val notificationBuilder: NotificationCompat.Builder by lazy {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_axiom)
-            .setSubText("VPN 运行中")
+            .setSubText("VPN Active")
             .setOngoing(true)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
@@ -188,7 +188,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "断开连接", stopPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopPendingIntent)
     }
 
     private val screenStateReceiver = object : BroadcastReceiver() {
@@ -275,7 +275,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 }
 
                 if (configJson.isNullOrBlank()) {
-                    emitState("error", "未收到有效的 sing-box 配置内容")
+                    emitState("error", "Invalid sing-box configuration")
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -285,7 +285,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 startForegroundCompat(
                     buildNotificationLocked(
                         title = "AXIOM · $activeNodeName",
-                        content = "正在建立加密隧道..."
+                        content = "Establishing encrypted tunnel..."
                     )
                 )
                 val finalCfg = configJson
@@ -305,7 +305,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         unregisterScreenReceiver()
         disconnectStatusClient()
         if (currentState != "disconnected") {
-            emitState("disconnected", "VPN 服务已停止")
+            emitState("disconnected", "VPN service stopped")
         }
         // Tear down Go CommandServer asynchronously if called on main thread to prevent ANR
         val hasActiveCore = commandServerRef.get() != null || tunPfdRef.get() != null
@@ -349,7 +349,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         disconnectStatusClient()
         stopCoreObjectsOnly()
         uidPackagesCache.clear()
-        emitState("connecting", "正在启动 sing-box VPN 隧道...")
+        emitState("connecting", "Starting sing-box VPN tunnel...")
 
         try {
             ensureLibboxSetupStatic(applicationContext)
@@ -363,7 +363,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
             commandServerRef.set(server)
             lastSpeedSummary = "↑ 0 B/s   ↓ 0 B/s"
-            emitState("connected", "AXIOM 隧道已连接 ($activeNodeName · sing-box $version)")
+            emitState("connected", "AXIOM tunnel connected ($activeNodeName · sing-box $version)")
             updateNotificationIfChanged(
                 title = "AXIOM · $activeNodeName",
                 content = lastSpeedSummary
@@ -373,7 +373,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start libbox service", t)
             stopCoreObjectsOnly()
-            emitState("error", "内核启动失败: ${t.message ?: t.javaClass.simpleName}")
+            emitState("error", "Core startup failed: ${t.message ?: t.javaClass.simpleName}")
             stopSelf()
         }
     }
@@ -482,7 +482,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             val up = Libbox.formatBytes(message.uplink)
             val down = Libbox.formatBytes(message.downlink)
             val totalDown = Libbox.formatBytes(message.downlinkTotal)
-            val summary = "↑ $up/s   ↓ $down/s  ·  累计 ↓$totalDown"
+            val summary = "↑ $up/s   ↓ $down/s  ·  Total ↓$totalDown"
             lastSpeedSummary = summary
             updateNotificationIfChanged(
                 title = "AXIOM · $activeNodeName",
@@ -644,7 +644,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
 
         val pfd = builder.establish()
-            ?: error("Android VpnService.Builder.establish() 返回 null")
+            ?: error("Android VpnService.Builder.establish() returned null")
         tunPfdRef.getAndSet(pfd)?.let { old -> runCatching { old.close() } }
         Log.i(TAG, "TUN established fd=${pfd.fd}, mtu=$mtu")
         return pfd.fd
@@ -774,7 +774,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         disconnectStatusClient()
         stopCoreObjectsOnly()
         if (notify) {
-            emitState("disconnected", "VPN 隧道已断开")
+            emitState("disconnected", "VPN tunnel disconnected")
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -789,10 +789,10 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AXIOM 隧道状态与实时网速",
+                "AXIOM Tunnel Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "常驻展示当前连接的代理节点与上下行实时网速"
+                description = "Displays active proxy node and live throughput"
                 setShowBadge(false)
                 enableVibration(false)
                 setSound(null, null)

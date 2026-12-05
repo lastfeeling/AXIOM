@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/clash_api/exit_ip_prober.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/node_display_cleaner.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
@@ -18,6 +19,15 @@ import '../../ui/axiom_launch_actuator.dart';
 import '../../ui/desktop_chrome.dart';
 import '../../ui/icons/country_flag_icon.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+
+/// Resolves the localized display name for the default built-in group.
+String displayGroupName(SubscriptionGroup group) {
+  if (group.id == 'default' &&
+      (group.name == 'Default Group' || group.name == 'default')) {
+    return tr('Default Group');
+  }
+  return group.name;
+}
 
 /// Taller, breathable Hero Connection Card with vector Country Flag, theme-primary
 /// halo power toggle, live speed bar, and `[Flag + ISO] Exit IP` strip.
@@ -50,23 +60,31 @@ class HeroConnectionCard extends ConsumerWidget {
         !group.isFullProfile && (activeNode?.isChained ?? false);
 
     final isSpacious = ui.data.settings.nodeListLayout == NodeListLayout.spacious;
+    final groupLabel = displayGroupName(group);
     final String activeTitle;
     final String activeSubtitle;
 
     if (group.isFullProfile) {
       activeTitle = ui.activeDisplayNodeName;
-      activeSubtitle = '${group.name} · 配置档分流';
+      activeSubtitle = trArgs('{group} · Profile Routing', {
+        'group': groupLabel,
+      });
     } else if (ui.isAutoFastestSelected) {
       activeTitle = ui.activeDisplayNodeName;
-      activeSubtitle = '${group.name} · 自动最低延迟';
+      activeSubtitle = trArgs('{group} · Auto Lowest Ping', {
+        'group': groupLabel,
+      });
     } else if (cleanedActive != null) {
       activeTitle = isSpacious ? activeNode!.name : cleanedActive.fullCleanTitle;
       activeSubtitle = isSpacious
           ? activeNode!.protocol.displayName
           : cleanedActive.heroSubtitle;
     } else {
-      activeTitle = '未选择节点';
-      activeSubtitle = '${group.name} · $nodeCount 个节点';
+      activeTitle = tr('No Node Selected');
+      activeSubtitle = trArgs('{group} · {count} nodes', {
+        'group': groupLabel,
+        'count': nodeCount,
+      });
     }
 
     final activeDelay = (!group.isFullProfile && !ui.isAutoFastestSelected)
@@ -157,9 +175,9 @@ class HeroConnectionCard extends ConsumerWidget {
   }) {
     final dk = AxiomDesktopColors.of(context);
     final takeoverFull = switch (ui.data.settings.takeoverMode) {
-      InboundTakeoverMode.tun => 'TUN 虚拟网卡',
-      InboundTakeoverMode.systemProxy => '系统代理',
-      InboundTakeoverMode.proxyOnly => '仅端口代理',
+      InboundTakeoverMode.tun => tr('TUN Adapter'),
+      InboundTakeoverMode.systemProxy => tr('System Proxy'),
+      InboundTakeoverMode.proxyOnly => tr('Proxy Port Only'),
     };
     final exitInfo = ui.exitIp;
 
@@ -168,13 +186,15 @@ class HeroConnectionCard extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _DesktopMetricColumn(
-            label: '节点延迟',
+            label: tr('Node Latency'),
             first: compact,
+            width: 84,
             child: Text(
               (activeDelay != null && activeDelay != 0)
                   ? formatLatency(activeDelay)
                   : '—',
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -188,7 +208,8 @@ class HeroConnectionCard extends ConsumerWidget {
             ),
           ),
           _DesktopMetricColumn(
-            label: '出口地址',
+            label: tr('Exit IP'),
+            width: 144,
             child: isConnected
                 ? InkWell(
                     borderRadius: BorderRadius.circular(6),
@@ -208,12 +229,16 @@ class HeroConnectionCard extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              '检测中...',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: dk.ink2,
+                            Flexible(
+                              child: Text(
+                                tr('Checking...'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: dk.ink2,
+                                ),
                               ),
                             ),
                           ] else if (exitInfo != null) ...[
@@ -226,21 +251,26 @@ class HeroConnectionCard extends ConsumerWidget {
                               ),
                               const SizedBox(width: 6),
                             ],
-                            Text(
-                              exitInfo.ip,
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: dk.ink,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                            Flexible(
+                              child: Text(
+                                exitInfo.ip,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: dk.ink,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
                           ] else
                             Text(
-                              ui.exitIpError != null ? '点击重试' : '点击探测',
+                              ui.exitIpError != null ? tr('Retry') : tr('Check'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
@@ -252,7 +282,9 @@ class HeroConnectionCard extends ConsumerWidget {
                     ),
                   )
                 : Text(
-                    '未建立隧道',
+                    tr('Offline'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -261,21 +293,27 @@ class HeroConnectionCard extends ConsumerWidget {
                   ),
           ),
           _DesktopMetricColumn(
-            label: '实时吞吐',
-            minWidth: 138,
+            label: tr('Traffic'),
+            width: 186,
             child: isConnected
                 ? RepaintBoundary(
                     child: Consumer(
                       builder: (context, ref, _) {
                         final traffic = ref.watch(liveTrafficProvider);
-                        return Text(
-                          '↓ ${formatSpeed(traffic.downBytesPerSec)} / ↑ ${formatSpeed(traffic.upBytesPerSec)}',
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: dk.ink,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        return FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '↓ ${formatSpeed(traffic.downBytesPerSec)} / ↑ ${formatSpeed(traffic.upBytesPerSec)}',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: dk.ink,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         );
                       },
@@ -283,6 +321,7 @@ class HeroConnectionCard extends ConsumerWidget {
                   )
                 : Text(
                     '0.0 KB/s',
+                    maxLines: 1,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -297,7 +336,7 @@ class HeroConnectionCard extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final narrowDeck = constraints.maxWidth < 760;
+        final narrowDeck = constraints.maxWidth < 820;
 
         final primaryBlock = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -340,7 +379,7 @@ class HeroConnectionCard extends ConsumerWidget {
                     selectionMode == NodeSelectionMode.smart) ...[
                   const SizedBox(width: 6),
                   Text(
-                    '· 智能避障',
+                    '· ${tr('Failover')}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -351,7 +390,7 @@ class HeroConnectionCard extends ConsumerWidget {
                 if (isChainedActive) ...[
                   const SizedBox(width: 6),
                   Text(
-                    '· 链式',
+                    '· ${tr('Chain')}',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -468,42 +507,46 @@ class _DesktopMetricColumn extends StatelessWidget {
   const _DesktopMetricColumn({
     required this.label,
     required this.child,
+    required this.width,
     this.first = false,
-    this.minWidth = 0,
   });
 
   final String label;
   final Widget child;
+  final double width;
   final bool first;
-  final double minWidth;
 
   @override
   Widget build(BuildContext context) {
     final dk = AxiomDesktopColors.of(context);
     return Container(
-      constraints: BoxConstraints(minWidth: minWidth),
-      margin: EdgeInsets.only(left: first ? 0 : 18),
-      padding: EdgeInsets.only(left: first ? 0 : 18),
+      margin: EdgeInsets.only(left: first ? 0 : 16),
+      padding: EdgeInsets.only(left: first ? 0 : 16),
       decoration: first
           ? null
           : BoxDecoration(
               border: Border(left: BorderSide(color: dk.border, width: 1)),
             ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: dk.ink3,
+      child: SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: dk.ink3,
+              ),
             ),
-          ),
-          const SizedBox(height: 3),
-          child,
-        ],
+            const SizedBox(height: 3),
+            child,
+          ],
+        ),
       ),
     );
   }
@@ -624,52 +667,54 @@ class _ExpressiveHeroCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // Status + Mode Badges
-                          Row(
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 5,
                             children: [
-                              AxiomStatusBeacon(
-                                isConnected: isConnected,
-                                isBusy: isBusy,
-                                size: 8.5,
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AxiomStatusBeacon(
+                                    isConnected: isConnected,
+                                    isBusy: isBusy,
+                                    size: 8.5,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    statusText,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isConnected
+                                          ? const Color(0xFF10B981)
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 7),
-                              Text(
-                                statusText,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isConnected
-                                      ? const Color(0xFF10B981)
-                                      : scheme.onSurfaceVariant,
-                                ),
-                              ),
-                              if (isFullProfile) ...[
-                                const SizedBox(width: 8),
+                              if (isFullProfile)
                                 _HeroMiniBadge(
-                                  label: '配置档',
+                                  label: tr('Profile'),
                                   color: scheme.onSurfaceVariant,
                                   bgColor:
                                       MifanSurfaceLevel.block.colorOf(scheme),
-                                ),
-                              ] else if (isSmartMode) ...[
-                                const SizedBox(width: 8),
+                                )
+                              else if (isSmartMode)
                                 _HeroMiniBadge(
-                                  label: '智能避障',
+                                  label: tr('Failover'),
                                   color: scheme.tertiary,
                                   bgColor:
                                       scheme.tertiary.withValues(alpha: 0.12),
                                 ),
-                              ],
-                              if (isChainedActive) ...[
-                                const SizedBox(width: 6),
+                              if (isChainedActive)
                                 _HeroMiniBadge(
-                                  label: '链式',
+                                  label: tr('Chain'),
                                   color: scheme.primary,
                                   bgColor:
                                       scheme.primary.withValues(alpha: 0.12),
                                 ),
-                              ],
-                              if (takeoverLabel != null) ...[
-                                const SizedBox(width: 6),
+                              if (takeoverLabel != null)
                                 GestureDetector(
                                   onTap: onCycleTakeoverMode,
                                   child: _HeroMiniBadge(
@@ -679,7 +724,6 @@ class _ExpressiveHeroCard extends StatelessWidget {
                                         MifanSurfaceLevel.block.colorOf(scheme),
                                   ),
                                 ),
-                              ],
                             ],
                           ),
                           const SizedBox(height: 9),
@@ -958,7 +1002,7 @@ class _ExitIpStrip extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            '检测出口 IP',
+            tr('Check Exit IP'),
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w500,
@@ -1055,7 +1099,9 @@ class _ExitIpStrip extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              error != null ? '出口检测失败 · 重试' : '检测出口 IP',
+              error != null
+                  ? tr('Exit IP check failed · Tap to retry')
+                  : tr('Check Exit IP'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1098,7 +1144,7 @@ class _ExitIpStrip extends StatelessWidget {
   }
 }
 
-/// Compact single-row flat Routing Preset bar (`规则 | 海外 | 全局 | 直连`).
+/// Compact single-row flat Routing Preset bar (`Rule | Abroad | Global | Direct`).
 /// Adheres to the 3-tier corner radius hierarchy: outer card 20dp, inner pill 14dp.
 class DashboardRoutingModeBar extends StatelessWidget {
   const DashboardRoutingModeBar({
@@ -1111,10 +1157,10 @@ class DashboardRoutingModeBar extends StatelessWidget {
   final ValueChanged<RoutingPreset> onRoutingPresetChanged;
 
   static (IconData, String) _presetSpec(RoutingPreset p) => switch (p) {
-        RoutingPreset.bypassLanAndCn => (Icons.alt_route_rounded, '规则'),
-        RoutingPreset.gfwOnly => (Icons.flight_takeoff_rounded, '海外'),
-        RoutingPreset.globalProxy => (Icons.language_rounded, '全局'),
-        RoutingPreset.directAll => (Icons.near_me_outlined, '直连'),
+        RoutingPreset.bypassLanAndCn => (Icons.alt_route_rounded, tr('Rule')),
+        RoutingPreset.gfwOnly => (Icons.flight_takeoff_rounded, tr('Abroad')),
+        RoutingPreset.globalProxy => (Icons.language_rounded, tr('Global')),
+        RoutingPreset.directAll => (Icons.near_me_outlined, tr('Direct')),
       };
 
   @override
@@ -1171,23 +1217,27 @@ class DashboardRoutingModeBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         alignment: Alignment.center,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 17, color: iconColor),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: fg,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16.5, color: iconColor),
+              const SizedBox(width: 4.5),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1197,9 +1247,9 @@ class DashboardRoutingModeBar extends StatelessWidget {
 /// Unified 20dp Node Section Card merging:
 /// 1) Group picker header + icon-only sort dropdown + optional quick speed-test CTA
 /// 2) Dedicated quota progress row (never crushes group name)
-/// 3) Embedded 3-way selection strategy strip (`手动 | 自动 | 智能`)
-/// 4) Hairline-divided collapsible regional rows (`Flag + Region + Count`, `当前` badge,
-///    expanded-only clickable `选最快` pill, and equal-height multi-column node grid)
+/// 3) Embedded 3-way selection strategy strip (`Manual | Auto | Smart`)
+/// 4) Hairline-divided collapsible regional rows (`Flag + Region + Count`, `Active` badge,
+///    expanded-only clickable `Fastest` pill, and equal-height multi-column node grid)
 class UnifiedNodeShellCard extends StatelessWidget {
   const UnifiedNodeShellCard({
     super.key,
@@ -1253,9 +1303,9 @@ class UnifiedNodeShellCard extends StatelessWidget {
   final void Function(Offset globalPosition, ProxyNode node)? onNodeContextMenu;
 
   static (IconData, String) _selectionSpec(NodeSelectionMode m) => switch (m) {
-        NodeSelectionMode.manual => (Icons.touch_app_outlined, '手动'),
-        NodeSelectionMode.auto => (Icons.hdr_auto_outlined, '自动'),
-        NodeSelectionMode.smart => (Icons.psychology_outlined, '智能'),
+        NodeSelectionMode.manual => (Icons.touch_app_outlined, tr('Manual')),
+        NodeSelectionMode.auto => (Icons.hdr_auto_outlined, tr('Auto')),
+        NodeSelectionMode.smart => (Icons.psychology_outlined, tr('Smart')),
       };
 
   @override
@@ -1312,7 +1362,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
                           Flexible(
                             fit: FlexFit.loose,
                             child: Text(
-                              activeGroup.name,
+                              displayGroupName(activeGroup),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -1390,7 +1440,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
                                 ),
                               const SizedBox(width: 3),
                               Text(
-                                '测速',
+                                tr('Ping'),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -1439,9 +1489,9 @@ class UnifiedNodeShellCard extends StatelessWidget {
                               ),
                               child: Text(
                                 switch (mode) {
-                                  NodeSortMode.defaultOrder => '默认',
-                                  NodeSortMode.latency => '延迟',
-                                  NodeSortMode.name => '名称',
+                                  NodeSortMode.defaultOrder => tr('Default'),
+                                  NodeSortMode.latency => tr('Latency'),
+                                  NodeSortMode.name => tr('Name'),
                                 },
                                 style: TextStyle(
                                   fontSize: 12,
@@ -1466,7 +1516,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                     clipBehavior: Clip.antiAlias,
                     child: PopupMenuButton<NodeSortMode>(
-                      tooltip: '节点排序',
+                      tooltip: tr('Sort Nodes'),
                       onSelected: (mode) {
                         HapticFeedback.selectionClick();
                         onSortSelected(mode);
@@ -1533,7 +1583,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
               ),
             ),
 
-          // 3. Embedded Selection Strategy Strip (`手动 | 自动 | 智能`)
+          // 3. Embedded Selection Strategy Strip (`Manual | Auto | Smart`)
           if (showStrategyStrip)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
@@ -1625,23 +1675,27 @@ class UnifiedNodeShellCard extends StatelessWidget {
               : const [],
         ),
         alignment: Alignment.center,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15.5, color: fg),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: fg,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15.5, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1690,7 +1744,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
                         ],
                         Flexible(
                           child: Text(
-                            bucket.regionName,
+                            tr(bucket.regionName),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1721,7 +1775,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              '当前',
+                              tr('Active'),
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -1753,7 +1807,9 @@ class UnifiedNodeShellCard extends StatelessWidget {
                                   vertical: 3,
                                 ),
                                 child: Text(
-                                  '选最快 ${formatLatency(fastest)}',
+                                  trArgs('Fastest {ms}', {
+                                    'ms': formatLatency(fastest),
+                                  }),
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
@@ -1767,7 +1823,9 @@ class UnifiedNodeShellCard extends StatelessWidget {
                             ),
                           )
                         : Text(
-                            '最快 ${formatLatency(fastest)}',
+                            trArgs('Best {ms}', {
+                              'ms': formatLatency(fastest),
+                            }),
                             textAlign: TextAlign.right,
                             style: TextStyle(
                               fontSize: 12,
@@ -1927,7 +1985,11 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
     final filtered = q.isEmpty
         ? widget.groups
         : widget.groups
-            .where((g) => g.name.toLowerCase().contains(q))
+            .where(
+              (g) =>
+                  g.name.toLowerCase().contains(q) ||
+                  displayGroupName(g).toLowerCase().contains(q),
+            )
             .toList();
 
     return DraggableScrollableSheet(
@@ -1942,7 +2004,9 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
             child: Row(
               children: [
                 Text(
-                  '切换分组 (${widget.groups.length})',
+                  trArgs('Switch Group ({count})', {
+                    'count': widget.groups.length,
+                  }),
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
@@ -1961,9 +2025,9 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: TextField(
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search_rounded, size: 20),
-                  hintText: '搜索订阅或分组',
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  hintText: tr('Search profiles or groups'),
                   isDense: true,
                 ),
                 onChanged: (v) => setState(() => _query = v),
@@ -2020,7 +2084,7 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
                               const SizedBox(width: 9),
                               Expanded(
                                 child: Text(
-                                  g.name,
+                                  displayGroupName(g),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -2044,7 +2108,7 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
                               ],
                               const SizedBox(width: 8),
                               Text(
-                                '$count 节点',
+                                trArgs('{count} nodes', {'count': count}),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: scheme.onSurfaceVariant,
@@ -2150,10 +2214,12 @@ class UnifiedNodeGridTile extends StatelessWidget {
       subLabel = customSubLabel!;
       subColor = isChained ? scheme.primary : scheme.onSurfaceVariant;
     } else if (isAutoFastest) {
-      subLabel = '自动 · 最低延迟';
+      subLabel = tr('Auto · Lowest Ping');
       subColor = scheme.primary;
     } else if (isChained) {
-      final base = '链式 · ${memberNode!.protocol.displayName}';
+      final base = trArgs('Chain · {proto}', {
+        'proto': memberNode!.protocol.displayName,
+      });
       subLabel = (sourceLabel != null && sourceLabel!.isNotEmpty)
           ? '$sourceLabel · $base'
           : base;
@@ -2163,16 +2229,16 @@ class UnifiedNodeGridTile extends StatelessWidget {
       subLabel = cleaned.buildSubtitle(sourceLabel: sourceLabel);
       subColor = scheme.onSurfaceVariant;
     } else if (upper == 'DIRECT') {
-      subLabel = '直连';
+      subLabel = tr('Direct');
       subColor = const Color(0xFF10B981);
     } else if (upper.startsWith('REJECT')) {
-      subLabel = '拦截';
+      subLabel = tr('Block');
       subColor = scheme.error;
     } else if (isPolicyGroup) {
-      subLabel = '策略组';
+      subLabel = tr('Policy Group');
       subColor = scheme.tertiary;
     } else {
-      subLabel = '节点';
+      subLabel = tr('Node');
       subColor = scheme.onSurfaceVariant;
     }
 
@@ -2276,7 +2342,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
               )
             else if (memberNode != null)
               Text(
-                '未测',
+                tr('N/A'),
                 maxLines: 1,
                 softWrap: false,
                 style: TextStyle(
@@ -2326,7 +2392,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
   }
 }
 
-/// Compact `44dp` Desktop Control Strip (`分流` + `选路` + `排序`) anchored cleanly
+/// Compact `44dp` Desktop Control Strip (`Routing` + `Mode` + `Sort`) anchored cleanly
 /// under the Command Deck with a `1px` bottom hairline divider.
 class DesktopNodeControlStrip extends StatelessWidget {
   const DesktopNodeControlStrip({
@@ -2375,7 +2441,7 @@ class DesktopNodeControlStrip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '分流',
+                      tr('Routing'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -2386,25 +2452,25 @@ class DesktopNodeControlStrip extends StatelessWidget {
                     DesktopSegmentBar<RoutingPreset>(
                       selected: routingPreset,
                       onChanged: onRoutingPresetChanged,
-                      items: const [
+                      items: [
                         (
                           value: RoutingPreset.bypassLanAndCn,
-                          label: '规则',
+                          label: tr('Rule'),
                           icon: null,
                         ),
                         (
                           value: RoutingPreset.gfwOnly,
-                          label: '海外',
+                          label: tr('Abroad'),
                           icon: null,
                         ),
                         (
                           value: RoutingPreset.globalProxy,
-                          label: '全局',
+                          label: tr('Global'),
                           icon: null,
                         ),
                         (
                           value: RoutingPreset.directAll,
-                          label: '直连',
+                          label: tr('Direct'),
                           icon: null,
                         ),
                       ],
@@ -2415,7 +2481,7 @@ class DesktopNodeControlStrip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '选路',
+                      tr('Mode'),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -2426,20 +2492,20 @@ class DesktopNodeControlStrip extends StatelessWidget {
                     DesktopSegmentBar<NodeSelectionMode>(
                       selected: selectionMode,
                       onChanged: onSelectionModeChanged,
-                      items: const [
+                      items: [
                         (
                           value: NodeSelectionMode.manual,
-                          label: '手动',
+                          label: tr('Manual'),
                           icon: null,
                         ),
                         (
                           value: NodeSelectionMode.auto,
-                          label: '自动',
+                          label: tr('Auto'),
                           icon: null,
                         ),
                         (
                           value: NodeSelectionMode.smart,
-                          label: '智能',
+                          label: tr('Smart'),
                           icon: null,
                         ),
                       ],
@@ -2450,7 +2516,7 @@ class DesktopNodeControlStrip extends StatelessWidget {
             )
           else
             Text(
-              '配置档分流模式',
+              tr('Profile Routing Mode'),
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -2461,7 +2527,7 @@ class DesktopNodeControlStrip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '排序',
+                tr('Sort'),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -2472,10 +2538,22 @@ class DesktopNodeControlStrip extends StatelessWidget {
               DesktopSegmentBar<NodeSortMode>(
                 selected: sortMode,
                 onChanged: onSortSelected,
-                items: const [
-                  (value: NodeSortMode.defaultOrder, label: '默认', icon: null),
-                  (value: NodeSortMode.latency, label: '延迟', icon: null),
-                  (value: NodeSortMode.name, label: '名称', icon: null),
+                items: [
+                  (
+                    value: NodeSortMode.defaultOrder,
+                    label: tr('Default'),
+                    icon: null,
+                  ),
+                  (
+                    value: NodeSortMode.latency,
+                    label: tr('Latency'),
+                    icon: null,
+                  ),
+                  (
+                    value: NodeSortMode.name,
+                    label: tr('Name'),
+                    icon: null,
+                  ),
                 ],
               ),
             ],
@@ -2570,7 +2648,7 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
                   const SizedBox(width: 8),
                 ],
                 Text(
-                  bucket.regionName,
+                  tr(bucket.regionName),
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
@@ -2620,7 +2698,7 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              '选最快 ',
+                              '${tr('Fastest')} ',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
@@ -2925,7 +3003,7 @@ class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
                     )
                   else
                     Text(
-                      '未测',
+                      tr('N/A'),
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w500,

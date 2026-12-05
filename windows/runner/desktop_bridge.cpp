@@ -391,6 +391,45 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* lan = GetBoolArg(*args, "allowLan")) {
               allow_lan_ = *lan;
             }
+            if (const auto* v = GetStringArg(*args, "labelStatusConnected")) {
+              label_status_connected_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelStatusConnecting")) {
+              label_status_connecting_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelStatusDisconnected")) {
+              label_status_disconnected_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelLocal")) {
+              label_local_prefix_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelLan")) {
+              label_lan_prefix_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelShow")) {
+              label_show_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelDisconnect")) {
+              label_disconnect_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelConnect")) {
+              label_connect_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelModeSystemProxy")) {
+              label_mode_system_proxy_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelModeTun")) {
+              label_mode_tun_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelModeTunAdmin")) {
+              label_mode_tun_admin_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelModeProxyOnly")) {
+              label_mode_proxy_only_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelQuit")) {
+              label_quit_ = WideFromUtf8(*v);
+            }
             if (const auto* t = GetStringArg(*args, "tooltip")) {
               UpdateTrayTooltip(WideFromUtf8(*t));
             }
@@ -714,27 +753,25 @@ void DesktopBridge::ShowTrayContextMenu() {
   std::wstring status_text;
   switch (visual_state_) {
     case ProxyVisualState::kConnected:
-      status_text = L"\u72B6\u6001\uFF1A\u5DF2\u8FDE\u63A5  ";
+      status_text = label_status_connected_;
       break;
     case ProxyVisualState::kConnecting:
-      status_text = L"\u72B6\u6001\uFF1A\u8FDE\u63A5\u4E2D  ";
+      status_text = label_status_connecting_;
       break;
     case ProxyVisualState::kDisconnected:
-      status_text = L"\u72B6\u6001\uFF1A\u672A\u8FDE\u63A5  ";
+      status_text = label_status_disconnected_;
       break;
   }
-  std::wstring local_info = status_text + L"\u672C\u5730:[mixed:" + port_str + L"]";
+  std::wstring local_info = status_text + label_local_prefix_ + port_str + L"]";
   if (allow_lan_) {
-    local_info += L"  \u5C40\u57DF\u7F51:[mixed:" + port_str + L"]";
+    local_info += label_lan_prefix_ + port_str + L"]";
   }
 
-  AppendMenuW(menu, MF_STRING, kCmdTrayShow,
-              L"\u663E\u793A AXIOM \u4E3B\u7A97\u53E3");
+  AppendMenuW(menu, MF_STRING, kCmdTrayShow, label_show_.c_str());
   AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, local_info.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   std::wstring toggle_label =
-      is_connected_ ? L"\u65AD\u5F00\u4EE3\u7406\u8FDE\u63A5"
-                    : L"\u542F\u52A8\u4EE3\u7406\u8FDE\u63A5";
+      is_connected_ ? label_disconnect_ : label_connect_;
   if (!hotkey_label_.empty()) {
     toggle_label += L" (" + hotkey_label_ + L")";
   }
@@ -743,22 +780,17 @@ void DesktopBridge::ShowTrayContextMenu() {
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeSystemProxy,
-      L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u7CFB\u7EDF\u4EE3\u7406");
+      kCmdTrayModeSystemProxy, label_mode_system_proxy_.c_str());
   AppendMenuW(
       menu, MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
       kCmdTrayModeTun,
-      is_admin
-          ? L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361"
-          : L"\u63A5\u7BA1\u6A21\u5F0F\uFF1ATUN \u865A\u62DF\u7F51\u5361 (\u9700\u7BA1\u7406\u5458)");
+      is_admin ? label_mode_tun_.c_str() : label_mode_tun_admin_.c_str());
   AppendMenuW(
       menu,
       MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeProxyOnly,
-      L"\u63A5\u7BA1\u6A21\u5F0F\uFF1A\u4EC5\u672C\u5730\u7AEF\u53E3");
+      kCmdTrayModeProxyOnly, label_mode_proxy_only_.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdTrayExit,
-              L"\u65AD\u5F00\u5E76\u5F7B\u5E95\u9000\u51FA");
+  AppendMenuW(menu, MF_STRING, kCmdTrayExit, label_quit_.c_str());
 
   POINT pt;
   GetCursorPos(&pt);
@@ -1265,7 +1297,8 @@ bool DesktopBridge::ExportBackupFileNative(const std::wstring& suggested_name,
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = hwnd_;
-  ofn.lpstrFilter = L"JSON \u5907\u4EFD\u6587\u4EF6 (*.json)\0*.json\0\0";
+  ofn.lpstrTitle = L"Export AXIOM Backup";
+  ofn.lpstrFilter = L"JSON Backup (*.json)\0*.json\0\0";
   ofn.lpstrFile = file_buf;
   ofn.nMaxFile = MAX_PATH;
   ofn.lpstrDefExt = L"json";
@@ -1296,8 +1329,9 @@ bool DesktopBridge::ImportBackupFileNative(std::string* out_utf8_content) {
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = hwnd_;
+  ofn.lpstrTitle = L"Import AXIOM Backup";
   ofn.lpstrFilter =
-      L"JSON \u5907\u4EFD\u6587\u4EF6 (*.json)\0*.json\0\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0\0";
+      L"JSON Backup (*.json)\0*.json\0All Files (*.*)\0*.*\0\0";
   ofn.lpstrFile = file_buf;
   ofn.nMaxFile = MAX_PATH;
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -1344,11 +1378,12 @@ bool DesktopBridge::PickProfileFileNative(std::string* out_name,
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = hwnd_;
+  ofn.lpstrTitle = L"Select Profile File";
   ofn.lpstrFilter =
-      L"\u914D\u7F6E\u6587\u4EF6 (*.yaml;*.yml;*.json;*.txt;*.conf)\0"
+      L"Profile Files (*.yaml;*.yml;*.json;*.txt;*.conf)\0"
       L"*.yaml;*.yml;*.json;*.txt;*.conf\0"
-      L"YAML \u914D\u7F6E (*.yaml;*.yml)\0*.yaml;*.yml\0"
-      L"\u6240\u6709\u6587\u4EF6 (*.*)\0*.*\0\0";
+      L"YAML Profiles (*.yaml;*.yml)\0*.yaml;*.yml\0"
+      L"All Files (*.*)\0*.*\0\0";
   ofn.lpstrFile = file_buf;
   ofn.nMaxFile = static_cast<DWORD>(MAX_PATH * 2);
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;

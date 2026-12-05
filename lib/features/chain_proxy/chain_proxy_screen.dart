@@ -6,11 +6,17 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/clash_api/chain_diagnostics.dart';
 import '../../core/compiler/singbox_config_compiler.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+
+String _displayGroupName(SubscriptionGroup group) =>
+    group.id == 'default' && group.name == 'Default Group'
+        ? tr('Default Group')
+        : group.name;
 
 /// Opens the hop-by-hop Chain Proxy connectivity & exit IP diagnostic modal.
 Future<void> showChainDiagnosisModal(
@@ -104,8 +110,8 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
     final relayNode = _relayId != null ? byId[_relayId] : null;
     final landingNode = _landingId != null ? byId[_landingId] : null;
     final autoNamePreview = (relayNode != null && landingNode != null)
-        ? '${relayNode.name} ➔ ${landingNode.name}'
-        : '留空自动命名：前置 ➔ 落地';
+        ? '${relayNode.name} -> ${landingNode.name}'
+        : tr('Auto: Relay -> Exit');
 
     final chainedNodes = nodes
         .where(
@@ -115,8 +121,12 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
         )
         .toList();
 
+    final relayGroup = relayNode != null ? groupById[relayNode.groupId] : null;
+    final landingGroup =
+        landingNode != null ? groupById[landingNode.groupId] : null;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('链式代理')),
+      appBar: AppBar(title: Text(tr('Chain Proxy'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
@@ -136,16 +146,17 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                         key: ValueKey(resolvedGroupId),
                         initialValue: resolvedGroupId,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: '添加到分组',
-                          prefixIcon: Icon(Icons.folder_outlined, size: 20),
+                        decoration: InputDecoration(
+                          labelText: tr('Target Group'),
+                          prefixIcon:
+                              const Icon(Icons.folder_outlined, size: 20),
                         ),
                         items: [
                           for (final g in groups)
                             DropdownMenuItem(
                               value: g.id,
                               child: Text(
-                                g.name,
+                                _displayGroupName(g),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -175,7 +186,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '目标分组',
+                              tr('Target Group'),
                               style: TextStyle(
                                 fontSize: 13,
                                 color: scheme.onSurfaceVariant,
@@ -184,7 +195,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                             const Spacer(),
                             Flexible(
                               child: Text(
-                                targetGroup.name,
+                                _displayGroupName(targetGroup),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -202,15 +213,15 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                     // Relay node selector
                     _NodePickerTile(
                       stepBadge: '1',
-                      label: '前置中转节点',
+                      label: tr('Relay Node'),
                       node: relayNode,
-                      groupName: relayNode != null
-                          ? groupById[relayNode.groupId]?.name
+                      groupName: relayGroup != null
+                          ? _displayGroupName(relayGroup)
                           : null,
                       onTap: nodes.isEmpty
                           ? null
                           : () => _pickNode(
-                                title: '选择前置中转节点',
+                                title: tr('Select Relay Node'),
                                 nodes: nodes,
                                 groupById: groupById,
                                 selectedId: _relayId,
@@ -229,18 +240,18 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                       ),
                     ),
 
-                    // Landing node selector
+                    // Landing / Exit node selector
                     _NodePickerTile(
                       stepBadge: '2',
-                      label: '最终落地节点',
+                      label: tr('Exit Node'),
                       node: landingNode,
-                      groupName: landingNode != null
-                          ? groupById[landingNode.groupId]?.name
+                      groupName: landingGroup != null
+                          ? _displayGroupName(landingGroup)
                           : null,
                       onTap: nodes.isEmpty
                           ? null
                           : () => _pickNode(
-                                title: '选择最终落地节点',
+                                title: tr('Select Exit Node'),
                                 nodes: nodes,
                                 groupById: groupById,
                                 selectedId: _landingId,
@@ -254,7 +265,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                     TextField(
                       controller: _nameController,
                       decoration: InputDecoration(
-                        labelText: '节点名称（可选）',
+                        labelText: tr('Node Name (Optional)'),
                         hintText: autoNamePreview,
                         prefixIcon: const Icon(Icons.edit_outlined, size: 19),
                       ),
@@ -276,14 +287,21 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                                 if (!context.mounted) return;
                                 if (res.error != null) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(res.error!)),
+                                    SnackBar(content: Text(tr(res.error!))),
                                   );
                                 } else if (res.node != null) {
                                   _nameController.clear();
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        '已在「${targetGroup.name}」新增节点：${res.node!.name}',
+                                        trArgs(
+                                          'Added "{node}" to "{group}"',
+                                          {
+                                            'node': res.node!.name,
+                                            'group':
+                                                _displayGroupName(targetGroup),
+                                          },
+                                        ),
                                       ),
                                     ),
                                   );
@@ -291,7 +309,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                               }
                             : null,
                         icon: const Icon(Icons.add_link_rounded),
-                        label: const Text('新增链式节点'),
+                        label: Text(tr('Add Chained Node')),
                       ),
                     ),
                   ],
@@ -304,8 +322,17 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                 padding: const EdgeInsets.only(left: 4, bottom: 8),
                 child: Text(
                   widget.allowGroupSelection
-                      ? '已创建的链式节点 (${chainedNodes.length})'
-                      : '「${targetGroup.name}」中的链式节点 (${chainedNodes.length})',
+                      ? trArgs(
+                          'Chained Nodes ({count})',
+                          {'count': chainedNodes.length},
+                        )
+                      : trArgs(
+                          '{group} · Chained Nodes ({count})',
+                          {
+                            'group': _displayGroupName(targetGroup),
+                            'count': chainedNodes.length,
+                          },
+                        ),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -320,7 +347,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 28),
                   child: Center(
                     child: Text(
-                      '暂无链式节点',
+                      tr('No chained nodes'),
                       style: TextStyle(color: scheme.onSurfaceVariant),
                     ),
                   ),
@@ -329,7 +356,9 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                 for (final chained in chainedNodes)
                   _ChainItemCard(
                     chainedNode: chained,
-                    groupName: groupById[chained.groupId]?.name ?? '默认分组',
+                    groupName: groupById[chained.groupId] != null
+                        ? _displayGroupName(groupById[chained.groupId]!)
+                        : tr('Default Group'),
                     liquidGlass: liquidGlass,
                     chain: ChainProxyValidator.resolveChain(chained, byId),
                     onDiagnose: () {
@@ -341,7 +370,14 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                       await notifier.selectChainedNode(chained.id);
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已选用链式节点：${chained.name}')),
+                        SnackBar(
+                          content: Text(
+                            trArgs(
+                              'Selected "{name}"',
+                              {'name': chained.name},
+                            ),
+                          ),
+                        ),
                       );
                     },
                     onDelete: () async {
@@ -349,12 +385,17 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                       final ok = await showDialog<bool>(
                         context: context,
                         builder: (ctx) => AlertDialog(
-                          title: const Text('删除链式节点'),
-                          content: Text('确认删除「${chained.name}」？'),
+                          title: Text(tr('Delete Chained Node')),
+                          content: Text(
+                            trArgs(
+                              'Delete "{name}"?',
+                              {'name': chained.name},
+                            ),
+                          ),
                           actions: [
                             TextButton(
                               onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('取消'),
+                              child: Text(tr('Cancel')),
                             ),
                             FilledButton(
                               style: FilledButton.styleFrom(
@@ -364,7 +405,7 @@ class _ChainProxyScreenState extends ConsumerState<ChainProxyScreen> {
                                     Theme.of(ctx).colorScheme.onError,
                               ),
                               onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('删除'),
+                              child: Text(tr('Delete')),
                             ),
                           ],
                         ),
@@ -449,7 +490,7 @@ class _NodePickerTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      node != null ? node!.name : '点击选择节点',
+                      node != null ? node!.name : tr('Select node'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -558,9 +599,9 @@ class _SearchableNodePickerSheetState
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search_rounded, size: 20),
-                hintText: '搜索节点名称、协议或地址',
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                hintText: tr('Search nodes'),
                 isDense: true,
               ),
               onChanged: (v) => setState(() => _query = v),
@@ -575,7 +616,7 @@ class _SearchableNodePickerSheetState
                 scrollDirection: Axis.horizontal,
                 children: [
                   ChoiceChip(
-                    label: const Text('全部'),
+                    label: Text(tr('All')),
                     showCheckmark: false,
                     selected: _filterGroupId == null,
                     onSelected: (_) => setState(() => _filterGroupId = null),
@@ -583,7 +624,7 @@ class _SearchableNodePickerSheetState
                   const SizedBox(width: 6),
                   for (final g in presentGroups) ...[
                     ChoiceChip(
-                      label: Text(g.name),
+                      label: Text(_displayGroupName(g)),
                       showCheckmark: false,
                       selected: _filterGroupId == g.id,
                       onSelected: (_) => setState(() => _filterGroupId = g.id),
@@ -605,7 +646,8 @@ class _SearchableNodePickerSheetState
                 final n = filtered[idx];
                 final isSelected = n.id == widget.selectedId;
                 final delay = n.latencyMs ?? n.tcpPingMs;
-                final gName = widget.groupById[n.groupId]?.name ?? '';
+                final grp = widget.groupById[n.groupId];
+                final gName = grp != null ? _displayGroupName(grp) : '';
                 return Material(
                   color: isSelected
                       ? scheme.primary.withValues(alpha: 0.14)
@@ -641,7 +683,7 @@ class _SearchableNodePickerSheetState
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '$gName · ${n.protocol.displayName}${n.isChained ? ' · 链式' : ''}',
+                                  '$gName · ${n.protocol.displayName}${n.isChained ? ' · ${tr('Chained')}' : ''}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -752,7 +794,11 @@ class _ChainItemCard extends StatelessWidget {
             spacing: 5,
             runSpacing: 6,
             children: [
-              _HopPill(label: '本机', bg: blockBg, fg: scheme.onSurfaceVariant),
+              _HopPill(
+                label: tr('Local'),
+                bg: blockBg,
+                fg: scheme.onSurfaceVariant,
+              ),
               for (final hop in chain) ...[
                 Icon(
                   Icons.arrow_forward_rounded,
@@ -774,28 +820,44 @@ class _ChainItemCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: onDelete,
-                child: Text(
-                  '删除',
-                  style: TextStyle(color: scheme.error),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  onPressed: onDelete,
+                  child: Text(
+                    tr('Delete'),
+                    style: TextStyle(color: scheme.error),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              OutlinedButton.icon(
-                onPressed: onDiagnose,
-                icon: const Icon(Icons.troubleshoot_rounded, size: 16),
-                label: const Text('诊断'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                onPressed: onUse,
-                child: const Text('选用'),
-              ),
-            ],
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: onDiagnose,
+                  icon: const Icon(Icons.troubleshoot_rounded, size: 16),
+                  label: Text(tr('Diagnose')),
+                ),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  onPressed: onUse,
+                  child: Text(tr('Select')),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -907,10 +969,13 @@ class _ChainDiagnosisSheetState extends ConsumerState<ChainDiagnosisSheet> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
-                  '链式诊断',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  tr('Chain Diagnosis'),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               Flexible(
@@ -979,7 +1044,7 @@ class _ChainDiagnosisSheetState extends ConsumerState<ChainDiagnosisSheet> {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      '启动诊断内核',
+                      tr('Starting diagnostic core'),
                       style: TextStyle(
                         fontSize: 13.5,
                         color: scheme.onSurfaceVariant,
@@ -999,12 +1064,12 @@ class _ChainDiagnosisSheetState extends ConsumerState<ChainDiagnosisSheet> {
             children: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('关闭'),
+                child: Text(tr('Close')),
               ),
               const SizedBox(width: 8),
               FilledButton(
                 onPressed: _running ? null : _runDiagnosis,
-                child: Text(_running ? '诊断中' : '重新诊断'),
+                child: Text(_running ? tr('Diagnosing') : tr('Retest')),
               ),
             ],
           ),
@@ -1103,7 +1168,7 @@ class _ChainDiagHopTile extends StatelessWidget {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        hop.roleLabel,
+                        tr(hop.roleLabel),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
@@ -1149,7 +1214,7 @@ class _ChainDiagHopTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                '不通',
+                tr('Unreachable'),
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
@@ -1165,19 +1230,21 @@ class _ChainDiagHopTile extends StatelessWidget {
   Widget _buildDetailLine(BuildContext context, ColorScheme scheme) {
     if (hop.status == ChainHopDiagStatus.pending) {
       return Text(
-        '等待检测',
+        tr('Waiting'),
         style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
       );
     }
     if (hop.status == ChainHopDiagStatus.testing) {
       return Text(
-        '检测连通与出口',
+        tr('Testing connectivity & exit IP'),
         style: TextStyle(fontSize: 12, color: scheme.primary),
       );
     }
     if (hop.status == ChainHopDiagStatus.failed) {
       return Text(
-        hop.errorMessage ?? '连接失败',
+        hop.errorMessage != null
+            ? tr(hop.errorMessage!)
+            : tr('Connection failed'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 12, color: scheme.error),
@@ -1201,7 +1268,7 @@ class _ChainDiagHopTile extends StatelessWidget {
           ],
           Expanded(
             child: Text(
-              '${info.regionDisplayName} · ${info.ip}',
+              '${tr(info.regionDisplayName)} · ${info.ip}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1215,7 +1282,7 @@ class _ChainDiagHopTile extends StatelessWidget {
       );
     }
     return Text(
-      '连通正常',
+      tr('Connected'),
       style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
     );
   }
@@ -1239,24 +1306,27 @@ class _ChainDiagSummaryBanner extends StatelessWidget {
     if (report.fatalError != null) {
       tone = scheme.error;
       icon = Icons.error_outline_rounded;
-      text = report.fatalError!;
+      text = tr(report.fatalError!);
     } else if (report.firstFailedHop != null) {
       final f = report.firstFailedHop!;
       tone = scheme.error;
       icon = Icons.link_off_rounded;
-      text = '第 ${f.hopIndex + 1} 跳「${f.roleLabel}」不通';
+      text = trArgs(
+        'Hop {hop} ({role}) unreachable',
+        {'hop': f.hopIndex + 1, 'role': tr(f.roleLabel)},
+      );
     } else if (report.exitIpChanged == false) {
       tone = warnColor;
       icon = Icons.info_outline_rounded;
-      text = '链路已通 · 落地出口与中转相同';
+      text = tr('Chain connected · Exit IP matches relay');
     } else if (report.exitIpChanged == true) {
       tone = okColor;
       icon = Icons.verified_rounded;
-      text = '链路全通 · 落地出口生效';
+      text = tr('Chain verified · Exit IP active');
     } else {
       tone = okColor;
       icon = Icons.check_circle_outline_rounded;
-      text = '链路全通';
+      text = tr('Chain connected');
     }
 
     return Container(

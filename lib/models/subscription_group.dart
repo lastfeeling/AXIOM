@@ -1,10 +1,12 @@
+import '../core/l10n/app_i18n.dart';
+
 enum ProfileMode {
   nodeList,
   fullProfile;
 
   String get displayName => switch (this) {
-        ProfileMode.nodeList => '节点列表模式',
-        ProfileMode.fullProfile => '完整配置档模式',
+        ProfileMode.nodeList => tr('Node List Mode'),
+        ProfileMode.fullProfile => tr('Full Profile Mode'),
       };
 
   static ProfileMode fromString(String? value) {
@@ -20,15 +22,15 @@ enum NodeSortMode {
   name;
 
   String get displayName => switch (this) {
-        NodeSortMode.defaultOrder => '默认排序',
-        NodeSortMode.latency => '按延迟排序',
-        NodeSortMode.name => '按名称排序',
+        NodeSortMode.defaultOrder => tr('Default Order'),
+        NodeSortMode.latency => tr('Sort by Latency'),
+        NodeSortMode.name => tr('Sort by Name'),
       };
 
   String get shortLabel => switch (this) {
-        NodeSortMode.defaultOrder => '默认',
-        NodeSortMode.latency => '按延迟',
-        NodeSortMode.name => '按名称',
+        NodeSortMode.defaultOrder => tr('Default'),
+        NodeSortMode.latency => tr('Latency'),
+        NodeSortMode.name => tr('Name'),
       };
 
   static NodeSortMode fromString(String? value) => switch (value) {
@@ -44,7 +46,7 @@ enum RawProfileFormat {
   clashYaml;
 
   String get displayName => switch (this) {
-        RawProfileFormat.none => '无',
+        RawProfileFormat.none => tr('None'),
         RawProfileFormat.singBoxJson => 'sing-box JSON',
         RawProfileFormat.clashYaml => 'Clash YAML',
       };
@@ -168,7 +170,7 @@ class SubscriptionSource {
   final String url;
   final String userAgent;
 
-  /// Optional short prefix prepended to nodes from this source (e.g. `主力 · `).
+  /// Optional short prefix prepended to nodes from this source (e.g. `Core · `).
   final String prefix;
   final bool enabled;
   final DateTime? lastUpdatedAt;
@@ -217,7 +219,7 @@ class SubscriptionSource {
   factory SubscriptionSource.fromJson(Map<String, dynamic> json) {
     return SubscriptionSource(
       id: json['id']?.toString() ?? '',
-      name: json['name']?.toString() ?? '订阅源',
+      name: json['name']?.toString() ?? 'Source',
       url: json['url']?.toString() ?? '',
       userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
       prefix: json['prefix']?.toString() ?? '',
@@ -316,63 +318,63 @@ class GroupNamingConfig {
       rules.any((r) => r.enabled && r.pattern.trim().isNotEmpty);
 
   /// Standard region normalization preset rules (combine with `autoNumberDuplicates: true`
-  /// to turn heterogeneous multi-airport names into crisp `香港 01`, `日本 01`, `美国 01`...).
-  static List<NodeRenameRule> standardRegionPresets() => const [
+  /// to turn heterogeneous multi-source names into crisp `Hong Kong 01`, `Japan 01`, `US 01`...).
+  static List<NodeRenameRule> standardRegionPresets() => [
         NodeRenameRule(
           id: 'preset_hk',
-          pattern: r'^.*(香港|HKG|\bHK\b|Hong\s*Kong).*$',
-          replacement: '香港',
+          pattern: r'^.*(\bHKG?\b|Hong\s*Kong).*$',
+          replacement: tr('Hong Kong'),
         ),
         NodeRenameRule(
           id: 'preset_tw',
-          pattern: r'^.*(台湾|台北|新北|\bTW\b|Taiwan|Taipei).*$',
-          replacement: '台湾',
+          pattern: r'^.*(\bTWN?\b|Taiwan|Taipei).*$',
+          replacement: tr('Taiwan'),
         ),
         NodeRenameRule(
           id: 'preset_jp',
-          pattern: r'^.*(日本|东京|大阪|\bJP\b|Japan|Tokyo|Osaka).*$',
-          replacement: '日本',
+          pattern: r'^.*(\bJPN?\b|Japan|Tokyo|Osaka).*$',
+          replacement: tr('Japan'),
         ),
         NodeRenameRule(
           id: 'preset_sg',
-          pattern: r'^.*(新加坡|狮城|\bSG\b|SGP|Singapore).*$',
-          replacement: '新加坡',
+          pattern: r'^.*(\bSGP?\b|Singapore).*$',
+          replacement: tr('Singapore'),
         ),
         NodeRenameRule(
           id: 'preset_us',
           pattern:
-              r'^.*(美国|洛杉矶|圣何塞|西雅图|硅谷|\bUS\b|USA|United\s*States|Los\s*Angeles|San\s*Jose|Seattle).*$',
-          replacement: '美国',
+              r'^.*(\bUSA?\b|United\s*States|Los\s*Angeles|San\s*Jose|Seattle).*$',
+          replacement: tr('United States'),
         ),
         NodeRenameRule(
           id: 'preset_kr',
-          pattern: r'^.*(韩国|首尔|\bKR\b|Korea|Seoul).*$',
-          replacement: '韩国',
+          pattern: r'^.*(\bKOR\b|\bKR\b|Korea|Seoul).*$',
+          replacement: tr('South Korea'),
         ),
         NodeRenameRule(
           id: 'preset_uk',
-          pattern: r'^.*(英国|伦敦|\bUK\b|\bGB\b|London|United\s*Kingdom).*$',
-          replacement: '英国',
+          pattern: r'^.*(\bUK\b|\bGBR?\b|London|United\s*Kingdom).*$',
+          replacement: tr('United Kingdom'),
         ),
         NodeRenameRule(
           id: 'preset_de',
-          pattern: r'^.*(德国|法兰克福|\bDE\b|Germany|Frankfurt).*$',
-          replacement: '德国',
+          pattern: r'^.*(\bDEU?\b|Germany|Frankfurt).*$',
+          replacement: tr('Germany'),
         ),
         NodeRenameRule(
           id: 'preset_fr',
-          pattern: r'^.*(法国|巴黎|\bFR\b|France|Paris).*$',
-          replacement: '法国',
+          pattern: r'^.*(\bFRA?\b|France|Paris).*$',
+          replacement: tr('France'),
         ),
         NodeRenameRule(
           id: 'preset_ca',
-          pattern: r'^.*(加拿大|多伦多|温哥华|\bCA\b|Canada|Toronto|Vancouver).*$',
-          replacement: '加拿大',
+          pattern: r'^.*(\bCAN?\b|Canada|Toronto|Vancouver).*$',
+          replacement: tr('Canada'),
         ),
         NodeRenameRule(
           id: 'preset_au',
-          pattern: r'^.*(澳大利亚|澳洲|悉尼|\bAU\b|Australia|Sydney).*$',
-          replacement: '澳大利亚',
+          pattern: r'^.*(\bAUS?\b|Australia|Sydney).*$',
+          replacement: tr('Australia'),
         ),
       ];
 
@@ -639,7 +641,7 @@ class SubscriptionGroup {
     final isAgg = json['isAggregated'] == true || parsedSources.isNotEmpty;
     return SubscriptionGroup(
       id: json['id']?.toString() ?? 'default',
-      name: json['name']?.toString() ?? '默认分组',
+      name: json['name']?.toString() ?? 'Default Group',
       url: json['url']?.toString(),
       userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
       profileMode: ProfileMode.fromString(json['profileMode']?.toString()),

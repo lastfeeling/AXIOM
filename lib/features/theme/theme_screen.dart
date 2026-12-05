@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../models/app_settings.dart';
 import '../../ui/adaptive_modal.dart';
 import '../settings/settings_subscreens.dart';
@@ -16,7 +17,7 @@ import '../settings/settings_subscreens.dart';
 /// - Mobile (`width < 720`): live interactive phone preview, 3-tier Liquid Glass,
 ///   floating/docked bottom navigation bar selector.
 /// - Desktop (`width >= 720`): live Windows desktop window preview, clean desktop
-///   window backdrop toggle (标准纯色 / 透明磨砂), zero mobile bottom-bar clutter.
+///   window backdrop toggle (Solid / Frosted), zero mobile bottom-bar clutter.
 class ThemeScreen extends ConsumerWidget {
   const ThemeScreen({super.key, this.embedded = false});
 
@@ -41,9 +42,12 @@ class ThemeScreen extends ConsumerWidget {
           ),
           children: [
             if (embedded) ...[
-              const Text(
-                '主题',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              Text(
+                tr('Appearance'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 16),
             ],
@@ -51,6 +55,42 @@ class ThemeScreen extends ConsumerWidget {
               _ThemeLivePreviewCard(settings: settings),
               const SizedBox(height: 20),
             ],
+            SettingsSection(
+              children: [
+                SettingsNavRow(
+                  icon: Icons.language_rounded,
+                  title: tr('Language'),
+                  showChevron: false,
+                  trailingWidget: SegmentedButton<AppLanguage>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity:
+                          VisualDensity(horizontal: -2, vertical: -3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    segments: [
+                      ButtonSegment<AppLanguage>(
+                        value: AppLanguage.en,
+                        label: Text(AppLanguage.en.nativeLabel),
+                      ),
+                      ButtonSegment<AppLanguage>(
+                        value: AppLanguage.zh,
+                        label: Text(AppLanguage.zh.nativeLabel),
+                      ),
+                    ],
+                    selected: {settings.language},
+                    onSelectionChanged: (v) {
+                      if (v.isEmpty) return;
+                      HapticFeedback.selectionClick();
+                      notifier.updateSettings(
+                        settings.copyWith(language: v.first),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
             _ThemeModeSection(
               settings: settings,
               isDesktop: isDesktop,
@@ -99,11 +139,11 @@ class ThemeScreen extends ConsumerWidget {
             ],
             const SizedBox(height: 20),
             SettingsSection(
-              title: '节点显示',
+              title: tr('Node Display'),
               children: [
                 SettingsNavRow(
                   icon: Icons.view_agenda_outlined,
-                  title: '节点列表',
+                  title: tr('Node List'),
                   showChevron: false,
                   trailingWidget: SegmentedButton<NodeListLayout>(
                     showSelectedIcon: false,
@@ -111,14 +151,14 @@ class ThemeScreen extends ConsumerWidget {
                       visualDensity: VisualDensity(horizontal: -2, vertical: -3),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    segments: const [
+                    segments: [
                       ButtonSegment<NodeListLayout>(
                         value: NodeListLayout.standard,
-                        label: Text('标准'),
+                        label: Text(NodeListLayout.standard.shortLabel),
                       ),
                       ButtonSegment<NodeListLayout>(
                         value: NodeListLayout.spacious,
-                        label: Text('宽松'),
+                        label: Text(NodeListLayout.spacious.shortLabel),
                       ),
                     ],
                     selected: {settings.nodeListLayout},
@@ -133,7 +173,7 @@ class ThemeScreen extends ConsumerWidget {
                 ),
                 SettingsSwitchRow(
                   icon: Icons.label_outline_rounded,
-                  title: '显示节点来源',
+                  title: tr('Show Node Source'),
                   value: settings.showNodeSource,
                   onChanged: (v) => notifier.updateSettings(
                     settings.copyWith(showNodeSource: v),
@@ -153,7 +193,7 @@ class ThemeScreen extends ConsumerWidget {
 
     if (embedded) return list;
     return Scaffold(
-      appBar: AppBar(title: const Text('主题')),
+      appBar: AppBar(title: Text(tr('Appearance'))),
       body: list,
     );
   }
@@ -645,9 +685,9 @@ class _DesktopBackdropSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _SectionHeader(
+        _SectionHeader(
           icon: Icons.blur_on_rounded,
-          label: '窗口材质',
+          label: tr('Window Backdrop'),
         ),
         _GroupedChoiceCard<bool>(
           value: settings.liquidGlassEnabled,
@@ -655,7 +695,7 @@ class _DesktopBackdropSection extends StatelessWidget {
           options: [
             _ChoiceOption(
               value: false,
-              label: '标准纯色',
+              label: tr('Solid Surface'),
               leading: _MiniDesktopThumb(
                 child: _MiniDesktopWindow(
                   colorScheme: scheme,
@@ -666,7 +706,7 @@ class _DesktopBackdropSection extends StatelessWidget {
             ),
             _ChoiceOption(
               value: true,
-              label: '透明磨砂',
+              label: tr('Frosted Acrylic'),
               leading: _MiniDesktopThumb(
                 child: _MiniDesktopWindow(
                   colorScheme: scheme,
@@ -757,9 +797,9 @@ class _ThemeModeSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _SectionHeader(
+        _SectionHeader(
           icon: Icons.wb_sunny_outlined,
-          label: '主题模式',
+          label: tr('Theme Mode'),
         ),
         _GroupedChoiceCard<ThemePreference>(
           value: settings.themePreference,
@@ -767,17 +807,17 @@ class _ThemeModeSection extends StatelessWidget {
           options: [
             _ChoiceOption(
               value: ThemePreference.system,
-              label: '跟随系统',
+              label: ThemePreference.system.displayName,
               leading: wrapThumb(_MiniSplitScreen(light: light, dark: dark)),
             ),
             _ChoiceOption(
               value: ThemePreference.light,
-              label: '浅色',
+              label: ThemePreference.light.displayName,
               leading: wrapThumb(light),
             ),
             _ChoiceOption(
               value: ThemePreference.dark,
-              label: '深色',
+              label: ThemePreference.dark.displayName,
               leading: wrapThumb(dark),
             ),
           ],
@@ -828,9 +868,9 @@ class _PureBlackSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _SectionHeader(
+        _SectionHeader(
           icon: Icons.contrast_rounded,
-          label: '纯黑模式',
+          label: tr('Pure Black OLED'),
         ),
         _GroupedChoiceCard<bool>(
           value: settings.pureBlack,
@@ -838,12 +878,12 @@ class _PureBlackSection extends StatelessWidget {
           options: [
             _ChoiceOption(
               value: false,
-              label: '标准',
+              label: tr('Standard'),
               leading: thumb(false),
             ),
             _ChoiceOption(
               value: true,
-              label: '纯黑',
+              label: tr('Pure Black'),
               leading: thumb(true),
             ),
           ],
@@ -877,9 +917,9 @@ class _LiquidGlassSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _SectionHeader(
+        _SectionHeader(
           icon: Icons.blur_on_rounded,
-          label: '液态玻璃',
+          label: tr('Liquid Glass'),
         ),
         _GroupedChoiceCard<LiquidGlassMode>(
           value: settings.effectiveLiquidGlassMode,
@@ -913,9 +953,9 @@ class _NavigationBarSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _SectionHeader(
+        _SectionHeader(
           icon: Icons.layers_outlined,
-          label: '导航栏样式',
+          label: tr('Navigation Bar'),
         ),
         _GroupedChoiceCard<bool>(
           value: settings.floatingNavBar,
@@ -923,7 +963,7 @@ class _NavigationBarSection extends StatelessWidget {
           options: [
             _ChoiceOption(
               value: true,
-              label: '悬浮',
+              label: tr('Floating'),
               leading: _MiniScreenThumb(
                 screen: _AxiomMiniScreen(
                   colorScheme: scheme,
@@ -934,7 +974,7 @@ class _NavigationBarSection extends StatelessWidget {
             ),
             _ChoiceOption(
               value: false,
-              label: '贴底',
+              label: tr('Docked'),
               leading: _MiniScreenThumb(
                 screen: _AxiomMiniScreen(
                   colorScheme: scheme,
@@ -972,16 +1012,20 @@ class _PrimaryColorSection extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('重置主题配色'),
-        content: const Text('将恢复默认主题色列表、默认蓝色与「鲜明」色彩风格。'),
+        title: Text(tr('Reset Theme Colors')),
+        content: Text(
+          tr(
+            'Restore default color swatches, classic blue accent, and Vivid style.',
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('重置'),
+            child: Text(tr('Reset')),
           ),
         ],
       ),
@@ -1052,7 +1096,7 @@ class _PrimaryColorSection extends StatelessWidget {
                 const SizedBox(height: 12),
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
-                  title: const Text('编辑此颜色'),
+                  title: Text(tr('Edit Color')),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
@@ -1062,7 +1106,7 @@ class _PrimaryColorSection extends StatelessWidget {
                   ListTile(
                     leading: Icon(Icons.delete_outline, color: scheme.error),
                     title: Text(
-                      '删除此颜色',
+                      tr('Delete Color'),
                       style: TextStyle(color: scheme.error),
                     ),
                     shape: RoundedRectangleBorder(
@@ -1082,7 +1126,7 @@ class _PrimaryColorSection extends StatelessWidget {
       await _openPaletteSheet(
         context,
         initialColor: Color(colorValue),
-        title: '编辑主题色',
+        title: tr('Edit Accent Color'),
         onConfirmed: (edited) async {
           final list = List<int>.from(settings.customPrimaryColors);
           final idx = list.indexOf(colorValue);
@@ -1131,12 +1175,15 @@ class _PrimaryColorSection extends StatelessWidget {
       children: [
         _SectionHeader(
           icon: Icons.palette_outlined,
-          label: '主题色',
+          label: tr('Accent Color'),
           trailing: !_isDefault
               ? TextButton.icon(
                   onPressed: () => _reset(context),
                   icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('重置', style: TextStyle(fontSize: 12.5)),
+                  label: Text(
+                    tr('Reset'),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1180,13 +1227,13 @@ class _PrimaryColorSection extends StatelessWidget {
                       onLongPress: () => _showSwatchMenu(context, colorVal),
                     ),
                   Tooltip(
-                    message: '自定义主题色',
+                    message: tr('Custom Accent Color'),
                     child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: () => _openPaletteSheet(
                         context,
                         initialColor: settings.primaryColor,
-                        title: '自定义颜色',
+                        title: tr('Custom Color'),
                         onConfirmed: (picked) async {
                           final list =
                               List<int>.from(settings.customPrimaryColors);
@@ -1226,7 +1273,11 @@ class _PrimaryColorSection extends StatelessWidget {
             },
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 16),
+        _SectionHeader(
+          icon: Icons.tonality_rounded,
+          label: tr('Color Style'),
+        ),
         // Compact 4-Style Selector (FlClash vivid / tinted / soft / monochrome)
         SizedBox(
           width: double.infinity,
@@ -1365,7 +1416,7 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
       children: [
         _SectionHeader(
           icon: Icons.text_fields_rounded,
-          label: '字体缩放',
+          label: tr('Text Scale'),
           trailing: settings.customTextScaleEnabled &&
                   (settings.textScaleFactor - 1.0).abs() > 0.01
               ? TextButton.icon(
@@ -1374,7 +1425,10 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                     widget.onUpdate(settings.copyWith(textScaleFactor: 1.0));
                   },
                   icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('重置', style: TextStyle(fontSize: 12.5)),
+                  label: Text(
+                    tr('Reset'),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1385,9 +1439,10 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
         SizedBox(
           width: double.infinity,
           child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('跟随系统')),
-              ButtonSegment(value: true, label: Text('自定义缩放')),
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: false, label: Text(tr('System'))),
+              ButtonSegment(value: true, label: Text(tr('Custom'))),
             ],
             selected: {settings.customTextScaleEnabled},
             onSelectionChanged: (s) {
@@ -1432,7 +1487,7 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '预览文字大小',
+                              tr('Text size preview'),
                               style: TextStyle(
                                 fontSize: 13,
                                 color: scheme.onSurfaceVariant,
@@ -1622,7 +1677,7 @@ class _CustomColorPickerSheetState extends State<_CustomColorPickerSheet> {
                 FilledButton.icon(
                   onPressed: () => Navigator.pop(context, _color.toARGB32()),
                   icon: const Icon(Icons.check_rounded, size: 18),
-                  label: const Text('应用'),
+                  label: Text(tr('Apply')),
                 ),
               ],
             ),
@@ -1661,7 +1716,7 @@ class _CustomColorPickerSheetState extends State<_CustomColorPickerSheet> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'HEX 色值',
+                                  tr('HEX Color'),
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -1719,15 +1774,19 @@ class _CustomColorPickerSheetState extends State<_CustomColorPickerSheet> {
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<_PaletteTab>(
-                    segments: const [
-                      ButtonSegment(value: _PaletteTab.grid, label: Text('网格')),
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: _PaletteTab.grid,
+                        label: Text(tr('Grid')),
+                      ),
                       ButtonSegment(
                         value: _PaletteTab.spectrum,
-                        label: Text('光谱'),
+                        label: Text(tr('Spectrum')),
                       ),
                       ButtonSegment(
                         value: _PaletteTab.sliders,
-                        label: Text('滑块'),
+                        label: Text(tr('Sliders')),
                       ),
                     ],
                     selected: {_tab},
@@ -2002,7 +2061,7 @@ class _HsvGradientSliders extends StatelessWidget {
       child: Column(
         children: [
           _GradientTrackSlider(
-            label: '色相',
+            label: tr('Hue'),
             valueLabel: '${hsv.hue.round()}°',
             fraction: hsv.hue / 360.0,
             thumbColor: hsv.withSaturation(1.0).withValue(1.0).toColor(),
@@ -2011,7 +2070,7 @@ class _HsvGradientSliders extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           _GradientTrackSlider(
-            label: '饱和度',
+            label: tr('Saturation'),
             valueLabel: '${(hsv.saturation * 100).round()}%',
             fraction: hsv.saturation,
             thumbColor: color,
@@ -2023,7 +2082,7 @@ class _HsvGradientSliders extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           _GradientTrackSlider(
-            label: '明度',
+            label: tr('Brightness'),
             valueLabel: '${(hsv.value * 100).round()}%',
             fraction: hsv.value,
             thumbColor: color,

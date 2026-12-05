@@ -3,6 +3,7 @@ import 'package:yaml/yaml.dart';
 import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
+import '../l10n/app_i18n.dart';
 import '../parser/clash_yaml_parser.dart';
 import 'singbox_config_compiler.dart';
 
@@ -25,13 +26,13 @@ class FullClashProfileCompiler {
   }) {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) {
-      throw const FormatException('无效的 Clash YAML 配置文件');
+      throw FormatException(tr('Invalid Clash YAML profile'));
     }
 
     final parsed = ClashYamlParser.parse(yamlText, groupId: 'clash_profile');
     final nodes = parsed?.nodes ?? const <ProxyNode>[];
     if (nodes.isEmpty) {
-      throw const FormatException('Clash 配置档中未找到任何可用代理节点');
+      throw FormatException(tr('No valid proxy nodes found in Clash profile'));
     }
 
     final byId = {for (final n in nodes) n.id: n};
@@ -193,10 +194,10 @@ class FullClashProfileCompiler {
       (g) {
         final low = g.toLowerCase();
         return low.contains('telegram') ||
-            low.contains('电报') ||
             low == 'tg' ||
-            low.contains('tg ') ||
-            low.contains('讯息');
+            low.startsWith('tg ') ||
+            low.contains(' tg') ||
+            low.contains('msg');
       },
       orElse: () => primaryTag,
     );

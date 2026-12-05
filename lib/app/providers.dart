@@ -19,6 +19,7 @@ import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
+import '../core/l10n/app_i18n.dart';
 import '../core/parser/deep_link_parser.dart';
 import '../core/parser/node_display_cleaner.dart';
 import '../core/parser/node_rename_engine.dart';
@@ -114,8 +115,8 @@ class AppUiState {
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
-  static final Expando<String> _displayNameMemo =
-      Expando<String>('displayNameMemo');
+  static final Expando<(AppLanguage, String)> _displayNameMemo =
+      Expando<(AppLanguage, String)>('displayNameMemo');
 
   /// All groups ordered with pinned subscriptions first, preserving user order inside each tier.
   List<SubscriptionGroup> get sortedGroups {
@@ -295,10 +296,11 @@ class AppUiState {
   /// Resolves the human-readable leaf node name currently in effect for both
   /// Node Mode and Full Profile Mode (memoized per immutable state + cached YAML structure).
   String get activeDisplayNodeName {
+    final lang = AppI18n.language;
     final memoized = _displayNameMemo[this];
-    if (memoized != null) return memoized;
+    if (memoized != null && memoized.$1 == lang) return memoized.$2;
     final computed = _computeActiveDisplayNodeName();
-    _displayNameMemo[this] = computed;
+    _displayNameMemo[this] = (lang, computed);
     return computed;
   }
 
@@ -315,11 +317,11 @@ class AppUiState {
                 .where((n) => n.tag == autoGroup.now)
                 .firstOrNull;
             if (resolved != null) {
-              return '自动 · ${resolved.name}';
+              return trArgs('Auto · {name}', {'name': resolved.name});
             }
           }
         }
-        return '自动选择（最低延迟）';
+        return tr('Auto (Lowest Latency)');
       }
       return activeNode?.name ?? group.name;
     }
@@ -592,6 +594,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final preloaded = ref.read(preloadedBootstrapProvider);
     if (preloaded != null) {
       _repository = preloaded.repository;
+      AppI18n.setLanguage(preloaded.snapshot.settings.language);
     }
     Future.microtask(initialize);
     return AppUiState(
@@ -650,10 +653,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (preloaded != null) {
       _repository = preloaded.repository;
       loaded = preloaded.snapshot;
+      AppI18n.setLanguage(loaded.settings.language);
     } else {
       final supportDir = await getApplicationSupportDirectory();
       _repository = AppRepository(storageDir: supportDir);
       loaded = await _repository!.load();
+      AppI18n.setLanguage(loaded.settings.language);
       // Hydrate persisted theme/data immediately before awaiting ruleset & native checks.
       state = state.copyWith(data: loaded);
     }
@@ -735,6 +740,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Preserve any user mutation made during startup if state.data already moved past `loaded`.
     final finalData =
         identical(state.data, loaded) ? effectiveLoaded : state.data;
+    AppI18n.setLanguage(finalData.settings.language);
 
     state = state.copyWith(
       data: finalData,
@@ -846,7 +852,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
           CoreLogEntry(
             timestamp: DateTime.now(),
             level: 'info',
-            message: '自动更新订阅「${group.name}」成功（每 ${hours}h），共 $count 个节点',
+            message: trArgs(
+              'Auto-updated subscription "{name}" (every {hours}h): {count} nodes',
+              {'name': group.name, 'hours': hours, 'count': count},
+            ),
           ),
         );
       } catch (e) {
@@ -858,7 +867,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
           CoreLogEntry(
             timestamp: DateTime.now(),
             level: 'warn',
-            message: '自动更新订阅「${group.name}」失败: $safeErr',
+            message: trArgs(
+              'Auto-update failed for "{name}": {err}',
+              {'name': group.name, 'err': safeErr},
+            ),
           ),
         );
       }
@@ -931,10 +943,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final node = state.activeDisplayNodeName;
     final tip = switch (vpnState) {
       VpnConnectionState.connected =>
-        'AXIOM · 已连接 (${mode.shortLabel} · mixed:$port)\n$node${speedLine != null ? '\n$speedLine' : ''}',
-      VpnConnectionState.connecting =>
-        'AXIOM · 连接中 (${mode.shortLabel} · mixed:$port)',
-      _ => 'AXIOM · 未连接 (${mode.shortLabel} · mixed:$port)',
+        '${trArgs('AXIOM · Connected ({mode} · mixed:{port})', {'mode': mode.shortLabel, 'port': port})}\n$node${speedLine != null ? '\n$speedLine' : ''}',
+      VpnConnectionState.connecting => trArgs(
+          'AXIOM · Connecting ({mode} · mixed:{port})',
+          {'mode': mode.shortLabel, 'port': port},
+        ),
+      _ => trArgs(
+          'AXIOM · Disconnected ({mode} · mixed:{port})',
+          {'mode': mode.shortLabel, 'port': port},
+        ),
     };
     if (tip == _lastTrayTooltip &&
         statusName == _lastTrayStatus &&
@@ -1123,11 +1140,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       } else {
         final node = state.activeNode;
         if (node == null) {
-          state = state.copyWith(lastError: '当前分组没有可用节点，请先导入订阅或添加节点');
+          state = state.copyWith(
+            lastError: tr(
+              'No nodes in current group; please import a subscription or add a node',
+            ),
+          );
           return;
         }
         final useAutoFastest = state.isAutoFastestSelected;
-        displayName = useAutoFastest ? '自动选择（最低延迟）' : node.name;
+        displayName = useAutoFastest ? tr('Auto (Lowest Latency)') : node.name;
         compiled = SingBoxConfigCompiler.compileNodeMode(
           activeNode: node,
           allNodes: state.data.nodes,
@@ -1150,8 +1171,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
         CoreLogEntry(
           timestamp: DateTime.now(),
           level: 'info',
-          message:
-              '准备启动 ${adapter.displayName} (${group.profileMode.displayName}) -> $displayName',
+          message: trArgs(
+            'Starting {core} ({mode}) -> {node}',
+            {
+              'core': adapter.displayName,
+              'mode': group.profileMode.displayName,
+              'node': displayName,
+            },
+          ),
         ),
       );
 
@@ -1190,14 +1217,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
         CoreLogEntry(
           timestamp: DateTime.now(),
           level: 'warn',
-          message: 'TUN 虚拟网卡需要管理员权限，正在请求 Windows UAC 提权重启...',
+          message: tr(
+            'TUN adapter requires Administrator privileges; requesting Windows UAC elevation...',
+          ),
         ),
       );
       final relaunched = await WindowsDesktopBridge.relaunchAsAdmin();
       if (!relaunched) {
         state = state.copyWith(
           connectionState: VpnConnectionState.disconnected,
-          lastError: '已取消 UAC 管理员授权；您也可以切换为免管理员的「系统代理」模式直接连接',
+          lastError: tr(
+            'UAC elevation cancelled; you can switch to System Proxy mode to connect without Administrator privileges',
+          ),
         );
         _syncWindowsTray();
       }
@@ -1211,7 +1242,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         CoreLogEntry(
           timestamp: DateTime.now(),
           level: 'error',
-          message: '启动失败: $e',
+          message: trArgs('Startup failed: {err}', {'err': e}),
         ),
       );
     }
@@ -1262,7 +1293,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
         CoreLogEntry(
           timestamp: DateTime.now(),
           level: 'warn',
-          message: 'Clash 控制面暂未响应（若为模拟模式或无 libbox.aar 则属正常）',
+          message: tr(
+            'Clash API controller did not respond yet (expected in mock mode or without libbox.aar)',
+          ),
         ),
       );
       return;
@@ -1414,7 +1447,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       } else {
         state = state.copyWith(
           isProbingExitIp: false,
-          exitIpError: '检测失败',
+          exitIpError: tr('Probe failed'),
         );
       }
     }
@@ -1532,8 +1565,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
 
       final notice = (decision.currentLatencyMs ?? 0) <= 0
-          ? '节点断流，已避障切换至「${best.name}」'
-          : '已智能优选至「${best.name}」(${decision.targetLatencyMs}ms)';
+          ? trArgs(
+              'Active node unreachable; switched to "{name}"',
+              {'name': best.name},
+            )
+          : trArgs(
+              'Switched to lower-latency node "{name}" ({ms}ms)',
+              {'name': best.name, 'ms': decision.targetLatencyMs},
+            );
 
       state = state.copyWith(
         data: state.data.copyWith(nodes: nextNodes, settings: nextSettings),
@@ -1546,7 +1585,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
         CoreLogEntry(
           timestamp: now,
           level: 'info',
-          message: '智能避障: ${decision.reason} (${current.name} -> ${best.name})',
+          message: trArgs(
+            'Smart failover: {reason} ({from} -> {to})',
+            {
+              'reason': decision.reason,
+              'from': current.name,
+              'to': best.name,
+            },
+          ),
         ),
       );
       scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
@@ -1564,16 +1610,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final byId = {for (final n in state.data.nodes) n.id: n};
     final target = byId[chainedNodeId];
     if (target == null) {
-      return const ChainDiagnosisReport(
-        hops: [],
-        fatalError: '未找到该链式节点',
+      return ChainDiagnosisReport(
+        hops: const [],
+        fatalError: tr('Chained node not found'),
       );
     }
     final chain = ChainProxyValidator.resolveChain(target, byId);
     if (chain.isEmpty) {
-      return const ChainDiagnosisReport(
-        hops: [],
-        fatalError: '链式路径解析失败',
+      return ChainDiagnosisReport(
+        hops: const [],
+        fatalError: tr('Failed to resolve proxy chain path'),
       );
     }
 
@@ -1588,7 +1634,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     } catch (e) {
       return ChainDiagnosisReport(
         hops: initial,
-        fatalError: '分配诊断端口失败: $e',
+        fatalError: trArgs(
+          'Failed to allocate diagnostic ports: {err}',
+          {'err': e},
+        ),
       );
     }
 
@@ -1611,7 +1660,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (!state.androidLibboxAvailable) {
         return ChainDiagnosisReport(
           hops: initial,
-          fatalError: '当前设备内核不可用，无法执行逐跳诊断',
+          fatalError: tr(
+            'Core engine unavailable on this device for hop-by-hop diagnostics',
+          ),
         );
       }
       final startRes = await SingBoxCoreAdapter.startAndroidEphemeralCore(
@@ -1620,7 +1671,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (!startRes.ok) {
         return ChainDiagnosisReport(
           hops: initial,
-          fatalError: '诊断内核启动失败: ${startRes.error ?? '未知错误'}',
+          fatalError: trArgs(
+            'Failed to start diagnostic core: {err}',
+            {'err': startRes.error ?? tr('Unknown error')},
+          ),
         );
       }
       final testApi = ClashApiClient(port: diagApiPort, secret: secret);
@@ -1636,7 +1690,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         if (!ready) {
           return ChainDiagnosisReport(
             hops: initial,
-            fatalError: '诊断内核启动超时',
+            fatalError: tr('Diagnostic core startup timed out'),
           );
         }
         return await ChainDiagnosticsRunner.runHops(
@@ -1678,7 +1732,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (!ready) {
         return ChainDiagnosisReport(
           hops: initial,
-          fatalError: '诊断内核启动超时',
+          fatalError: tr('Diagnostic core startup timed out'),
         );
       }
       return await ChainDiagnosticsRunner.runHops(
@@ -1692,7 +1746,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     } catch (e) {
       return ChainDiagnosisReport(
         hops: initial,
-        fatalError: '链式诊断失败: $e',
+        fatalError: trArgs('Chain diagnostics failed: {err}', {'err': e}),
       );
     } finally {
       testApi.close();
@@ -1733,7 +1787,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _syncSmartPatrolTimer();
   }
 
-  /// Switches Dashboard node selection strategy (`手动` / `自动` / `智能`).
+  /// Switches Dashboard node selection strategy (`manual` / `auto` / `smart`).
   Future<void> setNodeSelectionMode(NodeSelectionMode mode) async {
     final group = state.activeGroup;
     final groupNodes = state.activeGroupNodes;
@@ -1816,7 +1870,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
         try {
           await _clashApi!.selectProxy('proxy', kAutoFastestOutboundTag);
           unawaited(
-            SingBoxCoreAdapter.updateAndroidActiveNodeName('自动选择（最低延迟）'),
+            SingBoxCoreAdapter.updateAndroidActiveNodeName(
+              tr('Auto (Lowest Latency)'),
+            ),
           );
           _syncWindowsTray();
           scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
@@ -1864,7 +1920,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
             CoreLogEntry(
               timestamp: DateTime.now(),
               level: 'info',
-              message: '已无感热切换节点至: ${target.name}',
+              message: trArgs(
+                'Hot-switched active node to: {name}',
+                {'name': target.name},
+              ),
             ),
           );
           scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
@@ -2083,10 +2142,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final relay = byId[relayNodeId];
     final landing = byId[landingNodeId];
     if (relay == null || landing == null) {
-      return (node: null, error: '所选前置节点或落地节点不存在');
+      return (
+        node: null,
+        error: tr('Selected relay or landing node does not exist'),
+      );
     }
     if (relayNodeId == landingNodeId) {
-      return (node: null, error: '前置中转节点不能与落地节点相同');
+      return (
+        node: null,
+        error: tr('Upstream relay node cannot be the same as landing node'),
+      );
     }
 
     // Check existing relay chain depth (new node adds +1 hop, max 8 hops)
@@ -2095,12 +2160,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
     int depth = 1;
     while (cursor != null && cursor.isNotEmpty) {
       if (visited.contains(cursor)) {
-        return (node: null, error: '前置节点链路存在循环依赖');
+        return (
+          node: null,
+          error: tr('Upstream relay chain contains a cycle'),
+        );
       }
       visited.add(cursor);
       depth++;
       if (depth > 8) {
-        return (node: null, error: '代理链层级过深（最多支持 8 级）');
+        return (
+          node: null,
+          error: tr('Proxy chain exceeds maximum depth (up to 8 hops)'),
+        );
       }
       cursor = byId[cursor]?.detourNodeId;
     }
@@ -2193,7 +2264,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }) async {
     final trimmed = rawText.trim();
     if (trimmed.isEmpty) {
-      return (importedCount: 0, importedFullProfile: false, error: '内容为空');
+      return (
+        importedCount: 0,
+        importedFullProfile: false,
+        error: tr('Content is empty'),
+      );
     }
 
     // If user pasted an http(s) subscription URL directly, auto-create & fetch subscription!
@@ -2201,7 +2276,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         !trimmed.contains('\n')) {
       try {
         final count = await addAndFetchSubscription(
-          name: customGroupName ?? '导入订阅',
+          name: customGroupName ?? tr('Imported Subscription'),
           url: trimmed,
           userAgent: 'clash.meta/v1.18.0',
           profileMode: asFullProfileIfPossible
@@ -2236,7 +2311,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       return (
         importedCount: 0,
         importedFullProfile: false,
-        error: '未能识别有效代理链接、Clash YAML 或 sing-box JSON',
+        error: tr('No valid proxy URI, Clash YAML, or sing-box JSON found'),
       );
     }
 
@@ -2245,7 +2320,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final newGroup = SubscriptionGroup(
         id: newGroupId,
         name: customGroupName ??
-            '完整配置 (${parsed.rawFormat.displayName})',
+            trArgs(
+              'Full Profile ({format})',
+              {'format': parsed.rawFormat.displayName},
+            ),
         profileMode: ProfileMode.fullProfile,
         rawFormat: parsed.rawFormat,
         rawContent: parsed.rawContent,
@@ -2289,14 +2367,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
   /// Derives a clean default subscription group name from a local file name or path.
   static String suggestGroupNameFromFileName(String? rawNameOrPath) {
     final raw = (rawNameOrPath ?? '').trim();
-    if (raw.isEmpty) return '本地配置';
+    if (raw.isEmpty) return tr('Local Profile');
     final base = raw.split(RegExp(r'[/\\]')).last.trim();
     final stripped = base.replaceFirst(
       RegExp(r'\.(?:yaml|yml|json|txt|conf)$', caseSensitive: false),
       '',
     );
     final cleaned = stripped.trim();
-    return cleaned.isEmpty ? '本地配置' : cleaned;
+    return cleaned.isEmpty ? tr('Local Profile') : cleaned;
   }
 
   /// Opens the native OS document picker on Android or Windows for local `.yaml`/`.yml`/`.json`/`.txt` files.
@@ -2329,7 +2407,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   /// Imports a local Clash YAML / sing-box JSON / share-URI / Base64 file into a dedicated local [SubscriptionGroup].
   /// Always preserves `rawFormat` and `rawContent` when full-profile capable so the user can switch
-  /// between 节点列表 and 完整配置 later without re-importing.
+  /// between Node List and Full Profile later without re-importing.
   Future<
       ({
         int importedCount,
@@ -2353,7 +2431,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         importedCount: 0,
         importedFullProfile: false,
         groupName: effectiveName,
-        error: '文件内容为空',
+        error: tr('File content is empty'),
       );
     }
 
@@ -2369,7 +2447,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         importedCount: 0,
         importedFullProfile: false,
         groupName: effectiveName,
-        error: '未能识别有效代理节点、Clash YAML 或 sing-box JSON',
+        error: tr('No valid proxy nodes, Clash YAML, or sing-box JSON found'),
       );
     }
 
@@ -2432,13 +2510,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
         importedCount: 0,
         importedFullProfile: false,
         groupName: suggested,
-        error: '无效文件路径',
+        error: tr('Invalid file path'),
       );
     }
     try {
       final file = File(path);
       if (!await file.exists()) {
-        const msg = '文件不存在';
+        final msg = tr('File does not exist');
         state = state.copyWith(lastError: msg);
         return (
           importedCount: 0,
@@ -2449,7 +2527,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       }
       final len = await file.length();
       if (len > 25 * 1024 * 1024) {
-        const msg = '配置文件超过 25 MB 上限';
+        final msg = tr('Profile exceeds 25 MB limit');
         state = state.copyWith(lastError: msg);
         return (
           importedCount: 0,
@@ -2465,16 +2543,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
         profileMode: profileMode,
       );
       if (res.error != null) {
-        state = state.copyWith(lastError: '导入失败：${res.error}');
-      } else {
-        final modeTag = res.importedFullProfile ? '完整配置' : '${res.importedCount} 个节点';
         state = state.copyWith(
-          lastNotice: '已导入「${res.groupName}」（$modeTag）',
+          lastError: trArgs('Import failed: {err}', {'err': res.error}),
+        );
+      } else {
+        final modeTag = res.importedFullProfile
+            ? tr('Full Profile')
+            : trArgs('{count} nodes', {'count': res.importedCount});
+        state = state.copyWith(
+          lastNotice: trArgs(
+            'Imported "{name}" ({detail})',
+            {'name': res.groupName, 'detail': modeTag},
+          ),
         );
       }
       return res;
     } catch (e) {
-      final msg = '读取文件失败：$e';
+      final msg = trArgs('Failed to read file: {err}', {'err': e});
       state = state.copyWith(lastError: msg);
       return (
         importedCount: 0,
@@ -2502,7 +2587,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Prevent IP leak if anti-leak mode is active, disconnected, and user already has nodes to connect with.
     if (requireConnected && !isConnected && state.data.nodes.isNotEmpty) {
       throw StateError(
-        '已开启「仅在连接时更新（防 IP 地址泄露）」，请先连接代理后再拉取订阅',
+        tr(
+          '"Update Only When Connected" is enabled; connect to proxy before fetching subscription',
+        ),
       );
     }
 
@@ -2516,9 +2603,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
         localProxyPort: isConnected ? settings.mixedPort : null,
       );
 
+      final isDefaultImportName = name.trim().isEmpty ||
+          name == 'Imported Subscription' ||
+          name == tr('Imported Subscription');
       final effectiveName =
-          (name.trim().isEmpty || name == '导入订阅') &&
-                  fetched.suggestedName != null
+          isDefaultImportName && fetched.suggestedName != null
               ? fetched.suggestedName!
               : name.trim();
 
@@ -2527,7 +2616,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
       final group = SubscriptionGroup(
         id: groupId,
-        name: effectiveName.isEmpty ? '远程订阅' : effectiveName,
+        name: effectiveName.isEmpty ? tr('Remote Subscription') : effectiveName,
         url: url.trim(),
         userAgent: userAgent,
         profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
@@ -2720,7 +2809,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
     if (requireConnected) {
       if (!isConnected || settings.mixedPort <= 0) {
-        throw StateError('已开启仅连接更新');
+        throw StateError(tr('Update only when connected is enabled'));
       }
       return settings.mixedPort;
     }
@@ -3011,7 +3100,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (requireConnected && !isConnected) {
       if (isAuto) return 0;
       throw StateError(
-        '分组「${group.name}」已开启「仅在连接时更新（防 IP 地址泄露）」，请先连接代理后再更新',
+        trArgs(
+          'Group "{name}" has "Update Only When Connected" enabled; connect to proxy first',
+          {'name': group.name},
+        ),
       );
     }
 
@@ -3186,7 +3278,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
           );
           if (requireConnected &&
               (!liveConnected || liveSettings.mixedPort <= 0)) {
-            throw StateError('已开启仅连接更新');
+            throw StateError(tr('Update only when connected is enabled'));
           }
           await _refreshGroupCore(group);
           succeeded++;
@@ -3302,7 +3394,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (item.url.trim().isEmpty) continue;
       final src = SubscriptionSource(
         id: generateId('src'),
-        name: item.name.trim().isEmpty ? '订阅源' : item.name.trim(),
+        name: item.name.trim().isEmpty
+            ? tr('Subscription Source')
+            : item.name.trim(),
         url: item.url.trim(),
         userAgent: item.userAgent,
         prefix: item.prefix,
@@ -3312,7 +3406,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     final aggGroup = SubscriptionGroup(
       id: aggId,
-      name: name.trim().isEmpty ? '聚合订阅' : name.trim(),
+      name: name.trim().isEmpty ? tr('Merged Subscription') : name.trim(),
       isAggregated: true,
       sources: [...absorbedSources, ...pendingRemoteSources],
       namingConfig: namingConfig ?? const GroupNamingConfig.aggregatedDefaults(),
@@ -3476,7 +3570,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     );
   }
 
-  /// Dissolves (`解散分组`) an entire aggregated group: every [SubscriptionSource] becomes
+  /// Dissolves an entire aggregated group: every [SubscriptionSource] becomes
   /// an independent [SubscriptionGroup] with original node names restored, and the empty
   /// aggregated container is removed without losing any node or traffic info.
   Future<int> ungroupAggregatedGroup(String aggGroupId) async {
@@ -3631,7 +3725,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     final src = SubscriptionSource(
       id: generateId('src'),
-      name: name.trim().isEmpty ? '订阅源' : name.trim(),
+      name: name.trim().isEmpty ? tr('Subscription Source') : name.trim(),
       url: url.trim(),
       userAgent: userAgent,
       prefix: prefix,
@@ -3683,7 +3777,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> addLocalGroup(String name) async {
     final newGroup = SubscriptionGroup(
       id: generateId('grp'),
-      name: name.trim().isEmpty ? '自定义分组' : name.trim(),
+      name: name.trim().isEmpty ? tr('Custom Group') : name.trim(),
       orderIndex: state.data.groups.length,
     );
     await _persist(
@@ -3875,7 +3969,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final orig = state.data.nodes[origIdx];
     final copy = orig.copyWith(
       id: generateId('node'),
-      name: '${orig.name} (副本)',
+      name: '${orig.name} (${tr('Copy')})',
       clearLatency: true,
       clearTcpPing: true,
     );
@@ -3886,9 +3980,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<String> runTcpPingForSingleNode(String nodeId) async {
-    if (state.testingNodeIds.contains(nodeId)) return '该节点正在测速中';
+    if (state.testingNodeIds.contains(nodeId)) {
+      return tr('Latency test already in progress for this node');
+    }
     final node = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
-    if (node == null) return '未找到该节点';
+    if (node == null) return tr('Node not found');
 
     state = state.copyWith(
       testingNodeIds: {...state.testingNodeIds, nodeId},
@@ -3902,8 +3998,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
       state = state.copyWith(data: state.data.copyWith(nodes: updated));
       await _repository?.save(state.data);
       return ms > 0
-          ? '「${node.name}」TCP 握手延迟: $ms ms'
-          : '「${node.name}」TCP 握手超时或被拒绝';
+          ? trArgs('"{name}" TCP latency: {ms} ms', {'name': node.name, 'ms': ms})
+          : trArgs(
+              '"{name}" TCP handshake timed out or refused',
+              {'name': node.name},
+            );
     } finally {
       final remaining = {...state.testingNodeIds}..remove(nodeId);
       state = state.copyWith(testingNodeIds: remaining);
@@ -3975,17 +4074,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
         compactTestJson,
       );
       if (!startRes.ok) {
-        final err = startRes.error ?? '未知错误';
+        final err = startRes.error ?? tr('Unknown error');
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
             level: 'warn',
-            message: '真延迟临时内核启动失败: $err',
+            message: trArgs(
+              'Failed to start ephemeral URLTest core: {err}',
+              {'err': err},
+            ),
           ),
         );
         return (
           okCount: totalOkCount,
-          errorNote: '真延迟测速内核启动失败：$err',
+          errorNote: trArgs(
+            'Failed to start URLTest core: {err}',
+            {'err': err},
+          ),
           usedTcpFallback: false,
         );
       }
@@ -4003,7 +4108,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
         if (!ready) {
           return (
             okCount: totalOkCount,
-            errorNote: '临时测速内核 Clash API 启动超时（端口 $testPort 未就绪）',
+            errorNote: trArgs(
+              'Ephemeral URLTest Clash API timed out (port {port} not ready)',
+              {'port': testPort},
+            ),
             usedTcpFallback: false,
           );
         }
@@ -4057,7 +4165,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
         if (!ready) {
           return (
             okCount: totalOkCount,
-            errorNote: '临时测速内核 Clash API 启动超时（端口 $testPort 未就绪），请检查防火墙或端口占用',
+            errorNote: trArgs(
+              'Ephemeral URLTest Clash API timed out (port {port} not ready); check firewall or port conflict',
+              {'port': testPort},
+            ),
             usedTcpFallback: false,
           );
         }
@@ -4102,11 +4213,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
   /// Tests real HTTP 204 latency for a SINGLE node (triggered via right-click / context menu)
   /// and automatically sorts its group by latency upon completion!
   Future<String> runUrlTestForSingleNode(String nodeId) async {
-    if (state.testingNodeIds.contains(nodeId)) return '该节点正在测速中';
-    if (state.isTestingLatency) return '正在执行分组批量测速，请稍候';
+    if (state.testingNodeIds.contains(nodeId)) {
+      return tr('Latency test already in progress for this node');
+    }
+    if (state.isTestingLatency) {
+      return tr('Batch group latency test in progress; please wait');
+    }
     await _ensureActiveGroupNodesHydrated();
     final node = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
-    if (node == null) return '未找到该节点';
+    if (node == null) return tr('Node not found');
     final group = state.data.groups
             .where((g) => g.id == node.groupId)
             .firstOrNull ??
@@ -4115,7 +4230,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Prevent concurrent disconnected ephemeral core clashes
     if (state.connectionState != VpnConnectionState.connected &&
         state.testingNodeIds.isNotEmpty) {
-      return '请等待当前单节点测速完成后再试';
+      return tr('Please wait for the current single-node test to finish');
     }
 
     state = state.copyWith(
@@ -4136,9 +4251,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
           ? refreshed?.tcpPingMs
           : refreshed?.latencyMs;
       if (d != null && d > 0) {
-        return '「${node.name}」${res.usedTcpFallback ? 'TCP' : '真连接'}延迟: $d ms（已按延迟自动排序）';
+        return res.usedTcpFallback
+            ? trArgs(
+                '"{name}" TCP latency: {ms} ms (sorted by latency)',
+                {'name': node.name, 'ms': d},
+              )
+            : trArgs(
+                '"{name}" URL latency: {ms} ms (sorted by latency)',
+                {'name': node.name, 'ms': d},
+              );
       }
-      return '「${node.name}」真连接测速超时或不可用';
+      return trArgs(
+        '"{name}" URL latency test timed out or unavailable',
+        {'name': node.name},
+      );
     } finally {
       final remaining = {...state.testingNodeIds}..remove(nodeId);
       state = state.copyWith(testingNodeIds: remaining);
@@ -4148,7 +4274,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<String?> runUrlTestForActiveGroup() async {
     if (state.isTestingLatency) return null;
     final targets = await _ensureActiveGroupNodesHydrated();
-    if (targets.isEmpty) return '当前分组没有可测速节点';
+    if (targets.isEmpty) return tr('No testable nodes in current group');
     state = state.copyWith(isTestingLatency: true);
     try {
       final group = state.activeGroup;
@@ -4160,15 +4286,21 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (res.errorNote != null) return res.errorNote;
       if (res.usedTcpFallback) {
         await _autoSortGroupByLatency(group.id);
-        return '已完成 TCP 握手测速并自动排序';
+        return tr('TCP handshake test completed and sorted by latency');
       }
 
       // Automatically sort group by latency right after real URLTest completes!
       await _autoSortGroupByLatency(group.id);
       if (res.okCount == 0) {
-        return '已完成 ${targets.length} 个节点真延迟测速：0 个可用（全部超时或被服务端拒绝）';
+        return trArgs(
+          'Tested {total} nodes: 0 reachable (all timed out or refused)',
+          {'total': targets.length},
+        );
       }
-      return '已完成 ${targets.length} 个节点真延迟测速：${res.okCount} 个可用（已自动按延迟排序）';
+      return trArgs(
+        'Tested {total} nodes: {ok} reachable (sorted by latency)',
+        {'total': targets.length, 'ok': res.okCount},
+      );
     } finally {
       state = state.copyWith(isTestingLatency: false);
     }
@@ -4217,6 +4349,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> updateSettings(AppSettings settings) async {
     final prevSettings = state.data.settings;
+    final languageChanged = settings.language != prevSettings.language;
     final engineChanged = settings.activeCore != prevSettings.activeCore;
     final closeTrayChanged = settings.closeToTray != prevSettings.closeToTray;
     final acrylicChanged =
@@ -4228,21 +4361,33 @@ class AppStateNotifier extends Notifier<AppUiState> {
         settings.hotkeyLabel != prevSettings.hotkeyLabel;
     final bindingChanged = settings.mixedPort != prevSettings.mixedPort ||
         settings.allowLan != prevSettings.allowLan;
-    final themeChanged =
+    final themeChanged = languageChanged ||
         settings.primaryColorValue != prevSettings.primaryColorValue ||
-            settings.colorStyle != prevSettings.colorStyle ||
-            settings.themePreference != prevSettings.themePreference ||
-            settings.pureBlack != prevSettings.pureBlack ||
-            settings.effectiveLiquidGlassMode !=
-                prevSettings.effectiveLiquidGlassMode ||
-            settings.floatingNavBar != prevSettings.floatingNavBar ||
-            hotkeyChanged;
+        settings.colorStyle != prevSettings.colorStyle ||
+        settings.themePreference != prevSettings.themePreference ||
+        settings.pureBlack != prevSettings.pureBlack ||
+        settings.effectiveLiquidGlassMode !=
+            prevSettings.effectiveLiquidGlassMode ||
+        settings.floatingNavBar != prevSettings.floatingNavBar ||
+        hotkeyChanged;
     final wasConnected = state.connectionState == VpnConnectionState.connected;
 
+    AppI18n.setLanguage(settings.language);
     await _persist(
       state.data.copyWith(settings: settings),
       immediate: themeChanged,
     );
+    if (languageChanged) {
+      _lastTrayTooltip = '';
+      _lastTrayStatus = '';
+      if (Platform.isAndroid && wasConnected) {
+        unawaited(
+          SingBoxCoreAdapter.updateAndroidActiveNodeName(
+            state.activeDisplayNodeName,
+          ),
+        );
+      }
+    }
     if (Platform.isWindows) {
       if (closeTrayChanged) {
         await WindowsDesktopBridge.setCloseToTray(settings.closeToTray);
@@ -4287,7 +4432,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
           CoreLogEntry(
             timestamp: DateTime.now(),
             level: 'warn',
-            message: 'TUN 虚拟网卡模式需要管理员权限，正在请求 Windows UAC 提权重启...',
+            message: tr(
+              'TUN adapter mode requires Administrator privileges; requesting Windows UAC elevation...',
+            ),
           ),
         );
         final relaunched = await WindowsDesktopBridge.relaunchAsAdmin(
@@ -4303,8 +4450,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
             state.data.settings.copyWith(takeoverMode: fallback),
           );
           state = state.copyWith(
-            lastError:
-                'TUN 虚拟网卡需要管理员权限，已取消 UAC 授权并恢复为「${fallback.shortLabel}」',
+            lastError: trArgs(
+              'TUN adapter requires Administrator privileges; UAC cancelled, reverted to "{mode}"',
+              {'mode': fallback.shortLabel},
+            ),
           );
         }
         return;
@@ -4346,7 +4495,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> handleIncomingDeepLink(String rawLink) async {
     final parsed = SubscriptionDeepLinkParser.parse(rawLink);
     if (parsed == null) {
-      state = state.copyWith(lastError: '无法识别的一键导入链接');
+      state = state.copyWith(
+        lastError: tr('Unrecognized quick-import deep link'),
+      );
       return;
     }
     state = state.copyWith(clearError: true, clearNotice: true);
@@ -4362,10 +4513,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
         );
         final count = await refreshSubscription(existing.id);
         state = state.copyWith(
-          lastNotice: '已更新订阅「${existing.name}」（$count 个节点）',
+          lastNotice: trArgs(
+            'Updated subscription "{name}" ({count} nodes)',
+            {'name': existing.name, 'count': count},
+          ),
         );
       } else {
-        final fallbackHost = Uri.tryParse(normalizedUrl)?.host ?? '导入订阅';
+        final fallbackHost =
+            Uri.tryParse(normalizedUrl)?.host ?? tr('Imported Subscription');
         final count = await addAndFetchSubscription(
           name: parsed.name ?? fallbackHost,
           url: normalizedUrl,
@@ -4374,13 +4529,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
         );
         final activeName = state.activeGroup.name;
         state = state.copyWith(
-          lastNotice: '已导入订阅「$activeName」（$count 个节点）',
+          lastNotice: trArgs(
+            'Imported subscription "{name}" ({count} nodes)',
+            {'name': activeName, 'count': count},
+          ),
         );
       }
     } catch (e) {
       final safeMsg = SubscriptionDeepLinkParser.sanitizeErrorText(e)
           .replaceFirst('Bad state: ', '');
-      state = state.copyWith(lastError: '一键导入失败：$safeMsg');
+      state = state.copyWith(
+        lastError: trArgs('Quick import failed: {err}', {'err': safeMsg}),
+      );
     }
   }
 
@@ -4443,6 +4603,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final repo = _repository;
     if (repo == null) return;
     final parsed = repo.parseBackupJson(raw);
+    AppI18n.setLanguage(parsed.settings.language);
+    _lastTrayTooltip = '';
+    _lastTrayStatus = '';
     await _persist(parsed, immediate: true);
     if (Platform.isWindows) {
       await WindowsDesktopBridge.setCloseToTray(parsed.settings.closeToTray);

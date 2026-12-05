@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
 import '../../ui/compact_search_field.dart';
@@ -92,7 +93,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          title: const Text('分应用代理'),
+          title: Text(tr('Per-App Proxy')),
           actions: [
             if (selectedSet.isNotEmpty)
               TextButton(
@@ -101,7 +102,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                     perAppConfig: perApp.copyWith(packages: const []),
                   ),
                 ),
-                child: const Text('清空'),
+                child: Text(tr('Clear')),
               ),
           ],
         ),
@@ -118,18 +119,18 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                         width: double.infinity,
                         child: SegmentedButton<PerAppProxyMode>(
                           showSelectedIcon: false,
-                          segments: const [
+                          segments: [
                             ButtonSegment(
                               value: PerAppProxyMode.off,
-                              label: Text('关闭'),
+                              label: Text(tr('Off')),
                             ),
                             ButtonSegment(
                               value: PerAppProxyMode.allowSelected,
-                              label: Text('仅代理'),
+                              label: Text(tr('Proxy Only')),
                             ),
                             ButtonSegment(
                               value: PerAppProxyMode.bypassSelected,
-                              label: Text('绕过'),
+                              label: Text(tr('Bypass')),
                             ),
                           ],
                           selected: {perApp.mode},
@@ -145,7 +146,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                         children: [
                           Expanded(
                             child: CompactSearchField(
-                              hintText: '搜索应用',
+                              hintText: tr('Search apps'),
                               value: _query,
                               onChanged: (v) => setState(() => _query = v),
                               onClear: () => setState(() => _query = ''),
@@ -155,7 +156,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                           SizedBox(
                             height: 36,
                             child: CompactFilterPill(
-                              label: '系统应用',
+                              label: tr('System Apps'),
                               selected: _showSystemApps,
                               onTap: () => setState(
                                 () => _showSystemApps = !_showSystemApps,
@@ -173,7 +174,7 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                       : filtered.isEmpty
                           ? Center(
                               child: Text(
-                                '无匹配应用',
+                                tr('No matching apps'),
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   color: scheme.onSurfaceVariant,

@@ -14,6 +14,7 @@ import 'package:mifan/core/clash_api/exit_ip_prober.dart';
 import 'package:mifan/core/clash_api/smart_node_switcher.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
+import 'package:mifan/core/l10n/app_i18n.dart';
 import 'package:mifan/core/parser/deep_link_parser.dart';
 import 'package:mifan/core/parser/node_display_cleaner.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
@@ -54,20 +55,20 @@ proxies:
     cipher: aes-256-gcm
     password: sspw
 proxy-groups:
-  - name: "节点选择"
+  - name: "Node Select"
     type: select
     proxies:
       - JP-01
       - US-01
-  - name: "AI 专用"
+  - name: "AI Dedicated"
     type: select
     proxies:
       - US-01
       - JP-01
 rules:
-  - DOMAIN-SUFFIX,openai.com,AI 专用
+  - DOMAIN-SUFFIX,openai.com,AI Dedicated
   - GEOIP,CN,DIRECT
-  - MATCH,节点选择
+  - MATCH,Node Select
 ''';
 
 class _TestAppStateNotifier extends AppStateNotifier {
@@ -96,14 +97,14 @@ class _TestAppStateNotifier extends AppStateNotifier {
     );
     const fullGroup = SubscriptionGroup(
       id: 'clash_full',
-      name: '机场完整配置',
+      name: 'Enterprise Profile',
       profileMode: ProfileMode.fullProfile,
       rawFormat: RawProfileFormat.clashYaml,
       rawContent: _sampleClashYaml,
     );
     final init = AppDataSnapshot.initial().copyWith(
       groups: const [
-        SubscriptionGroup(id: 'default', name: '默认分组'),
+        SubscriptionGroup(id: 'default', name: 'Default Group'),
         fullGroup,
       ],
       nodes: const [sampleNode],
@@ -124,6 +125,10 @@ class _TestAppStateNotifier extends AppStateNotifier {
 }
 
 void main() {
+  setUp(() {
+    AppI18n.setLanguage(AppLanguage.en);
+  });
+
   testWidgets(
       'renders Liquid Glass droplet bar, offline Full Profile groups/rules, and Liquid Glass toggle',
       (tester) async {
@@ -147,15 +152,15 @@ void main() {
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('JP-Tokyo-REALITY'), findsAtLeastNWidgets(1));
 
-    // 2. While active group is Node List ('默认分组'), Routing tab shows built-in rules
-    final routeTabCenter = tester.getCenter(find.text('分流'));
+    // 2. While active group is Node List ('Default Group'), Routing tab shows built-in rules
+    final routeTabCenter = tester.getCenter(find.text('Routing'));
     final gesture = await tester.startGesture(routeTabCenter);
     await tester.pump(const Duration(milliseconds: 80));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(find.text('自定义规则'), findsOneWidget);
-    expect(find.text('DNS 与嗅探'), findsOneWidget);
-    expect(find.text('规则库'), findsOneWidget);
+    expect(find.text('Custom Rules'), findsOneWidget);
+    expect(find.text('DNS & Sniffing'), findsOneWidget);
+    expect(find.text('Rule Sets'), findsOneWidget);
     final routingScroll = find
         .descendant(
           of: find.byType(RoutingDnsScreen),
@@ -163,54 +168,54 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('广告拦截'),
+      find.text('Ad & Tracker Block'),
       220,
       scrollable: routingScroll,
     );
-    expect(find.text('广告拦截'), findsOneWidget);
+    expect(find.text('Ad & Tracker Block'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('AI 大模型服务'),
+      find.text('AI Services'),
       220,
       scrollable: routingScroll,
     );
-    expect(find.text('AI 大模型服务'), findsOneWidget);
+    expect(find.text('AI Services'), findsOneWidget);
 
-    // 3. Return to 节点 -> open compact GroupPickerSheet -> switch to Full Profile ('机场完整配置')
-    await tester.tap(find.text('节点'));
+    // 3. Return to Nodes -> open compact GroupPickerSheet -> switch to Full Profile ('Enterprise Profile')
+    await tester.tap(find.text('Nodes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('默认分组'));
+    await tester.tap(find.text('Default Group'));
     await tester.pumpAndSettle();
-    expect(find.text('切换分组 (2)'), findsOneWidget);
-    await tester.tap(find.text('机场完整配置').last);
+    expect(find.text('Switch Group (2)'), findsOneWidget);
+    await tester.tap(find.text('Enterprise Profile').last);
     await tester.pumpAndSettle();
-    expect(find.text('节点选择'), findsOneWidget);
-    expect(find.text('AI 专用'), findsOneWidget);
+    expect(find.text('Node Select'), findsOneWidget);
+    expect(find.text('AI Dedicated'), findsOneWidget);
 
-    // Pre-select US-01 offline inside 节点选择
+    // Pre-select US-01 offline inside Node Select
     await tester.tap(find.text('US-01').first);
     await tester.pumpAndSettle();
 
     // 4. Mode-aware Routing tab now automatically shows Full Profile rules!
-    await tester.tap(find.text('分流'));
+    await tester.tap(find.text('Routing'));
     await tester.pumpAndSettle();
     expect(find.text('openai.com'), findsOneWidget);
 
-    // 5. Switch to 订阅 tab
-    await tester.tap(find.text('订阅'));
+    // 5. Switch to Profiles tab
+    await tester.tap(find.text('Profiles'));
     await tester.pumpAndSettle();
-    expect(find.text('添加订阅'), findsOneWidget);
+    expect(find.text('Add Profile'), findsOneWidget);
 
-    // 6. Switch to Settings and verify FlClash deduplicated grouped rows + 资源
-    await tester.tap(find.text('设置'));
+    // 6. Switch to Settings and verify FlClash deduplicated grouped rows + Resources
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('连接与日志'), findsOneWidget);
-    expect(find.text('主题'), findsOneWidget);
-    expect(find.text('网络'), findsOneWidget);
-    expect(find.text('内核'), findsOneWidget);
-    expect(find.text('资源'), findsOneWidget);
-    expect(find.text('备份与恢复'), findsOneWidget);
-    expect(find.text('关于'), findsOneWidget);
-    expect(find.text('液态玻璃界面 (Liquid Glass)'), findsNothing);
+    expect(find.text('Monitor'), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Network & Inbound'), findsOneWidget);
+    expect(find.text('Core & Rules'), findsOneWidget);
+    expect(find.text('Resources'), findsOneWidget);
+    expect(find.text('Backup & Restore'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+    expect(find.text('Liquid Glass UI'), findsNothing);
   });
 
   test('FullClashProfileCompiler & SingBoxConfigCompiler enforce Telegram CIDRs, auto_detect_interface, gvisor, local DNS and safe Android MTU', () {
@@ -287,11 +292,11 @@ rules:
 
     expect(find.byType(DropletLiquidGlassNavBar), findsNothing);
     expect(find.byType(AxiomLaunchActuator), findsOneWidget);
-    expect(find.text('启动代理'), findsNothing);
-    expect(find.text('断开代理'), findsNothing);
-    expect(find.text('系统'), findsAtLeastNWidgets(1));
+    expect(find.text('Connect'), findsNothing);
+    expect(find.text('Disconnect'), findsNothing);
+    expect(find.text('System'), findsAtLeastNWidgets(1));
     expect(find.text('TUN'), findsAtLeastNWidgets(1));
-    expect(find.text('端口'), findsAtLeastNWidgets(1));
+    expect(find.text('Port'), findsAtLeastNWidgets(1));
     expect(find.text('127.0.0.1:10808'), findsOneWidget);
   });
 
@@ -502,8 +507,9 @@ rules:
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    const shortName = '日本 02';
-    const longName = '香港 A10 Tomorin Network© 高松灯中国优化® 超长测试节点名称';
+    const shortName = 'JP-Edge-02';
+    const longName =
+        'HK-A10-Global-Transit-Ultra-Long-Enterprise-Backbone-Test-Node-01';
     const yamlWithLongNode = '''
 proxies:
   - name: "$shortName"
@@ -517,13 +523,13 @@ proxies:
     port: 443
     password: secret
 proxy-groups:
-  - name: "手动选择"
+  - name: "Manual Select"
     type: select
     proxies:
       - $shortName
       - $longName
 rules:
-  - MATCH,手动选择
+  - MATCH,Manual Select
 ''';
 
     final snap = AppDataSnapshot.initial().copyWith(
@@ -616,63 +622,63 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // Navigate to Settings -> 主题
-    await tester.tap(find.text('设置'));
+    // Navigate to Settings -> Appearance
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    // Open 网络 sub-screen & verify minimalist grouped rows
-    await tester.tap(find.text('网络'));
+    // Open Network & Inbound sub-screen & verify minimalist grouped rows
+    await tester.tap(find.text('Network & Inbound'));
     await tester.pumpAndSettle();
-    expect(find.text('流量接管'), findsOneWidget);
-    expect(find.text('混合端口'), findsOneWidget);
-    expect(find.text('协议栈'), findsOneWidget);
+    expect(find.text('Traffic Takeover'), findsOneWidget);
+    expect(find.text('Mixed Port'), findsOneWidget);
+    expect(find.text('Stack'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
-    // Open 主题 screen
-    expect(find.text('主题'), findsOneWidget);
-    await tester.tap(find.text('主题'));
+    // Open Appearance screen
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Appearance'));
     await tester.pumpAndSettle();
 
     // Verify ThemeScreen sections render cleanly
-    expect(find.text('主题模式'), findsOneWidget);
+    expect(find.text('Theme Mode'), findsOneWidget);
 
     // Toggle Pure Black
-    final pureBlack = find.text('纯黑');
+    final pureBlack = find.text('Pure Black');
     await tester.scrollUntilVisible(pureBlack, 240);
     await tester.tap(pureBlack);
     await tester.pumpAndSettle();
 
     // Open 3-tab Custom Color Picker sheet via '+' tooltip button
-    final addColorBtn = find.byTooltip('自定义主题色');
+    final addColorBtn = find.byTooltip('Custom Accent Color');
     await tester.scrollUntilVisible(addColorBtn, 240);
     await tester.tap(addColorBtn);
     await tester.pumpAndSettle();
-    expect(find.text('自定义颜色'), findsOneWidget);
-    expect(find.text('网格'), findsOneWidget);
-    expect(find.text('光谱'), findsOneWidget);
-    expect(find.text('滑块'), findsOneWidget);
+    expect(find.text('Custom Color'), findsOneWidget);
+    expect(find.text('Grid'), findsOneWidget);
+    expect(find.text('Spectrum'), findsOneWidget);
+    expect(find.text('Sliders'), findsOneWidget);
 
-    await tester.tap(find.text('光谱'));
+    await tester.tap(find.text('Spectrum'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('滑块'));
+    await tester.tap(find.text('Sliders'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('应用'));
+    await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
 
-    // Switch color style to 浅染 (tinted)
-    final tinted = find.text('浅染');
+    // Switch color style to Tinted
+    final tinted = find.text('Tinted');
     await tester.scrollUntilVisible(tinted, 240);
     await tester.tap(tinted);
     await tester.pumpAndSettle();
 
-    // Switch Liquid Glass to 标准 and Navigation bar to 贴底
-    final standardGlass = find.text('标准').last;
+    // Switch Liquid Glass to Standard and Navigation bar to Docked
+    final standardGlass = find.text('Standard').last;
     await tester.scrollUntilVisible(standardGlass, 240);
     await tester.tap(standardGlass);
     await tester.pumpAndSettle();
 
-    final dockedBar = find.text('贴底');
+    final dockedBar = find.text('Docked');
     await tester.scrollUntilVisible(dockedBar, 240);
     await tester.tap(dockedBar);
     await tester.pumpAndSettle();
@@ -736,10 +742,10 @@ rules:
 
     final snap = AppDataSnapshot.initial().copyWith(
       groups: const [
-        SubscriptionGroup(id: 'default', name: '默认分组'),
+        SubscriptionGroup(id: 'default', name: 'Default Group'),
         SubscriptionGroup(
           id: 'clash_full',
-          name: '机场完整配置',
+          name: 'Enterprise Profile',
           profileMode: ProfileMode.fullProfile,
           rawFormat: RawProfileFormat.clashYaml,
           rawContent: _sampleClashYaml,
@@ -749,7 +755,7 @@ rules:
         ProxyNode(
           id: 'relay_1',
           groupId: 'default',
-          name: 'HK-专线',
+          name: 'HK-Relay-01',
           protocol: ProxyProtocol.vless,
           server: 'hk.example.com',
           port: 443,
@@ -758,7 +764,7 @@ rules:
         ProxyNode(
           id: 'land_1',
           groupId: 'default',
-          name: 'US-住宅',
+          name: 'US-Exit-01',
           protocol: ProxyProtocol.socks,
           server: 'us.example.com',
           port: 1080,
@@ -780,49 +786,49 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // Open 分流 -> 链式代理 (allows picking target group!)
-    await tester.tap(find.text('分流'));
+    // Open Routing -> Chain Proxy (allows picking target group!)
+    await tester.tap(find.text('Routing'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('链式代理'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('添加到分组'), findsOneWidget);
-
-    // Choose target group = 机场完整配置
-    await tester.tap(find.text('默认分组'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('机场完整配置').last);
+    await tester.tap(find.text('Chain Proxy'));
     await tester.pumpAndSettle();
 
-    // Pick relay = HK-专线
-    await tester.tap(find.text('前置中转节点'));
+    expect(find.text('Target Group'), findsOneWidget);
+
+    // Choose target group = Enterprise Profile
+    await tester.tap(find.text('Default Group'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('HK-专线').last);
+    await tester.tap(find.text('Enterprise Profile').last);
     await tester.pumpAndSettle();
 
-    // Pick landing = US-住宅
-    await tester.tap(find.text('最终落地节点'));
+    // Pick relay = HK-Relay-01
+    await tester.tap(find.text('Relay Node'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('US-住宅').last);
+    await tester.tap(find.text('HK-Relay-01').last);
+    await tester.pumpAndSettle();
+
+    // Pick landing = US-Exit-01
+    await tester.tap(find.text('Exit Node'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('US-Exit-01').last);
     await tester.pumpAndSettle();
 
     // Enter custom name & add new chained node
-    await tester.enterText(find.byType(TextField), '专线落美国');
-    await tester.tap(find.text('新增链式节点'));
+    await tester.enterText(find.byType(TextField), 'HK-to-US-Chain');
+    await tester.tap(find.text('Add Chained Node'));
     await tester.pumpAndSettle();
 
-    // Verify chained node created in 机场完整配置 and click 选用
-    expect(find.text('专线落美国'), findsOneWidget);
-    await tester.tap(find.text('选用'));
+    // Verify chained node created in Enterprise Profile and click Select
+    expect(find.text('HK-to-US-Chain'), findsOneWidget);
+    await tester.tap(find.text('Select'));
     await tester.pumpAndSettle();
 
-    // Navigate back to 节点 tab -> 专线落美国 is visible right inside the Full Profile policy group!
+    // Navigate back to Nodes tab -> HK-to-US-Chain is visible right inside the Full Profile policy group!
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('节点'));
+    await tester.tap(find.text('Nodes'));
     await tester.pumpAndSettle();
 
-    expect(find.text('专线落美国'), findsAtLeastNWidgets(1));
+    expect(find.text('HK-to-US-Chain'), findsAtLeastNWidgets(1));
   });
 
   testWidgets(
@@ -834,15 +840,15 @@ rules:
 
     final snap = AppDataSnapshot.initial().copyWith(
       groups: const [
-        SubscriptionGroup(id: 'default', name: '默认分组'),
+        SubscriptionGroup(id: 'default', name: 'Default Group'),
         SubscriptionGroup(
           id: 'sub_a',
-          name: '良心云',
+          name: 'Secondary Edge',
           url: 'https://example.com/sub-a',
         ),
         SubscriptionGroup(
           id: 'sub_b',
-          name: '主力机场',
+          name: 'Primary Cluster',
           url: 'https://example.com/sub-b',
           isPinned: true,
         ),
@@ -851,7 +857,7 @@ rules:
         ProxyNode(
           id: 'n1',
           groupId: 'sub_b',
-          name: '香港 01',
+          name: 'Hong Kong 01',
           protocol: ProxyProtocol.vless,
           server: 'hk1.example.com',
           port: 443,
@@ -861,7 +867,7 @@ rules:
         ProxyNode(
           id: 'n2',
           groupId: 'sub_b',
-          name: '日本 01',
+          name: 'Japan 01',
           protocol: ProxyProtocol.anytls,
           server: 'jp1.example.com',
           port: 443,
@@ -869,7 +875,7 @@ rules:
           latencyMs: 92,
         ),
       ],
-      // Deliberately starts pointed at empty 'default' -> must auto-fallback to pinned '主力机场'!
+      // Deliberately starts pointed at empty 'default' -> must auto-fallback to pinned 'Primary Cluster'!
       settings: const AppSettings(selectedGroupId: 'default'),
     );
 
@@ -883,17 +889,17 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // Empty '默认分组' is hidden; pinned '主力机场' is active with regional sections + top 选路 bar!
-    expect(find.text('默认分组'), findsNothing);
-    expect(find.text('主力机场'), findsAtLeastNWidgets(1));
-    expect(find.text('自动'), findsOneWidget);
-    expect(find.text('香港 01'), findsAtLeastNWidgets(1));
-    expect(find.text('日本 01'), findsOneWidget);
+    // Empty 'Default Group' is hidden; pinned 'Primary Cluster' is active with regional sections + top Mode bar!
+    expect(find.text('Default Group'), findsNothing);
+    expect(find.text('Primary Cluster'), findsAtLeastNWidgets(1));
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('Hong Kong 01'), findsAtLeastNWidgets(1));
+    expect(find.text('Japan 01'), findsOneWidget);
 
-    // Tap 自动 in top Selection Mode bar -> Hero card reflects 自动选择（最低延迟）
-    await tester.tap(find.text('自动'));
+    // Tap Auto in top Selection Mode bar -> Hero card reflects Auto (Lowest Latency)
+    await tester.tap(find.text('Auto'));
     await tester.pumpAndSettle();
-    expect(find.text('自动选择（最低延迟）'), findsOneWidget);
+    expect(find.text('Auto (Lowest Latency)'), findsOneWidget);
   });
 
   test('Default mixed proxy port is 10808 and legacy 7890 JSON flags one-time migration', () {
@@ -926,13 +932,13 @@ rules:
       groups: const [
         SubscriptionGroup(
           id: 'sub_1',
-          name: '主力订阅',
+          name: 'Primary Profile',
           url: 'https://example.com/1',
           isPinned: true,
         ),
         SubscriptionGroup(
           id: 'sub_2',
-          name: '备用订阅',
+          name: 'Backup Profile',
           url: 'https://example.com/2',
         ),
       ],
@@ -940,7 +946,7 @@ rules:
         ProxyNode(
           id: 'n1',
           groupId: 'sub_1',
-          name: '香港 01',
+          name: 'Hong Kong 01',
           protocol: ProxyProtocol.vless,
           server: 'hk1.example.com',
           port: 443,
@@ -950,7 +956,7 @@ rules:
         ProxyNode(
           id: 'n2',
           groupId: 'sub_1',
-          name: '日本 01',
+          name: 'Japan 01',
           protocol: ProxyProtocol.anytls,
           server: 'jp1.example.com',
           port: 443,
@@ -974,42 +980,42 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // 1. Desktop sidebar displays compact `127.0.0.1:10808` and `本机` pill + zero-text launch actuator
+    // 1. Desktop sidebar displays compact `127.0.0.1:10808` and `Local` pill + zero-text launch actuator
     expect(find.text('127.0.0.1:10808'), findsOneWidget);
-    expect(find.text('本机'), findsOneWidget);
-    expect(find.text('连接与日志'), findsOneWidget);
+    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Monitor'), findsOneWidget);
     expect(find.byType(AxiomLaunchActuator), findsOneWidget);
 
-    // 2. Clicking `本机` pill toggles allowLan on -> displays `局域网` and `0.0.0.0:10808`
-    await tester.tap(find.text('本机'));
+    // 2. Clicking `Local` pill toggles allowLan on -> displays `LAN` and `0.0.0.0:10808`
+    await tester.tap(find.text('Local'));
     await tester.pumpAndSettle();
-    expect(find.text('局域网'), findsOneWidget);
+    expect(find.text('LAN'), findsOneWidget);
     expect(find.text('0.0.0.0:10808'), findsOneWidget);
 
-    // 3. Switch to 订阅 (2-column grid), 连接与日志 (direct desktop tab), and 设置
-    await tester.tap(find.text('订阅').first);
+    // 3. Switch to Profiles, Monitor (direct desktop tab), and Settings
+    await tester.tap(find.text('Profiles').first);
     await tester.pumpAndSettle();
-    expect(find.text('主力订阅'), findsAtLeastNWidgets(1));
-    expect(find.text('备用订阅'), findsOneWidget);
+    expect(find.text('Primary Profile'), findsAtLeastNWidgets(1));
+    expect(find.text('Backup Profile'), findsOneWidget);
 
-    await tester.tap(find.text('连接与日志').first);
+    await tester.tap(find.text('Monitor').first);
     await tester.pumpAndSettle();
-    expect(find.text('活跃连接 (0)'), findsOneWidget);
-    expect(find.text('内核日志 (0)'), findsOneWidget);
+    expect(find.text('Connections (0)'), findsOneWidget);
+    expect(find.text('Logs (0)'), findsOneWidget);
 
-    await tester.tap(find.text('设置').first);
+    await tester.tap(find.text('Settings').first);
     await tester.pumpAndSettle();
-    expect(find.text('主题'), findsAtLeastNWidgets(1));
-    expect(find.text('网络'), findsOneWidget);
-    // Desktop sidebar already exposes 连接与日志 -> Settings has only the sidebar instance
-    expect(find.text('连接与日志'), findsOneWidget);
+    expect(find.text('Appearance'), findsAtLeastNWidgets(1));
+    expect(find.text('Network & Inbound'), findsOneWidget);
+    // Desktop sidebar already exposes Monitor -> Settings has only the sidebar instance
+    expect(find.text('Monitor'), findsOneWidget);
 
-    // 4. Desktop Settings uses native Master-Detail: 主题 pane is live inline,
-    //    hides mobile `导航栏样式` (悬浮/贴底), and exposes Windows `窗口材质`!
-    expect(find.text('主题模式'), findsOneWidget);
-    expect(find.text('导航栏样式'), findsNothing);
-    expect(find.text('贴底'), findsNothing);
-    final backdropLabel = find.text('窗口材质');
+    // 4. Desktop Settings uses native Master-Detail: Appearance pane is live inline,
+    //    hides mobile `Navigation Bar` (Floating/Docked), and exposes `Window Backdrop`!
+    expect(find.text('Theme Mode'), findsOneWidget);
+    expect(find.text('Navigation Bar'), findsNothing);
+    expect(find.text('Docked'), findsNothing);
+    final backdropLabel = find.text('Window Backdrop');
     await tester.scrollUntilVisible(
       backdropLabel,
       260,
@@ -1017,10 +1023,10 @@ rules:
     );
     expect(backdropLabel, findsOneWidget);
 
-    // 5. Clicking 网络 switches right pane inline while keeping sidebar visible!
-    await tester.tap(find.text('网络'));
+    // 5. Clicking Network & Inbound switches right pane inline while keeping sidebar visible!
+    await tester.tap(find.text('Network & Inbound'));
     await tester.pumpAndSettle();
-    expect(find.text('混合端口'), findsOneWidget);
+    expect(find.text('Mixed Port'), findsOneWidget);
     expect(find.text('10808'), findsOneWidget);
     expect(find.text('0.0.0.0:10808'), findsOneWidget);
   });
@@ -1052,7 +1058,7 @@ rules:
   test('NodeRenameEngine filters info nodes non-destructively, expands regex groups, and auto-numbers duplicates', () {
     const srcA = SubscriptionSource(
       id: 'src_a',
-      name: '主力',
+      name: 'Upstream A',
       url: 'https://a.example.com/sub',
       trafficInfo: SubscriptionTrafficInfo(
         uploadBytes: 10 * 1024 * 1024 * 1024,
@@ -1062,7 +1068,7 @@ rules:
     );
     const srcB = SubscriptionSource(
       id: 'src_b',
-      name: '备用',
+      name: 'Upstream B',
       url: 'https://b.example.com/sub',
       trafficInfo: SubscriptionTrafficInfo(
         uploadBytes: 20 * 1024 * 1024 * 1024,
@@ -1077,12 +1083,16 @@ rules:
       rules: GroupNamingConfig.standardRegionPresets(),
     );
 
+    const rawHkName = '\u{1F1ED}\u{1F1F0} [VIP] Hong Kong IEPL 01 [1.5x]';
+    const rawJpName = '\u{1F1EF}\u{1F1F5} Tokyo High-Speed Node';
+    const rawInfoName = 'Official site: a.example.com | Remaining Traffic: 140GB';
+
     const rawNodes = [
       ProxyNode(
         id: 'info1',
         groupId: 'agg1',
         sourceId: 'src_a',
-        name: '官网: a.example.com 剩余流量 140GB',
+        name: rawInfoName,
         protocol: ProxyProtocol.vless,
         server: '1.1.1.1',
         port: 443,
@@ -1091,7 +1101,7 @@ rules:
         id: 'hk1',
         groupId: 'agg1',
         sourceId: 'src_a',
-        name: '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]',
+        name: rawHkName,
         protocol: ProxyProtocol.vless,
         server: 'hk1.example.com',
         port: 443,
@@ -1109,7 +1119,7 @@ rules:
         id: 'jp1',
         groupId: 'agg1',
         sourceId: 'src_b',
-        name: '🇯🇵 Tokyo 高速节点',
+        name: rawJpName,
         protocol: ProxyProtocol.anytls,
         server: 'jp1.example.com',
         port: 443,
@@ -1123,12 +1133,12 @@ rules:
     );
 
     expect(transformed[0].hiddenByFilter, isTrue);
-    expect(transformed[0].originalName, '官网: a.example.com 剩余流量 140GB');
+    expect(transformed[0].originalName, rawInfoName);
     expect(transformed[1].hiddenByFilter, isFalse);
-    expect(transformed[1].name, '香港 01');
-    expect(transformed[1].originalName, '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]');
-    expect(transformed[2].name, '香港 02');
-    expect(transformed[3].name, '日本');
+    expect(transformed[1].name, 'Hong Kong 01');
+    expect(transformed[1].originalName, rawHkName);
+    expect(transformed[2].name, 'Hong Kong 02');
+    expect(transformed[3].name, 'Japan');
 
     // Turning off filter restores filtered node offline from preserved rawName!
     final restored = NodeRenameEngine.applyToNodes(
@@ -1137,12 +1147,12 @@ rules:
       sourcesById: {'src_a': srcA, 'src_b': srcB},
     );
     expect(restored[0].hiddenByFilter, isFalse);
-    expect(restored[1].name, '🇭🇰 [VIP] 香港 IEPL 01 [1.5x]');
+    expect(restored[1].name, rawHkName);
 
     // JSON round-trip + aggregated traffic summation
     final group = SubscriptionGroup(
       id: 'agg1',
-      name: '主力聚合',
+      name: 'Core Cluster',
       isAggregated: true,
       sources: const [srcA, srcB],
       namingConfig: config,
@@ -1170,7 +1180,7 @@ rules:
 
     const srcA = SubscriptionSource(
       id: 'src_a',
-      name: '机场 A',
+      name: 'Upstream A',
       url: 'https://a.example.com/sub',
       trafficInfo: SubscriptionTrafficInfo(
         downloadBytes: 62 * 1024 * 1024 * 1024,
@@ -1180,7 +1190,7 @@ rules:
     );
     const srcB = SubscriptionSource(
       id: 'src_b',
-      name: '机场 B',
+      name: 'Upstream B',
       url: 'https://b.example.com/sub',
       trafficInfo: SubscriptionTrafficInfo(
         downloadBytes: 80 * 1024 * 1024 * 1024,
@@ -1190,7 +1200,7 @@ rules:
     );
     final aggGroup = SubscriptionGroup(
       id: 'agg_main',
-      name: '主力聚合组',
+      name: 'Primary Cluster',
       isAggregated: true,
       sources: const [srcA, srcB],
       namingConfig: GroupNamingConfig(
@@ -1202,13 +1212,13 @@ rules:
     );
     const singleGroup = SubscriptionGroup(
       id: 'sub_backup',
-      name: '备用单订阅',
+      name: 'Backup Profile',
       url: 'https://c.example.com/sub',
     );
 
     final snap = AppDataSnapshot.initial().copyWith(
       groups: [
-        const SubscriptionGroup(id: 'default', name: '默认分组'),
+        const SubscriptionGroup(id: 'default', name: 'Default Group'),
         aggGroup,
         singleGroup,
       ],
@@ -1217,8 +1227,8 @@ rules:
           id: 'n1',
           groupId: 'agg_main',
           sourceId: 'src_a',
-          rawName: '🇭🇰 香港 IEPL 01',
-          name: '香港 01',
+          rawName: '\u{1F1ED}\u{1F1F0} Hong Kong IEPL 01',
+          name: 'Hong Kong 01',
           protocol: ProxyProtocol.vless,
           server: 'hk1.example.com',
           port: 443,
@@ -1228,7 +1238,7 @@ rules:
           groupId: 'agg_main',
           sourceId: 'src_b',
           rawName: 'HK-BGP-02',
-          name: '香港 02',
+          name: 'Hong Kong 02',
           protocol: ProxyProtocol.trojan,
           server: 'hk2.example.com',
           port: 443,
@@ -1251,29 +1261,29 @@ rules:
     await tester.pumpAndSettle();
 
     // 1. Main card shows aggregated group & nested 1-per-row sources, WITHOUT bottom button clutter
-    expect(find.text('主力聚合组'), findsOneWidget);
-    expect(find.text('机场 A'), findsOneWidget);
-    expect(find.text('机场 B'), findsOneWidget);
-    expect(find.text('备用单订阅'), findsOneWidget);
-    expect(find.text('节点命名'), findsNothing);
-    expect(find.text('管理订阅'), findsNothing);
+    expect(find.text('Primary Cluster'), findsOneWidget);
+    expect(find.text('Upstream A'), findsOneWidget);
+    expect(find.text('Upstream B'), findsOneWidget);
+    expect(find.text('Backup Profile'), findsOneWidget);
+    expect(find.text('Node Naming'), findsNothing);
+    expect(find.text('Manage Profiles'), findsNothing);
 
-    // 2. Tapping `···` opens clean modal menu with `管理订阅`, `节点命名`, and `解散分组`
-    await tester.tap(find.byTooltip('更多操作').first);
+    // 2. Tapping `...` opens clean modal menu with `Manage Profiles`, `Node Naming`, and `Ungroup`
+    await tester.tap(find.byTooltip('More Actions').first);
     await tester.pumpAndSettle();
-    expect(find.text('管理订阅'), findsOneWidget);
-    expect(find.text('节点命名'), findsOneWidget);
-    expect(find.text('解散分组'), findsOneWidget);
+    expect(find.text('Manage Profiles'), findsOneWidget);
+    expect(find.text('Node Naming'), findsOneWidget);
+    expect(find.text('Ungroup'), findsOneWidget);
 
-    // 3. Entering `节点命名` shows live preview of renamed nodes
-    await tester.tap(find.text('节点命名'));
+    // 3. Entering `Node Naming` shows live preview of renamed nodes
+    await tester.tap(find.text('Node Naming'));
     await tester.pumpAndSettle();
-    expect(find.text('过滤提示节点'), findsOneWidget);
-    expect(find.text('同名自动编号'), findsOneWidget);
+    expect(find.text('Filter Info Nodes'), findsOneWidget);
+    expect(find.text('Auto-Number Duplicates'), findsOneWidget);
   });
 
   testWidgets(
-      'Supports ungrouping back to standalone subscriptions, source reorder, showNodeSource toggle, and 漏网之鱼 override',
+      'Supports ungrouping back to standalone subscriptions, source reorder, showNodeSource toggle, and Final Fallback override',
       (tester) async {
     tester.view.physicalSize = const Size(430, 932);
     tester.view.devicePixelRatio = 1.0;
@@ -1281,17 +1291,17 @@ rules:
 
     const srcA = SubscriptionSource(
       id: 'src_a',
-      name: '机场 A',
+      name: 'Upstream A',
       url: 'https://a.example.com/sub',
     );
     const srcB = SubscriptionSource(
       id: 'src_b',
-      name: '机场 B',
+      name: 'Upstream B',
       url: 'https://b.example.com/sub',
     );
     final aggGroup = SubscriptionGroup(
       id: 'agg_main',
-      name: '主力聚合组',
+      name: 'Primary Cluster',
       isAggregated: true,
       sources: const [srcA, srcB],
       namingConfig: GroupNamingConfig(
@@ -1305,8 +1315,8 @@ rules:
       id: 'n_a',
       groupId: 'agg_main',
       sourceId: 'src_a',
-      rawName: '香港 A 原名',
-      name: '香港 01',
+      rawName: 'Hong Kong A Raw',
+      name: 'Hong Kong 01',
       protocol: ProxyProtocol.vless,
       server: 'hka.example.com',
       port: 443,
@@ -1316,8 +1326,8 @@ rules:
       id: 'n_b',
       groupId: 'agg_main',
       sourceId: 'src_b',
-      rawName: 'HK B 原名',
-      name: '香港 02',
+      rawName: 'HK B Raw',
+      name: 'Hong Kong 02',
       protocol: ProxyProtocol.trojan,
       server: 'hkb.example.com',
       port: 443,
@@ -1326,7 +1336,7 @@ rules:
 
     final snap = AppDataSnapshot.initial().copyWith(
       groups: [
-        const SubscriptionGroup(id: 'default', name: '默认分组'),
+        const SubscriptionGroup(id: 'default', name: 'Default Group'),
         aggGroup,
       ],
       nodes: const [nA, nB],
@@ -1354,9 +1364,9 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // 1. `showNodeSource: true` displays `机场 A · VLESS` on Dashboard node tiles
-    expect(find.text('机场 A · VLESS'), findsOneWidget);
-    expect(find.text('机场 B · Trojan'), findsOneWidget);
+    // 1. `showNodeSource: true` displays `Upstream A · VLESS` on Dashboard node tiles
+    expect(find.text('Upstream A · VLESS'), findsOneWidget);
+    expect(find.text('Upstream B · Trojan'), findsOneWidget);
 
     // Turning `showNodeSource` off hides source prefix cleanly
     final notifier = container.read(appStateProvider.notifier);
@@ -1364,18 +1374,18 @@ rules:
       container.read(appStateProvider).data.settings.copyWith(showNodeSource: false),
     );
     await tester.pumpAndSettle();
-    expect(find.text('机场 A · VLESS'), findsNothing);
+    expect(find.text('Upstream A · VLESS'), findsNothing);
     expect(find.text('VLESS'), findsOneWidget);
 
-    // 2. Reordering sources swaps `01 / 02` numbering offline (`n_b` becomes `香港 01`)
+    // 2. Reordering sources swaps `01 / 02` numbering offline (`n_b` becomes `Hong Kong 01`)
     await notifier.reorderAggregatedSource('agg_main', 1, 0);
     final reorderedNodes = container.read(appStateProvider).nodesForGroup('agg_main');
     expect(reorderedNodes.first.id, 'n_b');
-    expect(reorderedNodes.first.name, '香港 01');
+    expect(reorderedNodes.first.name, 'Hong Kong 01');
     expect(reorderedNodes.last.id, 'n_a');
-    expect(reorderedNodes.last.name, '香港 02');
+    expect(reorderedNodes.last.name, 'Hong Kong 02');
 
-    // 3. `漏网之鱼` (`finalActionOverride`) compiles `route.final` & renders on RoutingDnsScreen
+    // 3. `Final Fallback` (`finalActionOverride`) compiles `route.final` & renders on RoutingDnsScreen
     final compiledDefault = SingBoxConfigCompiler.compileNodeMode(
       activeNode: nA,
       allNodes: const [nA, nB],
@@ -1411,17 +1421,17 @@ rules:
     );
     expect((compiledDirectFinal.configMap['route'] as Map)['final'], 'direct');
 
-    // 4. `解散分组` splits all sources back into standalone groups with original names restored
+    // 4. `Ungroup` splits all sources back into standalone groups with original names restored
     final restoredCount = await notifier.ungroupAggregatedGroup('agg_main');
     expect(restoredCount, 2);
     final afterGroups = container.read(appStateProvider).visibleGroups;
     expect(afterGroups.any((g) => g.isAggregated), isFalse);
-    expect(afterGroups.map((g) => g.name), containsAll(['机场 A', '机场 B']));
+    expect(afterGroups.map((g) => g.name), containsAll(['Upstream A', 'Upstream B']));
     final allNodesAfter = container.read(appStateProvider).data.nodes;
-    expect(allNodesAfter.map((n) => n.name), containsAll(['香港 A 原名', 'HK B 原名']));
+    expect(allNodesAfter.map((n) => n.name), containsAll(['Hong Kong A Raw', 'HK B Raw']));
   });
 
-  testWidgets('RoutingDnsScreen renders 漏网之鱼 at the bottom of 内置规则 and supports search filtering', (tester) async {
+  testWidgets('RoutingDnsScreen renders Final Fallback at the bottom of Built-in Rules and supports search filtering', (tester) async {
     tester.view.physicalSize = const Size(430, 920);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -1448,24 +1458,32 @@ rules:
     );
     await tester.pumpAndSettle();
 
-    // `漏网之鱼` is NOT sitting between `分流模式` and `内置规则`; it sits after the built-in groups.
+    // `Final Fallback` sits after all built-in rule groups.
     final scrollable = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('漏网之鱼'), 300, scrollable: scrollable);
+    await tester.scrollUntilVisible(
+      find.text('Final Fallback'),
+      300,
+      scrollable: scrollable,
+    );
     await tester.pumpAndSettle();
-    final lastGroupY = tester.getTopLeft(find.text('金融与国内服务')).dy;
-    final finalCardY = tester.getTopLeft(find.text('漏网之鱼')).dy;
+    final lastGroupY = tester.getTopLeft(find.text('Finance & Regional')).dy;
+    final finalCardY = tester.getTopLeft(find.text('Final Fallback')).dy;
     expect(finalCardY, greaterThan(lastGroupY));
 
-    // Duplicate `分流模式` must NOT appear in RoutingDnsScreen (now lives on Dashboard).
-    expect(find.text('分流模式'), findsNothing);
+    // Duplicate `Routing Mode` must NOT appear in RoutingDnsScreen (now lives on Dashboard).
+    expect(find.text('Routing Mode'), findsNothing);
 
-    // Searching `漏网` inside `搜索规则` surfaces `漏网之鱼` directly.
-    await tester.scrollUntilVisible(find.text('内置规则'), -400, scrollable: scrollable);
+    // Searching `Fallback` inside `Search rules` surfaces `Final Fallback` directly.
+    await tester.scrollUntilVisible(
+      find.text('Built-in Rules'),
+      -400,
+      scrollable: scrollable,
+    );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '漏网');
+    await tester.enterText(find.byType(TextField).first, 'Fallback');
     await tester.pumpAndSettle();
-    expect(find.text('漏网之鱼'), findsOneWidget);
-    expect(find.text('无匹配规则'), findsNothing);
+    expect(find.text('Final Fallback'), findsOneWidget);
+    expect(find.text('No matching rules'), findsNothing);
   });
 
   testWidgets('Preloaded custom theme color renders immediately on Frame 1 without blue flash', (tester) async {
@@ -1538,7 +1556,7 @@ rules:
     const activeHk = ProxyNode(
       id: 'hk_main',
       groupId: 'grp_a',
-      name: '香港主力',
+      name: 'HK-Core-01',
       protocol: ProxyProtocol.vless,
       server: 'hk.example.com',
       port: 443,
@@ -1547,7 +1565,7 @@ rules:
     const otherGroupRelay = ProxyNode(
       id: 'sg_relay',
       groupId: 'grp_b',
-      name: '新加坡中转',
+      name: 'SG-Relay-01',
       protocol: ProxyProtocol.trojan,
       server: 'sg.example.com',
       port: 443,
@@ -1556,7 +1574,7 @@ rules:
     const otherGroupFinal = ProxyNode(
       id: 'us_home',
       groupId: 'grp_b',
-      name: '美国家宽',
+      name: 'US-Exit-01',
       protocol: ProxyProtocol.shadowsocks,
       server: 'us.example.com',
       port: 8388,
@@ -1594,21 +1612,21 @@ rules:
 
     // Deep-link parsing (clash://, double-encoded URL, sing-box://#fragment) & URL token redaction
     final clashLink = SubscriptionDeepLinkParser.parse(
-      'clash://install-config?url=https%253A%252F%252Fsub.example.com%252Fapi%253Ftoken%253Dsecret123&name=%E4%B8%BB%E5%8A%9B%E6%9C%BA%E5%9C%BA',
+      'clash://install-config?url=https%253A%252F%252Fsub.example.com%252Fapi%253Ftoken%253Dsecret123&name=Primary%20Cluster',
     );
     expect(clashLink, isNotNull);
     expect(clashLink!.subscriptionUrl, 'https://sub.example.com/api?token=secret123');
-    expect(clashLink.name, '主力机场');
+    expect(clashLink.name, 'Primary Cluster');
 
     final sbLink = SubscriptionDeepLinkParser.parse(
-      'sing-box://import-remote-profile?url=https%3A%2F%2Fsb.example.org%2Fprofile#%E5%A4%87%E7%94%A8',
+      'sing-box://import-remote-profile?url=https%3A%2F%2Fsb.example.org%2Fprofile#Backup%20Edge',
     );
     expect(sbLink, isNotNull);
     expect(sbLink!.subscriptionUrl, 'https://sb.example.org/profile');
-    expect(sbLink.name, '备用');
+    expect(sbLink.name, 'Backup Edge');
 
     final redacted = SubscriptionDeepLinkParser.sanitizeErrorText(
-      'HttpException: 失败, uri = https://sub.example.com/v1/subscribe?token=SUPER_SECRET_TOKEN',
+      'HttpException: Failed, uri = https://sub.example.com/v1/subscribe?token=SUPER_SECRET_TOKEN',
     );
     expect(redacted, isNot(contains('SUPER_SECRET_TOKEN')));
     expect(redacted, contains('https://sub.example.com/***'));
@@ -1629,7 +1647,7 @@ rules:
     );
     addTearDown(container.dispose);
 
-    // 1. CoreSettingsScreen shows sing-box & 日志等级, hides broken Xray / Mihomo
+    // 1. CoreSettingsScreen shows sing-box & Log Level, hides broken Xray / Mihomo
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -1641,7 +1659,7 @@ rules:
     );
     await tester.pumpAndSettle();
     expect(find.text('sing-box'), findsOneWidget);
-    expect(find.text('日志等级'), findsOneWidget);
+    expect(find.text('Log Level'), findsOneWidget);
     expect(find.text('Xray-core'), findsNothing);
     expect(find.text('Mihomo'), findsNothing);
 
@@ -1656,9 +1674,9 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('导出备份文件'), findsOneWidget);
-    expect(find.text('从文件恢复'), findsOneWidget);
-    expect(find.text('导出到剪贴板'), findsOneWidget);
+    expect(find.text('Export Backup File'), findsOneWidget);
+    expect(find.text('Restore from File'), findsOneWidget);
+    expect(find.text('Copy to Clipboard'), findsOneWidget);
 
     // 3. DesktopSettingsScreen allows disabling or changing Ctrl+Alt+A shortcut
     await tester.pumpWidget(
@@ -1671,15 +1689,15 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('全局快捷键'), findsOneWidget);
-    expect(find.text('触发按键'), findsOneWidget);
+    expect(find.text('Global Hotkey'), findsOneWidget);
+    expect(find.text('Trigger Key'), findsOneWidget);
     expect(find.text('Ctrl+Alt+A'), findsOneWidget);
 
-    await tester.tap(find.text('触发按键'));
+    await tester.tap(find.text('Trigger Key'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Ctrl+Shift+A'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     final updated = container.read(appStateProvider).data.settings;
@@ -1692,11 +1710,11 @@ rules:
     expect(roundtrip.hotkeyLabel, 'Ctrl+Shift+A');
     expect(roundtrip.hotkeyModifiers, kWinModCtrl | kWinModShift);
 
-    // Toggle hotkey off -> hides `触发按键`
-    await tester.tap(find.text('全局快捷键'));
+    // Toggle hotkey off -> hides `Trigger Key`
+    await tester.tap(find.text('Global Hotkey'));
     await tester.pumpAndSettle();
     expect(container.read(appStateProvider).data.settings.hotkeyEnabled, isFalse);
-    expect(find.text('触发按键'), findsNothing);
+    expect(find.text('Trigger Key'), findsNothing);
   });
 
   test('ExitIpProber parses all 4 GeoIP sources and rejects error payloads', () {
@@ -1707,7 +1725,7 @@ rules:
     expect(ipSb, isNotNull);
     expect(ipSb!.ip, '103.21.45.8');
     expect(ipSb.normalizedCountryCode, 'JP');
-    expect(ipSb.regionDisplayName, '日本');
+    expect(ipSb.regionDisplayName, 'Japan');
 
     final ipWho = ExitIpProber.parseResponse(
       'ipwho.is',
@@ -1729,7 +1747,7 @@ rules:
       '{"ip":"198.51.100.2","country_code":"HK","org":"Cloudflare"}',
     );
     expect(ipApi, isNotNull);
-    expect(ipApi!.regionDisplayName, '香港');
+    expect(ipApi!.regionDisplayName, 'Hong Kong');
 
     expect(
       ExitIpProber.parseResponse('ipwho.is', '{"success":false,"message":"rate"}'),
@@ -1752,7 +1770,7 @@ rules:
     const n1 = ProxyNode(
       id: 'n1',
       groupId: 'g1',
-      name: '香港 01',
+      name: 'HK-Edge-01',
       protocol: ProxyProtocol.vless,
       server: 'hk1.example.com',
       port: 443,
@@ -1761,7 +1779,7 @@ rules:
     const n2 = ProxyNode(
       id: 'n2',
       groupId: 'g1',
-      name: '日本 01',
+      name: 'JP-Edge-01',
       protocol: ProxyProtocol.vless,
       server: 'jp1.example.com',
       port: 443,
@@ -1770,7 +1788,7 @@ rules:
     const n3 = ProxyNode(
       id: 'n3',
       groupId: 'g1',
-      name: '新加坡 01',
+      name: 'SG-Edge-01',
       protocol: ProxyProtocol.vless,
       server: 'sg1.example.com',
       port: 443,
@@ -1824,7 +1842,7 @@ rules:
     const relay = ProxyNode(
       id: 'relay_hk',
       groupId: 'g1',
-      name: '香港中转',
+      name: 'HK-Relay-01',
       protocol: ProxyProtocol.vless,
       server: 'hk.example.com',
       port: 443,
@@ -1833,7 +1851,7 @@ rules:
     const landing = ProxyNode(
       id: 'land_us',
       groupId: 'g1',
-      name: '美国落地',
+      name: 'US-Exit-01',
       protocol: ProxyProtocol.socks,
       server: 'us.example.com',
       port: 1080,
@@ -1883,7 +1901,7 @@ rules:
   });
 
   testWidgets(
-      'Redesigned Dashboard renders Exit IP, 分流/选路 switches, collapsible node list, and ChainDiagnosisSheet',
+      'Redesigned Dashboard renders Exit IP, routing/selection switches, collapsible node list, and ChainDiagnosisSheet',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -1892,7 +1910,7 @@ rules:
     const n1 = ProxyNode(
       id: 'n1',
       groupId: 'sub_1',
-      name: '日本东京 01',
+      name: 'Japan Tokyo 01',
       protocol: ProxyProtocol.vless,
       server: 'jp1.example.com',
       port: 443,
@@ -1902,7 +1920,7 @@ rules:
     const n2 = ProxyNode(
       id: 'n2',
       groupId: 'sub_1',
-      name: '新加坡高速 02',
+      name: 'Singapore Express 02',
       protocol: ProxyProtocol.anytls,
       server: 'sg2.example.com',
       port: 443,
@@ -1912,7 +1930,11 @@ rules:
 
     final snap = AppDataSnapshot.initial().copyWith(
       groups: const [
-        SubscriptionGroup(id: 'sub_1', name: '主力机场', url: 'https://a.example.com'),
+        SubscriptionGroup(
+          id: 'sub_1',
+          name: 'Primary Cluster',
+          url: 'https://a.example.com',
+        ),
       ],
       nodes: const [n1, n2],
       settings: const AppSettings(
@@ -1959,41 +1981,41 @@ rules:
     expect(find.byType(CountryFlagIcon), findsAtLeastNWidgets(1));
     expect(find.text('JP'), findsAtLeastNWidgets(1));
     expect(find.text('103.21.45.8'), findsOneWidget);
-    expect(find.text('智能避障'), findsOneWidget);
+    expect(find.text('Failover'), findsOneWidget);
 
     // 2. Routing Preset & Selection Mode controls live on Dashboard
-    expect(find.text('规则'), findsOneWidget);
-    expect(find.text('海外'), findsOneWidget);
-    expect(find.text('全局'), findsOneWidget);
-    expect(find.text('直连'), findsOneWidget);
-    expect(find.text('手动'), findsOneWidget);
-    expect(find.text('自动'), findsOneWidget);
-    expect(find.text('智能'), findsOneWidget);
+    expect(find.text('Rule'), findsOneWidget);
+    expect(find.text('Abroad'), findsOneWidget);
+    expect(find.text('Global'), findsOneWidget);
+    expect(find.text('Direct'), findsOneWidget);
+    expect(find.text('Manual'), findsOneWidget);
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('Smart'), findsOneWidget);
 
-    await tester.tap(find.text('海外'));
+    await tester.tap(find.text('Abroad'));
     await tester.pump(const Duration(milliseconds: 240));
     expect(container.read(appStateProvider).data.routing.preset, RoutingPreset.gfwOnly);
 
-    await tester.tap(find.text('手动'));
+    await tester.tap(find.text('Manual'));
     await tester.pump(const Duration(milliseconds: 240));
     expect(
       container.read(appStateProvider).data.settings.nodeSelectionMode,
       NodeSelectionMode.manual,
     );
 
-    // 3. Unified regional card collapses/expands per-region cleanly & shows `当前` badge + `选最快` pill
-    expect(find.text('高速 02'), findsOneWidget);
-    expect(find.byTooltip('节点排序'), findsOneWidget);
-    expect(find.text('延迟 ↑'), findsNothing);
-    await tester.tap(find.text('新加坡'));
+    // 3. Unified regional card collapses/expands per-region cleanly & shows `Active` badge + `Fastest` pill
+    expect(find.text('Express 02'), findsOneWidget);
+    expect(find.byTooltip('Sort Nodes'), findsOneWidget);
+    expect(find.text('Latency ^'), findsNothing);
+    await tester.tap(find.text('Singapore'));
     await tester.pump(const Duration(milliseconds: 240));
-    // Region collapses cleanly while showing concise `当前` indicator if active
-    expect(find.text('新加坡'), findsOneWidget);
-    expect(find.text('高速 02'), findsNothing);
+    // Region collapses cleanly while showing concise `Active` indicator if active
+    expect(find.text('Singapore'), findsOneWidget);
+    expect(find.text('Express 02'), findsNothing);
 
-    await tester.tap(find.text('新加坡'));
+    await tester.tap(find.text('Singapore'));
     await tester.pump(const Duration(milliseconds: 240));
-    expect(find.text('高速 02'), findsOneWidget);
+    expect(find.text('Express 02'), findsOneWidget);
 
     // 4. ChainDiagnosisSheet renders hop-by-hop status cleanly
     final report = ChainDiagnosisReport(
@@ -2002,10 +2024,10 @@ rules:
           hopIndex: 0,
           totalHops: 2,
           nodeId: 'r1',
-          nodeName: '香港专线',
+          nodeName: 'HK-Relay-01',
           protocolLabel: 'VLESS',
           endpoint: 'hk.example.com:443',
-          roleLabel: '中转节点',
+          roleLabel: 'Relay Node',
           status: ChainHopDiagStatus.passed,
           delayMs: 38,
           exitIp: ExitIpInfo(
@@ -2018,13 +2040,13 @@ rules:
           hopIndex: 1,
           totalHops: 2,
           nodeId: 'l1',
-          nodeName: '美国家宽',
+          nodeName: 'US-Exit-01',
           protocolLabel: 'SOCKS5',
           endpoint: 'us.example.com:1080',
-          roleLabel: '落地节点',
+          roleLabel: 'Landing Node',
           status: ChainHopDiagStatus.failed,
           delayMs: -1,
-          errorMessage: '经前置中转连接落地失败',
+          errorMessage: 'Failed to reach landing node via upstream relay',
         ),
       ],
     );
@@ -2043,34 +2065,34 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('链式诊断'), findsOneWidget);
-    expect(find.text('中转节点'), findsOneWidget);
-    expect(find.text('落地节点'), findsOneWidget);
+    expect(find.text('Chain Diagnosis'), findsOneWidget);
+    expect(find.text('Relay Node'), findsOneWidget);
+    expect(find.text('Landing Node'), findsOneWidget);
     expect(find.text('38ms'), findsOneWidget);
-    expect(find.text('第 2 跳「落地节点」不通'), findsOneWidget);
+    expect(find.text('Hop 2 (Landing Node) unreachable'), findsOneWidget);
   });
 
-  test('NodeDisplayCleaner decomposes airport pipe names, strips emojis, filters fake info nodes, and extracts package summary', () {
-    const rawAirportNode = ProxyNode(
+  test('NodeDisplayCleaner decomposes pipe-delimited names, strips emojis, filters fake info nodes, and extracts package summary', () {
+    const rawPipeNode = ProxyNode(
       id: 'sg_raw',
       groupId: 'g1',
-      name: '🇸🇬新加坡专线02|BGP|流媒体|0.1x',
+      name: '\u{1F1F8}\u{1F1EC}Singapore Dedicated 02|BGP|Stream|0.1x',
       protocol: ProxyProtocol.hysteria2,
       server: 'sg.example.com',
       port: 443,
     );
-    final cleaned = NodeDisplayCleaner.clean(rawAirportNode);
+    final cleaned = NodeDisplayCleaner.clean(rawPipeNode);
     expect(cleaned.countryCode, 'SG');
-    expect(cleaned.regionName, '新加坡');
-    expect(cleaned.fullCleanTitle, '新加坡专线 02');
-    expect(cleaned.regionalShortTitle, '专线 02');
-    expect(cleaned.tags, containsAll(['BGP', '流媒', '0.1x']));
-    expect(cleaned.buildSubtitle(), 'Hy2 · BGP · 流媒');
+    expect(cleaned.regionName, 'Singapore');
+    expect(cleaned.fullCleanTitle, 'Singapore Dedicated 02');
+    expect(cleaned.regionalShortTitle, 'Dedicated 02');
+    expect(cleaned.tags, containsAll(['BGP', 'Stream', '0.1x']));
+    expect(cleaned.buildSubtitle(), 'Hy2 · BGP · Stream');
 
     const fakeTraffic = ProxyNode(
       id: 'f1',
       groupId: 'g1',
-      name: '剩余流量：352.87 GB',
+      name: 'Remaining Traffic: 352.87 GB',
       protocol: ProxyProtocol.vless,
       server: '127.0.0.1',
       port: 443,
@@ -2078,7 +2100,7 @@ rules:
     const fakeReset = ProxyNode(
       id: 'f2',
       groupId: 'g1',
-      name: '距离下次重置剩余：3 天',
+      name: 'Next reset in: 3 days',
       protocol: ProxyProtocol.vless,
       server: '127.0.0.1',
       port: 443,
@@ -2086,21 +2108,25 @@ rules:
     const fakeExpire = ProxyNode(
       id: 'f3',
       groupId: 'g1',
-      name: '套餐到期：2028-02-03',
+      name: 'Plan expires: 2028-02-03',
       protocol: ProxyProtocol.vless,
       server: '127.0.0.1',
       port: 443,
     );
 
-    expect(NodeDisplayCleaner.isInfoNoticeNode(rawAirportNode), isFalse);
+    expect(NodeDisplayCleaner.isInfoNoticeNode(rawPipeNode), isFalse);
     expect(NodeDisplayCleaner.isInfoNoticeNode(fakeTraffic), isTrue);
     expect(NodeDisplayCleaner.isInfoNoticeNode(fakeReset), isTrue);
     expect(NodeDisplayCleaner.isInfoNoticeNode(fakeExpire), isTrue);
 
-    const group = SubscriptionGroup(id: 'g1', name: '良心云', url: 'https://a.com');
-    final allNodes = [rawAirportNode, fakeTraffic, fakeReset, fakeExpire];
+    const group = SubscriptionGroup(
+      id: 'g1',
+      name: 'Core Edge',
+      url: 'https://a.com',
+    );
+    final allNodes = [rawPipeNode, fakeTraffic, fakeReset, fakeExpire];
     final summary = NodeDisplayCleaner.extractSubscriptionSummary(group, allNodes);
-    expect(summary, '353G · 3天重置');
+    expect(summary, '353G · Reset in 3d');
 
     // AppUiState.nodesForGroup automatically excludes fake notice nodes
     final ui = AppUiState(
@@ -2126,24 +2152,24 @@ rules:
     const bracketNode = ProxyNode(
       id: 'hk_brk',
       groupId: 'g1',
-      name: '【ipv6-香港A-移动联通专用01】',
+      name: '[ipv6-HK-A-Transit-Dedicated-01]',
       protocol: ProxyProtocol.hysteria2,
       server: 'hk.example.com',
       port: 443,
     );
     expect(
       NodeDisplayCleaner.clean(bracketNode).fullCleanTitle,
-      'ipv6-香港A-移动联通专用 01',
+      'ipv6-HK-A-Transit-Dedicated-01',
     );
 
-    // Fallback bucket is named `全部节点` when it is the only bucket, and `其他节点` when alongside country buckets
+    // Fallback bucket is named `All Nodes` when it is the only bucket, and `Other Nodes` when alongside country buckets
     final singleBuckets = NodeDisplayCleaner.groupByRegion(const [jmsNode]);
-    expect(singleBuckets.single.regionName, '全部节点');
+    expect(singleBuckets.single.regionName, 'All Nodes');
     final mixedBuckets =
-        NodeDisplayCleaner.groupByRegion(const [rawAirportNode, jmsNode]);
+        NodeDisplayCleaner.groupByRegion(const [rawPipeNode, jmsNode]);
     expect(
       mixedBuckets.firstWhere((b) => b.countryCode.isEmpty).regionName,
-      '其他节点',
+      'Other Nodes',
     );
   });
 
@@ -2163,12 +2189,12 @@ rules:
     expect(roundtrip.autoUpdateRulesets, isTrue);
     expect(roundtrip.nodeListLayout, NodeListLayout.spacious);
 
-    // 2. ResourcesSettingsScreen renders 自动更新 + Geo (GEOIP / GEOSITE / CACHE)
-    const rawName1 = '🇸🇬新加坡专线02|BGP|流媒体|0.1x';
+    // 2. ResourcesSettingsScreen renders Auto Update + Geo (GEOIP / GEOSITE / CACHE)
+    const rawName1 = '\u{1F1F8}\u{1F1EC}Singapore Dedicated 02|BGP|Stream|0.1x';
     const rawName2 = 'JMS-1373838@c65s4.portablesubmarines.com:12345';
     final snap = AppDataSnapshot.initial().copyWith(
       groups: const [
-        SubscriptionGroup(id: 'sub1', name: '良心云', url: 'https://a.com'),
+        SubscriptionGroup(id: 'sub1', name: 'Core Edge', url: 'https://a.com'),
       ],
       nodes: const [
         ProxyNode(
@@ -2235,14 +2261,14 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('资源'), findsOneWidget);
-    expect(find.text('自动更新'), findsOneWidget);
+    expect(find.text('Resources'), findsOneWidget);
+    expect(find.text('Auto Update'), findsOneWidget);
     expect(find.text('Geo'), findsOneWidget);
     expect(find.text('GEOIP'), findsOneWidget);
     expect(find.text('GEOSITE'), findsOneWidget);
     expect(find.text('CACHE'), findsOneWidget);
 
-    await tester.tap(find.text('自动更新'));
+    await tester.tap(find.text('Auto Update'));
     await tester.pumpAndSettle();
     expect(
       container.read(appStateProvider).data.settings.autoUpdateRulesets,
@@ -2260,10 +2286,10 @@ rules:
       ),
     );
     await tester.pump(const Duration(milliseconds: 520));
-    expect(find.text('新加坡专线 02'), findsOneWidget);
+    expect(find.text('Singapore Dedicated 02'), findsOneWidget);
     expect(find.text('JMS c65s4'), findsOneWidget);
 
-    // 4. Switch to spacious (宽松): 1-col raw full untouched names!
+    // 4. Switch to spacious: 1-col raw full untouched names!
     await container.read(appStateProvider.notifier).updateSettings(
           container
               .read(appStateProvider)
@@ -2503,9 +2529,9 @@ rules:
       () async {
     expect(
       AppStateNotifier.suggestGroupNameFromFileName(
-        r'C:\Users\me\airport_hk.yaml',
+        r'C:\Users\me\edge_hk.yaml',
       ),
-      'airport_hk',
+      'edge_hk',
     );
     expect(
       AppStateNotifier.suggestGroupNameFromFileName(
@@ -2513,7 +2539,7 @@ rules:
       ),
       'nodes',
     );
-    expect(AppStateNotifier.suggestGroupNameFromFileName(''), '本地配置');
+    expect(AppStateNotifier.suggestGroupNameFromFileName(''), 'Local Profile');
 
     final tempDir = await Directory.systemTemp.createTemp('axiom_local_yaml_');
     addTearDown(() => tempDir.delete(recursive: true));
@@ -2574,7 +2600,7 @@ rules:
     );
     addTearDown(container.dispose);
 
-    // 1. Confirmation dialog flow: import Clash YAML as 完整配置
+    // 1. Confirmation dialog flow: import Clash YAML as Full Profile
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -2601,15 +2627,15 @@ rules:
     await tester.tap(find.text('OPEN_IMPORT'));
     await tester.pumpAndSettle();
 
-    expect(find.text('导入本地文件'), findsOneWidget);
+    expect(find.text('Import Local File'), findsOneWidget);
     expect(find.text('office_rules.yaml'), findsOneWidget);
-    expect(find.text('Clash YAML · 2 个节点'), findsOneWidget);
-    expect(find.text('节点列表'), findsOneWidget);
-    expect(find.text('完整配置'), findsOneWidget);
+    expect(find.text('Clash YAML · 2 nodes'), findsOneWidget);
+    expect(find.text('Node List'), findsOneWidget);
+    expect(find.text('Full Profile'), findsOneWidget);
 
-    await tester.tap(find.text('完整配置'));
+    await tester.tap(find.text('Full Profile'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('Import'));
     await tester.pumpAndSettle();
 
     final officeGrp = container
@@ -2620,7 +2646,7 @@ rules:
     expect(officeGrp.isFullProfile, isTrue);
     expect(officeGrp.rawFormat, RawProfileFormat.clashYaml);
 
-    // 2. Subscriptions AppBar & Dashboard '+' menu both expose 导入本地文件
+    // 2. Subscriptions AppBar & Dashboard '+' menu both expose local file import
     await tester.pumpWidget(
       UncontrolledProviderScope(
         key: const ValueKey('subscriptions-entry-test'),
@@ -2632,7 +2658,7 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('导入本地文件'), findsOneWidget);
+    expect(find.byTooltip('Import File'), findsOneWidget);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -2645,24 +2671,28 @@ rules:
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('导入或新建'));
+    await tester.tap(find.byTooltip('Import or Create'));
     await tester.pumpAndSettle();
-    expect(find.text('导入本地文件'), findsOneWidget);
+    expect(find.text('Import Local File'), findsOneWidget);
   });
 
   testWidgets(
-      'Dashboard expressive connect morph, 4-tier WCAG latency colors, 未测/超时, and expanded 选最快 pill',
+      'Dashboard expressive connect morph, 4-tier WCAG latency colors, N/A/Timeout, and expanded Fastest pill',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    const grp = SubscriptionGroup(id: 'g_opt', name: 'TigerCloud', url: 'https://t.example');
+    const grp = SubscriptionGroup(
+      id: 'g_opt',
+      name: 'Core Edge',
+      url: 'https://edge.example.com',
+    );
     const nodes = [
       ProxyNode(
         id: 'hk1',
         groupId: 'g_opt',
-        name: '【ipv6-香港A-移动联通专用01】',
+        name: '[ipv6-HK-A-Transit-Dedicated-01]',
         protocol: ProxyProtocol.hysteria2,
         server: 'hk1.example.com',
         port: 443,
@@ -2671,7 +2701,7 @@ rules:
       ProxyNode(
         id: 'hk2',
         groupId: 'g_opt',
-        name: '香港专线 02',
+        name: 'Hong Kong Dedicated 02',
         protocol: ProxyProtocol.vless,
         server: 'hk2.example.com',
         port: 443,
@@ -2680,7 +2710,7 @@ rules:
       ProxyNode(
         id: 'hk3',
         groupId: 'g_opt',
-        name: '香港备用 03',
+        name: 'Hong Kong Backup 03',
         protocol: ProxyProtocol.trojan,
         server: 'hk3.example.com',
         port: 443,
@@ -2688,7 +2718,7 @@ rules:
       ProxyNode(
         id: 'hk4',
         groupId: 'g_opt',
-        name: '香港测试 04',
+        name: 'Hong Kong Test 04',
         protocol: ProxyProtocol.shadowsocks,
         server: 'hk4.example.com',
         port: 443,
@@ -2741,25 +2771,25 @@ rules:
     expect(slowColor, const Color(0xFFC2410C));
     expect(timeoutColor, const Color(0xFFDC2626));
 
-    // Hero idle zero-text actuator, idle throughput readout, stripped 【】 title, 未测 & 超时 labels, and expanded 选最快 button
+    // Hero idle zero-text actuator, idle throughput readout, stripped [] title, N/A & Timeout labels, and expanded Fastest button
     expect(find.byType(AxiomLaunchActuator), findsOneWidget);
-    expect(find.text('↑ 0.0 KB/s'), findsOneWidget);
-    expect(find.text('ipv6-香港A-移动联通专用 01'), findsAtLeastNWidgets(1));
-    expect(find.text('未测'), findsOneWidget);
-    expect(find.text('超时'), findsOneWidget);
-    expect(find.text('选最快 142ms'), findsOneWidget);
+    expect(find.text('\u2191 0.0 KB/s'), findsOneWidget);
+    expect(find.text('ipv6-HK-A-Transit-Dedicated-01'), findsAtLeastNWidgets(1));
+    expect(find.text('N/A'), findsOneWidget);
+    expect(find.text('Timeout'), findsOneWidget);
+    expect(find.text('Fastest 142ms'), findsOneWidget);
 
-    // Tapping 选最快 switches active node to hk2 (142ms)
-    await tester.tap(find.text('选最快 142ms'));
+    // Tapping Fastest switches active node to hk2 (142ms)
+    await tester.tap(find.text('Fastest 142ms'));
     await tester.pumpAndSettle();
     expect(container.read(appStateProvider).data.settings.selectedNodeId, 'hk2');
 
-    // Collapsing HK reveals concise 2-char `当前` badge and static `最快 142ms`
-    await tester.tap(find.text('香港'));
+    // Collapsing Hong Kong reveals concise `Active` badge and static `Best 142ms`
+    await tester.tap(find.text('Hong Kong'));
     await tester.pumpAndSettle();
-    expect(find.text('当前'), findsOneWidget);
-    expect(find.text('最快 142ms'), findsOneWidget);
-    expect(find.text('选最快 142ms'), findsNothing);
+    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('Best 142ms'), findsOneWidget);
+    expect(find.text('Fastest 142ms'), findsNothing);
 
     // Live morph transition: disconnected -> connecting -> connected -> disconnected settles cleanly
     final notifier =
@@ -2770,12 +2800,188 @@ rules:
     expect(tester.takeException(), isNull);
     notifier.setConnectionStateForTest(VpnConnectionState.connected);
     await tester.pump(const Duration(milliseconds: 560));
-    expect(find.text('已连接'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
     notifier.setConnectionStateForTest(VpnConnectionState.disconnected);
     await tester.pump(const Duration(milliseconds: 180));
     await tester.pumpAndSettle();
-    expect(find.text('未连接'), findsOneWidget);
+    expect(find.text('Disconnected'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'In-app bilingual language switching toggles live between English and Simplified Chinese without losing tab state or overflowing',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      AppI18n.setLanguage(AppLanguage.en);
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    AppI18n.ensureLoadedSyncForTests();
+    await tester.runAsync(() => AppI18n.ensureLoaded());
+    await AppI18n.ensureLoaded();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appStateProvider.overrideWith(_TestAppStateNotifier.new),
+        ],
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Boots in English by default with all 4 shell tabs visible
+    expect(AppI18n.language, AppLanguage.en);
+    expect(find.text('Nodes'), findsOneWidget);
+    expect(find.text('Profiles'), findsOneWidget);
+    expect(find.text('Routing'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 2. Navigate to Settings and switch language to Simplified Chinese
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+
+    await tester.tap(find.text('Language'));
+    await tester.pumpAndSettle();
+    expect(find.text(AppI18n.zhNativeLabel), findsOneWidget);
+
+    await tester.tap(find.text(AppI18n.zhNativeLabel));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 3. Verify live switch to Simplified Chinese while preserving active Settings tab
+    expect(AppI18n.language, AppLanguage.zh);
+    final zhNodes = AppI18n.translate('Nodes');
+    final zhProfiles = AppI18n.translate('Profiles');
+    final zhRouting = AppI18n.translate('Routing');
+    final zhSettings = AppI18n.translate('Settings');
+    final zhAppearance = AppI18n.translate('Appearance');
+    final zhLanguage = AppI18n.translate('Language');
+    expect(zhSettings, isNot('Settings'));
+    expect(find.text(zhNodes), findsOneWidget);
+    expect(find.text(zhProfiles), findsOneWidget);
+    expect(find.text(zhRouting), findsOneWidget);
+    expect(find.text(zhSettings), findsAtLeastNWidgets(1));
+    expect(find.text(zhAppearance), findsOneWidget);
+    expect(find.text(zhLanguage), findsOneWidget);
+    expect(find.text('Appearance'), findsNothing);
+
+    // 4. Switch back to English via ThemeScreen inline language segmented button & verify clean return
+    await tester.tap(find.text(zhAppearance));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(AppI18n.language, AppLanguage.en);
+    expect(find.text('Theme Mode'), findsOneWidget);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Nodes'), findsOneWidget);
+    expect(find.text('Profiles'), findsOneWidget);
+    expect(find.text('Routing'), findsOneWidget);
+    expect(find.text('Settings'), findsAtLeastNWidgets(1));
+  });
+
+  testWidgets(
+      'Desktop Command Deck keeps Node Latency and Exit IP X-coordinates fixed when liveTrafficProvider surges',
+      (tester) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const node = ProxyNode(
+      id: 'hk_edge_1',
+      groupId: 'sub_1',
+      name: 'HK-Edge-01',
+      protocol: ProxyProtocol.vless,
+      server: 'hk1.example.com',
+      port: 443,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      latencyMs: 42,
+    );
+    final snap = AppDataSnapshot.initial().copyWith(
+      groups: const [
+        SubscriptionGroup(
+          id: 'sub_1',
+          name: 'Core Edge',
+          url: 'https://edge.example.com/sub',
+        ),
+      ],
+      nodes: const [node],
+      settings: const AppSettings(
+        selectedGroupId: 'sub_1',
+        selectedNodeId: 'hk_edge_1',
+      ),
+    );
+    final connectedState = AppUiState(
+      data: snap,
+      initialized: true,
+      connectionState: VpnConnectionState.connected,
+      traffic: const TrafficSnapshot(upBytesPerSec: 0, downBytesPerSec: 0),
+      exitIp: ExitIpInfo(
+        ip: '203.0.113.88',
+        countryCode: 'HK',
+        probedAt: DateTime(2026, 12, 1),
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        appStateProvider.overrideWith(
+          () => _CustomUiStateNotifier(connectedState),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MifanApp(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 520));
+    expect(tester.takeException(), isNull);
+    expect(container.read(liveTrafficProvider).downBytesPerSec, 0);
+
+    final latencyXBefore = tester.getTopLeft(find.text('Node Latency')).dx;
+    final exitIpXBefore = tester.getTopLeft(find.text('Exit IP')).dx;
+    final ipValXBefore = tester.getTopLeft(find.text('203.0.113.88')).dx;
+
+    final notifier =
+        container.read(appStateProvider.notifier) as _CustomUiStateNotifier;
+    notifier.setTrafficForTest(
+      const TrafficSnapshot(
+        upBytesPerSec: 98765432,
+        downBytesPerSec: 98765432,
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(container.read(liveTrafficProvider).downBytesPerSec, 98765432);
+
+    final latencyXAfter = tester.getTopLeft(find.text('Node Latency')).dx;
+    final exitIpXAfter = tester.getTopLeft(find.text('Exit IP')).dx;
+    final ipValXAfter = tester.getTopLeft(find.text('203.0.113.88')).dx;
+
+    expect(latencyXAfter, latencyXBefore);
+    expect(exitIpXAfter, exitIpXBefore);
+    expect(ipValXAfter, ipValXBefore);
   });
 }
 
@@ -2792,6 +2998,10 @@ class _CustomUiStateNotifier extends AppStateNotifier {
 
   void setConnectionStateForTest(VpnConnectionState next) {
     state = state.copyWith(connectionState: next);
+  }
+
+  void setTrafficForTest(TrafficSnapshot next) {
+    state = state.copyWith(traffic: next);
   }
 }
 

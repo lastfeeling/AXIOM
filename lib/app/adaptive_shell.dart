@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_version.dart';
+import '../core/l10n/app_i18n.dart';
 import '../core/utils/formatters.dart';
 import '../features/connections_logs/connections_logs_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
@@ -45,12 +46,26 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     super.dispose();
   }
 
-  Widget _buildDesktopTabNavigator(int index, Widget rootChild) {
+  Widget _buildDesktopTabNavigator(
+    int index,
+    Widget Function() rootBuilder,
+  ) {
     return RepaintBoundary(
       child: Navigator(
         key: _desktopNavKeys[index],
         onGenerateRoute: (_) => MaterialPageRoute<void>(
-          builder: (_) => rootChild,
+          builder: (_) => Consumer(
+            builder: (context, ref, _) {
+              final lang = ref.watch(
+                uiCoreStateProvider.select((s) => s.data.settings.language),
+              );
+              AppI18n.setLanguage(lang);
+              return KeyedSubtree(
+                key: ValueKey<AppLanguage>(lang),
+                child: rootBuilder(),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -71,71 +86,65 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     _ShellTab.settings,
   ];
 
-  static const _mobileDestinations = <DropletNavDestination>[
-    DropletNavDestination(
-      label: '节点',
-      icon: Icons.hub_outlined,
-      selectedIcon: Icons.hub_rounded,
-    ),
-    DropletNavDestination(
-      label: '订阅',
-      icon: Icons.cloud_sync_outlined,
-      selectedIcon: Icons.cloud_sync_rounded,
-    ),
-    DropletNavDestination(
-      label: '分流',
-      icon: Icons.alt_route_outlined,
-      selectedIcon: Icons.alt_route_rounded,
-    ),
-    DropletNavDestination(
-      label: '设置',
-      icon: Icons.tune_outlined,
-      selectedIcon: Icons.tune_rounded,
-    ),
-  ];
-
-  static const _desktopDestinations = <DropletNavDestination>[
-    DropletNavDestination(
-      label: '节点',
-      icon: Icons.hub_outlined,
-      selectedIcon: Icons.hub_rounded,
-    ),
-    DropletNavDestination(
-      label: '订阅',
-      icon: Icons.cloud_sync_outlined,
-      selectedIcon: Icons.cloud_sync_rounded,
-    ),
-    DropletNavDestination(
-      label: '分流',
-      icon: Icons.alt_route_outlined,
-      selectedIcon: Icons.alt_route_rounded,
-    ),
-    DropletNavDestination(
-      label: '连接与日志',
-      icon: Icons.insights_outlined,
-      selectedIcon: Icons.insights_rounded,
-    ),
-    DropletNavDestination(
-      label: '设置',
-      icon: Icons.tune_outlined,
-      selectedIcon: Icons.tune_rounded,
-    ),
-  ];
-
-  static const _mobilePages = <Widget>[
-    RepaintBoundary(child: DashboardScreen()),
-    RepaintBoundary(child: SubscriptionsScreen(embedded: true)),
-    RepaintBoundary(child: RoutingDnsScreen()),
-    RepaintBoundary(child: SettingsScreen()),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final uiState = ref.watch(uiCoreStateProvider);
     final settings = uiState.data.settings;
+    AppI18n.setLanguage(settings.language);
     final glassMode = settings.effectiveLiquidGlassMode;
     final liquidGlass = settings.liquidGlassEnabled;
     final floatingBar = settings.floatingNavBar;
+
+    final mobileDestinations = <DropletNavDestination>[
+      DropletNavDestination(
+        label: tr('Nodes'),
+        icon: Icons.hub_outlined,
+        selectedIcon: Icons.hub_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Profiles'),
+        icon: Icons.cloud_sync_outlined,
+        selectedIcon: Icons.cloud_sync_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Routing'),
+        icon: Icons.alt_route_outlined,
+        selectedIcon: Icons.alt_route_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Settings'),
+        icon: Icons.tune_outlined,
+        selectedIcon: Icons.tune_rounded,
+      ),
+    ];
+
+    final desktopDestinations = <DropletNavDestination>[
+      DropletNavDestination(
+        label: tr('Nodes'),
+        icon: Icons.hub_outlined,
+        selectedIcon: Icons.hub_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Profiles'),
+        icon: Icons.cloud_sync_outlined,
+        selectedIcon: Icons.cloud_sync_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Routing'),
+        icon: Icons.alt_route_outlined,
+        selectedIcon: Icons.alt_route_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Monitor'),
+        icon: Icons.insights_outlined,
+        selectedIcon: Icons.insights_rounded,
+      ),
+      DropletNavDestination(
+        label: tr('Settings'),
+        icon: Icons.tune_outlined,
+        selectedIcon: Icons.tune_rounded,
+      ),
+    ];
 
     ref.listen<String?>(
       appStateProvider.select((s) => s.lastError),
@@ -199,7 +208,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                   child: CircularProgressIndicator(strokeWidth: 2.5),
                 ),
                 const SizedBox(height: 12),
-                const Text('正在初始化 AXIOM 代理引擎...'),
+                Text(tr('Initializing AXIOM proxy engine...')),
               ],
             ),
           ),
@@ -246,7 +255,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                   child: Row(
                     children: [
                       _DesktopSidebar(
-                        destinations: _desktopDestinations,
+                        destinations: desktopDestinations,
                         selectedIndex: safeDesktopIndex,
                         onSelected: (i) {
                           if (i == safeDesktopIndex) {
@@ -283,19 +292,19 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                             children: [
                               _buildDesktopTabNavigator(
                                 0,
-                                const DashboardScreen(),
+                                () => const DashboardScreen(),
                               ),
                               _buildDesktopTabNavigator(
                                 1,
-                                const SubscriptionsScreen(embedded: true),
+                                () => const SubscriptionsScreen(embedded: true),
                               ),
                               _buildDesktopTabNavigator(
                                 2,
-                                const RoutingDnsScreen(),
+                                () => const RoutingDnsScreen(),
                               ),
                               _buildDesktopTabNavigator(
                                 3,
-                                ValueListenableBuilder<bool>(
+                                () => ValueListenableBuilder<bool>(
                                   valueListenable: _desktopMonitorActive,
                                   builder: (_, active, _) =>
                                       ConnectionsLogsScreen(
@@ -306,7 +315,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                               ),
                               _buildDesktopTabNavigator(
                                 4,
-                                const SettingsScreen(),
+                                () => const SettingsScreen(),
                               ),
                             ],
                           ),
@@ -325,16 +334,43 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
           final mobileIdx = _mobileTabs.indexOf(_activeTab);
           final safeMobileIdx = mobileIdx >= 0 ? mobileIdx : 3;
+          final langKey = ValueKey<AppLanguage>(settings.language);
+          final mobilePages = <Widget>[
+            RepaintBoundary(
+              child: KeyedSubtree(
+                key: langKey,
+                child: const DashboardScreen(),
+              ),
+            ),
+            RepaintBoundary(
+              child: KeyedSubtree(
+                key: langKey,
+                child: const SubscriptionsScreen(embedded: true),
+              ),
+            ),
+            RepaintBoundary(
+              child: KeyedSubtree(
+                key: langKey,
+                child: const RoutingDnsScreen(),
+              ),
+            ),
+            RepaintBoundary(
+              child: KeyedSubtree(
+                key: langKey,
+                child: const SettingsScreen(),
+              ),
+            ),
+          ];
 
           return Scaffold(
             backgroundColor: Colors.transparent,
             extendBody: floatingBar,
             body: IndexedStack(
               index: safeMobileIdx,
-              children: _mobilePages,
+              children: mobilePages,
             ),
             bottomNavigationBar: DropletLiquidGlassNavBar(
-              destinations: _mobileDestinations,
+              destinations: mobileDestinations,
               selectedIndex: safeMobileIdx,
               glassMode: glassMode,
               floating: floatingBar,
@@ -349,7 +385,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
 
 /// Architectural Inset-Sheet Desktop Sidebar Rail:
 /// Clean `224dp` rail with compact brand header, 5 hairline-calm destinations,
-/// compact takeover segmented pill (`系统 | TUN | 端口`), single-line proxy
+/// compact takeover segmented pill (`System | TUN | Port`), single-line proxy
 /// endpoint readout (`127.0.0.1:10808`), and live active-node status footer.
 class _DesktopSidebar extends ConsumerWidget {
   const _DesktopSidebar({
@@ -376,7 +412,7 @@ class _DesktopSidebar extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('代理端口'),
+          title: Text(tr('Proxy Port')),
           content: TextField(
             controller: ctrl,
             keyboardType: TextInputType.number,
@@ -392,19 +428,21 @@ class _DesktopSidebar extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
                 final p = int.tryParse(ctrl.text.trim());
                 if (p == null || p < 1 || p > 65535) {
-                  setLocal(() => errorText = '请输入 1-65535 端口');
+                  setLocal(
+                    () => errorText = tr('Enter a port between 1 and 65535'),
+                  );
                   return;
                 }
                 parsed = p;
                 Navigator.pop(ctx, true);
               },
-              child: const Text('保存'),
+              child: Text(tr('Save')),
             ),
           ],
         ),
@@ -414,7 +452,11 @@ class _DesktopSidebar extends ConsumerWidget {
       await notifier.updateSettings(settings.copyWith(mixedPort: parsed));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('代理端口已更新为 $parsed')),
+          SnackBar(
+            content: Text(
+              trArgs('Proxy port updated to {port}', {'port': parsed}),
+            ),
+          ),
         );
       }
     }
@@ -551,7 +593,7 @@ class _DesktopSidebar extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 3-Segment Takeover Switcher (`系统 | TUN | 端口`)
+                    // 3-Segment Takeover Switcher (`System | TUN | Port`)
                     DesktopSegmentBar<InboundTakeoverMode>(
                       expand: true,
                       selected: currentMode,
@@ -560,7 +602,7 @@ class _DesktopSidebar extends ConsumerWidget {
                       items: [
                         (
                           value: InboundTakeoverMode.systemProxy,
-                          label: '系统',
+                          label: tr('System'),
                           icon: null,
                         ),
                         (
@@ -572,14 +614,14 @@ class _DesktopSidebar extends ConsumerWidget {
                         ),
                         (
                           value: InboundTakeoverMode.proxyOnly,
-                          label: '端口',
+                          label: tr('Port'),
                           icon: null,
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
 
-                    // Single-line Endpoint Readout (`127.0.0.1:10808` + `本机/局域网` + Edit)
+                    // Single-line Endpoint Readout (`127.0.0.1:10808` + `Local/LAN` + Edit)
                     Row(
                       children: [
                         Expanded(
@@ -590,7 +632,13 @@ class _DesktopSidebar extends ConsumerWidget {
                                   '${allowLan ? '0.0.0.0' : '127.0.0.1'}:$port';
                               Clipboard.setData(ClipboardData(text: addr));
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('已复制代理地址 $addr')),
+                                SnackBar(
+                                  content: Text(
+                                    trArgs('Copied proxy address {addr}', {
+                                      'addr': addr,
+                                    }),
+                                  ),
+                                ),
                               );
                             },
                             child: Padding(
@@ -631,7 +679,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                 vertical: 3,
                               ),
                               child: Text(
-                                allowLan ? '局域网' : '本机',
+                                allowLan ? tr('LAN') : tr('Local'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -644,7 +692,7 @@ class _DesktopSidebar extends ConsumerWidget {
                         const SizedBox(width: 2),
                         DesktopIconButton(
                           icon: Icons.edit_outlined,
-                          tooltip: '修改代理端口',
+                          tooltip: tr('Edit proxy port'),
                           size: 26,
                           iconSize: 13.5,
                           onTap: () =>
@@ -674,7 +722,9 @@ class _DesktopSidebar extends ConsumerWidget {
                             child: Text(
                               isConnected
                                   ? ui.activeDisplayNodeName
-                                  : (isBusy ? '切换中...' : '未连接'),
+                                  : (isBusy
+                                      ? tr('Switching...')
+                                      : tr('Disconnected')),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import '../clash_api/clash_api_client.dart';
+import '../l10n/app_i18n.dart';
 import 'proxy_core_adapter.dart';
 import 'windows_desktop_bridge.dart';
 
@@ -15,7 +16,8 @@ import 'windows_desktop_bridge.dart';
 class WindowsUacRequiredException implements Exception {
   const WindowsUacRequiredException();
   @override
-  String toString() => 'Windows TUN 虚拟网卡模式需要管理员权限 (UAC)';
+  String toString() =>
+      tr('Windows TUN adapter mode requires Administrator privileges (UAC)');
 }
 
 /// Bridges Flutter to `sing-box` across platforms:
@@ -159,7 +161,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
             return;
           }
           if (msg != null && msg.isNotEmpty) {
-            _emitLog(status == 'error' ? 'error' : 'info', msg);
+            _emitLog(status == 'error' ? 'error' : 'info', tr(msg));
           }
           switch (status) {
             case 'connected':
@@ -176,7 +178,10 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         }
       },
       onError: (Object err) {
-        _emitLog('error', 'Android VPN 状态流异常: $err');
+        _emitLog(
+          'error',
+          trArgs('Android VPN status stream error: {err}', {'err': err}),
+        );
       },
     );
   }
@@ -201,17 +206,25 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
       final ok = result?['ok'] == true;
       final msg = result?['message']?.toString() ?? '';
-      if (msg.isNotEmpty) {
-        _emitLog(ok ? 'info' : 'error', msg);
+      final localizedMsg = msg.isNotEmpty ? tr(msg) : '';
+      if (localizedMsg.isNotEmpty) {
+        _emitLog(ok ? 'info' : 'error', localizedMsg);
       }
       if (ok) {
         _emitState(VpnConnectionState.connected);
       } else {
         _emitState(VpnConnectionState.error);
-        throw StateError(msg.isNotEmpty ? msg : '启动 Android VPN 失败');
+        throw StateError(
+          localizedMsg.isNotEmpty
+              ? localizedMsg
+              : tr('Failed to start Android VPN'),
+        );
       }
     } on PlatformException catch (e) {
-      _emitLog('error', 'Android 原生通道异常: ${e.message}');
+      _emitLog(
+        'error',
+        trArgs('Android native channel error: {msg}', {'msg': e.message}),
+      );
       _emitState(VpnConnectionState.error);
       rethrow;
     }
@@ -238,7 +251,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     if (exe == null) {
       _emitState(VpnConnectionState.error);
       throw StateError(
-        '未找到 sing-box 可执行文件，请确保 sing-box.exe 位于程序目录或运行 scripts/fetch_assets.ps1',
+        tr('sing-box binary not found; place sing-box.exe in the app folder or run scripts/fetch_assets.ps1'),
       );
     }
 
@@ -268,13 +281,22 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
             _emitLog(lv, ev.payload);
           } else if (ev.action == 'coreExited') {
             _usingNativeWindowsRunner = false;
-            _emitLog('warn', 'sing-box 内核已退出 (code=${ev.payload})');
+            _emitLog(
+              'warn',
+              trArgs('sing-box core exited (code={code})', {'code': ev.payload}),
+            );
             _emitState(VpnConnectionState.disconnected);
           }
         });
       }
 
-      _emitLog('info', '启动 Windows sing-box 内核: $exe (${request.takeoverMode.shortLabel})');
+      _emitLog(
+        'info',
+        trArgs(
+          'Starting Windows sing-box core: {exe} ({mode})',
+          {'exe': exe, 'mode': request.takeoverMode.shortLabel},
+        ),
+      );
       final res = await WindowsDesktopBridge.startCoreProcess(
         exePath: exe,
         args: 'run -c "${cfgFile.path}" -D "${runtimeDir.path}"',
@@ -283,7 +305,9 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       );
       if (!res.ok) {
         _emitState(VpnConnectionState.error);
-        throw StateError('启动 sing-box.exe 失败: ${res.error}');
+        throw StateError(
+          trArgs('Failed to start sing-box.exe: {err}', {'err': res.error}),
+        );
       }
       _usingNativeWindowsRunner = true;
 
@@ -295,7 +319,9 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         );
         for (int i = 0; i < 28; i++) {
           if (!_usingNativeWindowsRunner) {
-            throw StateError('sing-box 内核启动后异常退出，请查看实时监控日志');
+            throw StateError(
+              tr('sing-box core exited unexpectedly after startup; check live logs'),
+            );
           }
           if (await probe.ping()) break;
           await Future<void>.delayed(const Duration(milliseconds: 140));
@@ -312,8 +338,11 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
           _emitLog(
             proxyOk ? 'info' : 'warn',
             proxyOk
-                ? '已启用 Windows 系统代理 -> 127.0.0.1:${request.mixedPort}'
-                : '设置 Windows 系统代理未成功，请检查系统权限',
+                ? trArgs(
+                    'Windows system proxy enabled -> 127.0.0.1:{port}',
+                    {'port': request.mixedPort},
+                  )
+                : tr('Failed to configure Windows system proxy; check system permissions'),
           );
         } else {
           await WindowsDesktopBridge.disableSystemProxy();
@@ -324,7 +353,10 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     }
 
     // Fallback for macOS / Linux / headless VM tests
-    _emitLog('info', '启动桌面 sing-box 内核: $exe');
+    _emitLog(
+      'info',
+      trArgs('Starting desktop sing-box core: {exe}', {'exe': exe}),
+    );
     final proc = await Process.start(
       exe,
       ['run', '-c', cfgFile.path, '-D', runtimeDir.path],
@@ -341,7 +373,10 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         .listen((line) => _emitLog('warn', line));
 
     proc.exitCode.then((code) {
-      _emitLog(code == 0 ? 'info' : 'error', 'sing-box 进程已退出 (code=$code)');
+      _emitLog(
+        code == 0 ? 'info' : 'error',
+        trArgs('sing-box process exited (code={code})', {'code': code}),
+      );
       if (_desktopProcess == proc) {
         _desktopProcess = null;
         _emitState(VpnConnectionState.disconnected);
@@ -412,7 +447,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       try {
         await _methodChannel.invokeMethod<void>('stopVpn');
       } catch (e) {
-        _emitLog('warn', '停止 VPN 通道提示: $e');
+        _emitLog('warn', trArgs('Stop VPN channel notice: {err}', {'err': e}));
       }
     } else {
       await _stopDesktopInternal(clearSystemProxy: true);
@@ -481,7 +516,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     String configJson,
   ) async {
     if (!Platform.isAndroid) {
-      return (ok: false, error: '当前非 Android 平台');
+      return (ok: false, error: tr('Not running on Android'));
     }
     try {
       final res = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
@@ -557,7 +592,10 @@ class DesktopExternalCoreAdapter implements ProxyCoreAdapter {
     final exe = SingBoxCoreAdapter.resolveDesktopBinary(_binaryBaseName);
     if (exe == null) {
       throw StateError(
-        '未检测到 $_binaryBaseName.exe，请将其放入程序目录的 cores/ 文件夹，或切换回内置 sing-box 内核',
+        trArgs(
+          '{bin}.exe not found; place it in cores/ or switch back to built-in sing-box',
+          {'bin': _binaryBaseName},
+        ),
       );
     }
     _state = VpnConnectionState.connecting;
@@ -580,7 +618,12 @@ class DesktopExternalCoreAdapter implements ProxyCoreAdapter {
     if (!res.ok) {
       _state = VpnConnectionState.error;
       _stateController.add(_state);
-      throw StateError('启动 $_binaryBaseName 失败: ${res.error}');
+      throw StateError(
+        trArgs(
+          'Failed to start {bin}: {err}',
+          {'bin': _binaryBaseName, 'err': res.error},
+        ),
+      );
     }
     if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
       await WindowsDesktopBridge.enableSystemProxy(port: request.mixedPort);

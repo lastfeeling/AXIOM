@@ -8,6 +8,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
 import '../../core/constants/app_version.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/storage/ruleset_manager.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
@@ -270,7 +271,7 @@ class SettingsCheckRow extends StatelessWidget {
   }
 }
 
-Future<T?> _showOptionSheet<T>(
+Future<T?> showSettingsOptionSheet<T>(
   BuildContext context, {
   required String title,
   required List<(T, String)> options,
@@ -314,7 +315,7 @@ Future<T?> _showOptionSheet<T>(
                 child: TextButton(
                   onPressed: () => Navigator.pop(ctx),
                   child: Text(
-                    '取消',
+                    tr('Cancel'),
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ),
@@ -424,19 +425,21 @@ Future<void> _editIntDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () {
               final p = int.tryParse(ctrl.text.trim());
               if (p == null || p < 1 || p > 65535) {
-                setLocal(() => errorText = '请输入 1-65535 端口');
+                setLocal(
+                  () => errorText = tr('Enter a valid port (1-65535)'),
+                );
                 return;
               }
               validated = p;
               Navigator.pop(ctx, true);
             },
-            child: const Text('保存'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -471,18 +474,18 @@ Future<void> _editStringDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () {
               final v = ctrl.text.trim();
               if (v.isEmpty) {
-                setLocal(() => errorText = '内容不能为空');
+                setLocal(() => errorText = tr('Value cannot be empty'));
                 return;
               }
               Navigator.pop(ctx, true);
             },
-            child: const Text('保存'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -494,7 +497,7 @@ Future<void> _editStringDialog(
 }
 
 // =============================================================================
-// Sub-Screen 1: Network & Ports (`网络`)
+// Sub-Screen 1: Network & Inbound
 // =============================================================================
 
 class NetworkSettingsScreen extends ConsumerWidget {
@@ -509,20 +512,21 @@ class NetworkSettingsScreen extends ConsumerWidget {
     final settings = ui.data.settings;
 
     return _SubscreenShell(
-      title: '网络',
+      title: tr('Network & Inbound'),
       embedded: embedded,
       children: [
         SettingsSection(
-          title: '代理与端口',
+          title: tr('Proxy & Ports'),
           children: [
             SettingsNavRow(
               icon: Icons.swap_horiz_rounded,
-              title: '流量接管',
+              title: tr('Traffic Takeover'),
               trailingValue: settings.takeoverMode.shortLabel,
               onTap: () async {
-                final picked = await _showOptionSheet<InboundTakeoverMode>(
+                final picked =
+                    await showSettingsOptionSheet<InboundTakeoverMode>(
                   context,
-                  title: '流量接管',
+                  title: tr('Traffic Takeover'),
                   current: settings.takeoverMode,
                   options: [
                     for (final m in InboundTakeoverMode.values)
@@ -536,11 +540,11 @@ class NetworkSettingsScreen extends ConsumerWidget {
             ),
             SettingsNavRow(
               icon: Icons.numbers_rounded,
-              title: '混合端口',
+              title: tr('Mixed Port'),
               trailingValue: '${settings.mixedPort}',
               onTap: () => _editIntDialog(
                 context,
-                title: '混合端口',
+                title: tr('Mixed Port'),
                 initial: settings.mixedPort,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(mixedPort: v),
@@ -549,11 +553,11 @@ class NetworkSettingsScreen extends ConsumerWidget {
             ),
             SettingsNavRow(
               icon: Icons.api_rounded,
-              title: '控制端口',
+              title: tr('Control Port'),
               trailingValue: '${settings.clashApiPort}',
               onTap: () => _editIntDialog(
                 context,
-                title: '控制端口',
+                title: tr('Control Port'),
                 initial: settings.clashApiPort,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(clashApiPort: v),
@@ -562,7 +566,7 @@ class NetworkSettingsScreen extends ConsumerWidget {
             ),
             SettingsSwitchRow(
               icon: Icons.wifi_tethering_rounded,
-              title: '允许局域网',
+              title: tr('Allow LAN'),
               value: settings.allowLan,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(allowLan: v),
@@ -576,12 +580,12 @@ class NetworkSettingsScreen extends ConsumerWidget {
           children: [
             SettingsNavRow(
               icon: Icons.layers_outlined,
-              title: '协议栈',
+              title: tr('Stack'),
               trailingValue: settings.tunStack.name.toUpperCase(),
               onTap: () async {
-                final picked = await _showOptionSheet<TunStack>(
+                final picked = await showSettingsOptionSheet<TunStack>(
                   context,
-                  title: 'TUN 协议栈',
+                  title: tr('TUN Stack'),
                   current: settings.tunStack,
                   options: [
                     for (final s in TunStack.values) (s, s.name.toUpperCase()),
@@ -596,7 +600,7 @@ class NetworkSettingsScreen extends ConsumerWidget {
             ),
             SettingsSwitchRow(
               icon: Icons.alt_route_rounded,
-              title: '严格路由',
+              title: tr('Strict Route'),
               value: settings.strictRoute,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(strictRoute: v),
@@ -606,16 +610,16 @@ class NetworkSettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         SettingsSection(
-          title: '延迟测试',
+          title: tr('Latency Test'),
           children: [
             SettingsNavRow(
               icon: Icons.speed_rounded,
-              title: '测速地址',
+              title: tr('Latency Test URL'),
               trailingValue: settings.urlTestUrl
                   .replaceFirst(RegExp(r'^https?://'), ''),
               onTap: () => _editStringDialog(
                 context,
-                title: '测速地址',
+                title: tr('Latency Test URL'),
                 initial: settings.urlTestUrl,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(urlTestUrl: v),
@@ -630,7 +634,7 @@ class NetworkSettingsScreen extends ConsumerWidget {
 }
 
 // =============================================================================
-// Sub-Screen 2: Proxy Core (`内核`)
+// Sub-Screen 2: Core & Rules
 // =============================================================================
 
 class CoreSettingsScreen extends ConsumerWidget {
@@ -639,10 +643,10 @@ class CoreSettingsScreen extends ConsumerWidget {
   final bool embedded;
 
   String _logLevelLabel(String level) => switch (level.toLowerCase()) {
-        'debug' => '调试',
-        'warn' => '警告',
-        'error' => '错误',
-        _ => '信息',
+        'debug' => tr('Debug'),
+        'warn' => tr('Warn'),
+        'error' => tr('Error'),
+        _ => tr('Info'),
       };
 
   @override
@@ -651,17 +655,17 @@ class CoreSettingsScreen extends ConsumerWidget {
     final notifier = ref.read(appStateProvider.notifier);
     final settings = ui.data.settings;
     final statusTag = Platform.isAndroid
-        ? (ui.androidLibboxAvailable ? 'v$kSingBoxVersion' : '未就绪')
+        ? (ui.androidLibboxAvailable ? 'v$kSingBoxVersion' : tr('Not Ready'))
         : (SingBoxCoreAdapter.resolveDesktopBinary('sing-box') != null
             ? 'v$kSingBoxVersion'
-            : '未检测到');
+            : tr('Not Found'));
 
     return _SubscreenShell(
-      title: '内核',
+      title: tr('Core & Rules'),
       embedded: embedded,
       children: [
         SettingsSection(
-          title: '代理内核',
+          title: tr('Proxy Core'),
           children: [
             SettingsNavRow(
               icon: Icons.memory_rounded,
@@ -671,17 +675,17 @@ class CoreSettingsScreen extends ConsumerWidget {
             ),
             SettingsNavRow(
               icon: Icons.article_outlined,
-              title: '日志等级',
+              title: tr('Log Level'),
               trailingValue: _logLevelLabel(settings.logLevel),
               onTap: () async {
-                final picked = await _showOptionSheet<String>(
+                final picked = await showSettingsOptionSheet<String>(
                   context,
-                  title: '日志等级',
+                  title: tr('Log Level'),
                   current: settings.logLevel,
-                  options: const [
-                    ('info', '信息'),
-                    ('warn', '警告'),
-                    ('error', '错误'),
+                  options: [
+                    ('info', tr('Info')),
+                    ('warn', tr('Warn')),
+                    ('error', tr('Error')),
                   ],
                 );
                 if (picked != null) {
@@ -699,7 +703,7 @@ class CoreSettingsScreen extends ConsumerWidget {
 }
 
 // =============================================================================
-// Sub-Screen 3: Backup & Restore (`备份与恢复`)
+// Sub-Screen 3: Backup & Restore
 // =============================================================================
 
 class BackupRestoreScreen extends ConsumerWidget {
@@ -709,31 +713,32 @@ class BackupRestoreScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(uiCoreStateProvider.select((s) => s.data.settings.language));
     final notifier = ref.read(appStateProvider.notifier);
     return _SubscreenShell(
-      title: '备份与恢复',
+      title: tr('Backup & Restore'),
       embedded: embedded,
       children: [
         SettingsSection(
-          title: '备份文件',
+          title: tr('Backup File'),
           children: [
             SettingsNavRow(
               icon: Icons.save_alt_rounded,
-              title: '导出备份文件',
+              title: tr('Export Backup File'),
               trailingValue: 'JSON',
               showChevron: false,
               onTap: () async {
                 final ok = await notifier.exportBackupToFile();
                 if (ok && context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('备份文件已保存')),
+                    SnackBar(content: Text(tr('Backup file saved'))),
                   );
                 }
               },
             ),
             SettingsNavRow(
               icon: Icons.folder_open_rounded,
-              title: '从文件恢复',
+              title: tr('Restore from File'),
               trailingValue: 'JSON',
               showChevron: false,
               onTap: () async {
@@ -741,13 +746,17 @@ class BackupRestoreScreen extends ConsumerWidget {
                   final ok = await notifier.importBackupFromFile();
                   if (ok == true && context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('备份恢复成功')),
+                      SnackBar(content: Text(tr('Backup restored'))),
                     );
                   }
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('恢复失败：$e')),
+                      SnackBar(
+                        content: Text(
+                          trArgs('Restore failed: {error}', {'error': e}),
+                        ),
+                      ),
                     );
                   }
                 }
@@ -757,23 +766,23 @@ class BackupRestoreScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         SettingsSection(
-          title: '剪贴板',
+          title: tr('Clipboard'),
           children: [
             SettingsNavRow(
               icon: Icons.upload_outlined,
-              title: '导出到剪贴板',
+              title: tr('Copy to Clipboard'),
               showChevron: false,
               onTap: () {
                 final json = notifier.exportBackupJson();
                 Clipboard.setData(ClipboardData(text: json));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制备份到剪贴板')),
+                  SnackBar(content: Text(tr('Backup copied to clipboard'))),
                 );
               },
             ),
             SettingsNavRow(
               icon: Icons.download_outlined,
-              title: '从剪贴板恢复',
+              title: tr('Restore from Clipboard'),
               showChevron: false,
               onTap: () async {
                 final clip = await Clipboard.getData(Clipboard.kTextPlain);
@@ -781,7 +790,7 @@ class BackupRestoreScreen extends ConsumerWidget {
                 if (raw.trim().isEmpty) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('剪贴板为空')),
+                      SnackBar(content: Text(tr('Clipboard is empty'))),
                     );
                   }
                   return;
@@ -790,13 +799,17 @@ class BackupRestoreScreen extends ConsumerWidget {
                   await notifier.importBackupJson(raw);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('备份恢复成功')),
+                      SnackBar(content: Text(tr('Backup restored'))),
                     );
                   }
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('恢复失败：$e')),
+                      SnackBar(
+                        content: Text(
+                          trArgs('Restore failed: {error}', {'error': e}),
+                        ),
+                      ),
                     );
                   }
                 }
@@ -810,7 +823,7 @@ class BackupRestoreScreen extends ConsumerWidget {
 }
 
 // =============================================================================
-// Sub-Screen 4: Windows Desktop Integration (`桌面`)
+// Sub-Screen 4: Windows Desktop Integration
 // =============================================================================
 
 class DesktopSettingsScreen extends ConsumerWidget {
@@ -910,9 +923,9 @@ class DesktopSettingsScreen extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '快捷键设置',
-                      style: TextStyle(
+                    Text(
+                      tr('Shortcut Settings'),
+                      style: const TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -940,7 +953,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '请直接按下 Ctrl / Alt 加任意键录入',
+                            tr('Press Ctrl or Alt + any key to record'),
                             style: TextStyle(
                               fontSize: 12,
                               color: scheme.onSurfaceVariant,
@@ -973,7 +986,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
                       children: [
                         TextButton(
                           onPressed: () => Navigator.pop(ctx),
-                          child: const Text('取消'),
+                          child: Text(tr('Cancel')),
                         ),
                         const SizedBox(width: 8),
                         FilledButton(
@@ -988,7 +1001,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
                             );
                             if (ctx.mounted) Navigator.pop(ctx);
                           },
-                          child: const Text('保存'),
+                          child: Text(tr('Save')),
                         ),
                       ],
                     ),
@@ -1010,15 +1023,15 @@ class DesktopSettingsScreen extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
 
     return _SubscreenShell(
-      title: '桌面',
+      title: tr('Desktop'),
       embedded: embedded,
       children: [
         SettingsSection(
-          title: '窗口与启动',
+          title: tr('Window & Startup'),
           children: [
             SettingsSwitchRow(
               icon: Icons.vertical_align_bottom_rounded,
-              title: '最小化到托盘',
+              title: tr('Close to Tray'),
               value: settings.closeToTray,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(closeToTray: v),
@@ -1026,7 +1039,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
             ),
             SettingsSwitchRow(
               icon: Icons.power_settings_new_rounded,
-              title: '开机自动启动',
+              title: tr('Launch at Startup'),
               value: ui.windowsAutoStart,
               onChanged: notifier.setWindowsAutoStart,
             ),
@@ -1034,11 +1047,11 @@ class DesktopSettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         SettingsSection(
-          title: '快捷键',
+          title: tr('Shortcuts'),
           children: [
             SettingsSwitchRow(
               icon: Icons.keyboard_command_key_rounded,
-              title: '全局快捷键',
+              title: tr('Global Hotkey'),
               value: settings.hotkeyEnabled,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(hotkeyEnabled: v),
@@ -1047,7 +1060,7 @@ class DesktopSettingsScreen extends ConsumerWidget {
             if (settings.hotkeyEnabled)
               SettingsNavRow(
                 icon: Icons.edit_note_rounded,
-                title: '触发按键',
+                title: tr('Trigger Key'),
                 trailingWidget: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -1062,7 +1075,9 @@ class DesktopSettingsScreen extends ConsumerWidget {
                   ),
                   child: Text(
                     ui.windowsHotkeyConflict
-                        ? '冲突 · ${settings.hotkeyLabel}'
+                        ? trArgs('Conflict · {hotkey}', {
+                            'hotkey': settings.hotkeyLabel,
+                          })
                         : settings.hotkeyLabel,
                     style: TextStyle(
                       fontSize: 11.5,
@@ -1080,18 +1095,19 @@ class DesktopSettingsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         SettingsSection(
-          title: '权限与进程',
+          title: tr('Permissions & Process'),
           children: [
             SettingsNavRow(
               icon: Icons.admin_panel_settings_outlined,
-              title: '运行权限',
-              trailingValue: ui.windowsIsAdmin ? '管理员' : '提权重启',
+              title: tr('Privilege'),
+              trailingValue:
+                  ui.windowsIsAdmin ? tr('Admin') : tr('Run as Admin'),
               showChevron: !ui.windowsIsAdmin,
               onTap: ui.windowsIsAdmin ? null : notifier.relaunchWindowsAsAdmin,
             ),
             SettingsNavRow(
               icon: Icons.logout_rounded,
-              title: '退出应用',
+              title: tr('Quit AXIOM'),
               destructive: true,
               showChevron: false,
               onTap: notifier.exitWindowsAppCleanly,
@@ -1104,22 +1120,23 @@ class DesktopSettingsScreen extends ConsumerWidget {
 }
 
 // =============================================================================
-// Sub-Screen 5: FlClash-style About (`关于`)
+// Sub-Screen 5: FlClash-style About
 // =============================================================================
 
-class AboutScreen extends StatelessWidget {
+class AboutScreen extends ConsumerWidget {
   const AboutScreen({super.key, this.embedded = false});
 
   final bool embedded;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(uiCoreStateProvider.select((s) => s.data.settings.language));
     final scheme = Theme.of(context).colorScheme;
     final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
     final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
 
     return _SubscreenShell(
-      title: '关于',
+      title: tr('About'),
       embedded: embedded,
       topPadding: 20,
       children: [
@@ -1175,17 +1192,17 @@ class AboutScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 28),
-        const SettingsSection(
+        SettingsSection(
           children: [
             SettingsNavRow(
               icon: Icons.memory_rounded,
-              title: '核心引擎',
+              title: tr('Core Engine'),
               trailingValue: 'sing-box (libbox)',
               showChevron: false,
             ),
             SettingsNavRow(
               icon: Icons.layers_outlined,
-              title: '配置兼容',
+              title: tr('Formats'),
               trailingValue: 'Clash · sing-box · URI',
               showChevron: false,
             ),
@@ -1228,7 +1245,7 @@ class _AboutPill extends StatelessWidget {
 }
 
 // =============================================================================
-// 6. Resources (`资源` — Geo / SRS rule-sets & auto-update)
+// 6. Resources (Geo / SRS rule-sets & auto-update)
 // =============================================================================
 
 class ResourcesSettingsScreen extends ConsumerWidget {
@@ -1237,12 +1254,16 @@ class ResourcesSettingsScreen extends ConsumerWidget {
   final bool embedded;
 
   static String _relativeTime(DateTime? dt) {
-    if (dt == null) return '内置';
+    if (dt == null) return tr('Built-in');
     final diff = DateTime.now().difference(dt);
-    if (diff.isNegative || diff.inMinutes < 2) return '刚刚';
-    if (diff.inHours < 1) return '${diff.inMinutes} 分钟前';
-    if (diff.inDays < 1) return '${diff.inHours} 小时前';
-    return '${diff.inDays} 天前';
+    if (diff.isNegative || diff.inMinutes < 2) return tr('Just now');
+    if (diff.inHours < 1) {
+      return trArgs('{n}m ago', {'n': diff.inMinutes});
+    }
+    if (diff.inDays < 1) {
+      return trArgs('{n}h ago', {'n': diff.inHours});
+    }
+    return trArgs('{n}d ago', {'n': diff.inDays});
   }
 
   static String _compactSize(int bytes) {
@@ -1261,19 +1282,29 @@ class ResourcesSettingsScreen extends ConsumerWidget {
     final isConnected = ui.connectionState == VpnConnectionState.connected;
     final scheme = Theme.of(context).colorScheme;
 
-    Future<void> runUpdate({String? tagPrefix, String label = '全部资源'}) async {
+    Future<void> runUpdate({String? tagPrefix, String? label}) async {
+      final targetLabel = label ?? tr('All resources');
       final res = await notifier.updateRulesetsOnline(tagPrefix: tagPrefix);
       if (!context.mounted) return;
       final msg = res.failed == 0
-          ? '$label已更新 (${res.succeeded})'
-          : '已更新 ${res.succeeded} 份，${res.failed} 份失败';
+          ? trArgs('{label} updated ({count})', {
+              'label': targetLabel,
+              'count': res.succeeded,
+            })
+          : trArgs('Updated {succeeded}, failed {failed}', {
+              'succeeded': res.succeeded,
+              'failed': res.failed,
+            });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
 
     final refreshButton = Tooltip(
       message: progress != null
-          ? '更新中 ${progress.completed}/${progress.total}'
-          : '全部更新',
+          ? trArgs('Updating {done}/{total}', {
+              'done': progress.completed,
+              'total': progress.total,
+            })
+          : tr('Update All'),
       child: Material(
         color: MifanSurfaceLevel.card.colorOf(scheme),
         shape: const CircleBorder(),
@@ -1316,7 +1347,7 @@ class ResourcesSettingsScreen extends ConsumerWidget {
             .length;
 
     return _SubscreenShell(
-      title: '资源',
+      title: tr('Resources'),
       embedded: embedded,
       trailingAction: refreshButton,
       children: [
@@ -1324,7 +1355,7 @@ class ResourcesSettingsScreen extends ConsumerWidget {
           dividerIndent: 16,
           children: [
             SettingsSwitchRow(
-              title: '自动更新',
+              title: tr('Auto Update'),
               value: settings.autoUpdateRulesets,
               onChanged: (v) => notifier.updateSettings(
                 settings.copyWith(autoUpdateRulesets: v),
@@ -1340,7 +1371,7 @@ class ResourcesSettingsScreen extends ConsumerWidget {
             _GeoResourceRow(
               title: 'GEOIP',
               subtitle:
-                  '${_relativeTime(status?.geoipUpdatedAt)} · $geoipCount 份',
+                  '${_relativeTime(status?.geoipUpdatedAt)} · ${trArgs('{count} sets', {'count': geoipCount})}',
               sizeText: _compactSize(status?.geoipBytes ?? 0),
               enabled: progress == null,
               onTap: () => runUpdate(tagPrefix: 'geoip-', label: 'GEOIP'),
@@ -1348,7 +1379,7 @@ class ResourcesSettingsScreen extends ConsumerWidget {
             _GeoResourceRow(
               title: 'GEOSITE',
               subtitle:
-                  '${_relativeTime(status?.geositeUpdatedAt)} · $geositeCount 份',
+                  '${_relativeTime(status?.geositeUpdatedAt)} · ${trArgs('{count} sets', {'count': geositeCount})}',
               sizeText: _compactSize(status?.geositeBytes ?? 0),
               enabled: progress == null,
               onTap: () => runUpdate(tagPrefix: 'geosite-', label: 'GEOSITE'),
@@ -1365,7 +1396,11 @@ class ResourcesSettingsScreen extends ConsumerWidget {
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(ok ? '已清理路由缓存' : '请先断开代理后再清理缓存'),
+                    content: Text(
+                      ok
+                          ? tr('Routing cache cleared')
+                          : tr('Disconnect first before clearing cache'),
+                    ),
                   ),
                 );
               },
@@ -1375,7 +1410,7 @@ class ResourcesSettingsScreen extends ConsumerWidget {
         if (routing.customRemoteRuleSets.isNotEmpty) ...[
           const SizedBox(height: 18),
           SettingsSection(
-            title: '远程规则集',
+            title: tr('Remote Rule Sets'),
             dividerIndent: 16,
             children: [
               for (final rs in routing.customRemoteRuleSets)

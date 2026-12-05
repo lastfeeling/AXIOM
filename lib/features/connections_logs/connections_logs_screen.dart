@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
@@ -36,6 +37,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
   late final AppStateNotifier _notifier;
   bool _watchingMonitor = false;
   String _connQuery = '';
+  String _logQuery = '';
   String _logLevelFilter = 'all';
 
   @override
@@ -114,11 +116,11 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
       appBar: isWide
           ? null
           : AppBar(
-              title: const Text('连接与日志'),
+              title: Text(tr('Monitor')),
               actions: [
                 if (ui.lastCompiledConfigJson != null)
                   IconButton(
-                    tooltip: '配置预览',
+                    tooltip: tr('Config Preview'),
                     icon: const Icon(Icons.code_rounded),
                     onPressed: () => _showCompiledConfigModal(
                       context,
@@ -129,8 +131,10 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
               bottom: TabBar(
                 controller: _tabController,
                 tabs: [
-                  Tab(text: '活跃连接 ($connCount)'),
-                  Tab(text: '内核日志 ($logCount)'),
+                  Tab(
+                    text: trArgs('Connections ({count})', {'count': connCount}),
+                  ),
+                  Tab(text: trArgs('Logs ({count})', {'count': logCount})),
                 ],
               ),
             ),
@@ -141,21 +145,33 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                 AnimatedBuilder(
                   animation: _tabController,
                   builder: (context, _) => DesktopSheetTopBar(
-                    title: '连接与日志',
+                    title: tr('Monitor'),
                     leadingExtras: [
                       DesktopSegmentBar<int>(
                         selected: _tabController.index,
                         onChanged: (idx) => _tabController.animateTo(idx),
                         items: [
-                          (value: 0, label: '活跃连接 ($connCount)', icon: null),
-                          (value: 1, label: '内核日志 ($logCount)', icon: null),
+                          (
+                            value: 0,
+                            label: trArgs('Connections ({count})', {
+                              'count': connCount,
+                            }),
+                            icon: null,
+                          ),
+                          (
+                            value: 1,
+                            label: trArgs('Logs ({count})', {
+                              'count': logCount,
+                            }),
+                            icon: null,
+                          ),
                         ],
                       ),
                     ],
                     trailing: [
                       if (ui.lastCompiledConfigJson != null)
                         DesktopActionButton(
-                          label: '配置预览',
+                          label: tr('Config Preview'),
                           icon: Icons.code_rounded,
                           onTap: () => _showCompiledConfigModal(
                             context,
@@ -232,7 +248,10 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '累计 ↑ ${formatBytes(traffic.totalUpBytes)} · ↓ ${formatBytes(traffic.totalDownBytes)}',
+                              trArgs('Total ↑ {up} · ↓ {down}', {
+                                'up': formatBytes(traffic.totalUpBytes),
+                                'down': formatBytes(traffic.totalDownBytes),
+                              }),
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
@@ -246,7 +265,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                       ? null
                       : notifier.closeAllConnections,
                   icon: const Icon(Icons.close_fullscreen_rounded, size: 16),
-                  label: const Text('全部断开'),
+                  label: Text(tr('Close All')),
                 ),
               ],
             ),
@@ -255,7 +274,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         Padding(
           padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
           child: CompactSearchField(
-            hintText: '搜索连接',
+            hintText: tr('Search connections'),
             value: _connQuery,
             onChanged: (v) => setState(() => _connQuery = v),
             onClear: () => setState(() => _connQuery = ''),
@@ -267,7 +286,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                   child: Padding(
                     padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
                     child: Text(
-                      '暂无连接',
+                      tr('No active connections'),
                       style: TextStyle(
                         fontSize: 13.5,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -316,7 +335,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                           ],
                         ),
                         trailing: IconButton(
-                          tooltip: '断开该连接',
+                          tooltip: tr('Close connection'),
                           icon: Icon(
                             Icons.cancel_outlined,
                             color: Theme.of(context).colorScheme.error,
@@ -371,13 +390,13 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     if (host.isNotEmpty) {
       final root = _extractRootDomain(host);
       candidates.add((
-        label: '域名后缀',
+        label: tr('Domain Suffix'),
         type: RuleMatchType.domainSuffix,
         value: root,
       ));
       if (root != host) {
         candidates.add((
-          label: '完整域名',
+          label: tr('Full Domain'),
           type: RuleMatchType.domainFull,
           value: host,
         ));
@@ -386,7 +405,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
       final ip = conn.destinationIp.trim();
       final cidr = ip.contains(':') ? '$ip/128' : '$ip/32';
       candidates.add((
-        label: '目标 IP',
+        label: tr('Destination IP'),
         type: RuleMatchType.ipCidr,
         value: cidr,
       ));
@@ -399,7 +418,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         final isAndroidPkg = Platform.isAndroid ||
             (base.contains('.') && !base.toLowerCase().endsWith('.exe'));
         candidates.add((
-          label: isAndroidPkg ? '应用包名' : '进程名',
+          label: isAndroidPkg ? tr('Package Name') : tr('Process Name'),
           type: isAndroidPkg
               ? RuleMatchType.packageName
               : RuleMatchType.processName,
@@ -430,7 +449,12 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('已添加规则：${current.value} → ${action.displayName}'),
+                  content: Text(
+                    trArgs('Rule added: {value} → {action}', {
+                      'value': current.value,
+                      'action': action.displayName,
+                    }),
+                  ),
                 ),
               );
             }
@@ -491,26 +515,26 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                     children: [
                       SettingsNavRow(
                         icon: Icons.public_rounded,
-                        title: '设为代理',
+                        title: tr('Route via Proxy'),
                         showChevron: false,
                         onTap: () => applyAction(RuleActionType.proxy),
                       ),
                       SettingsNavRow(
                         icon: Icons.bolt_rounded,
-                        title: '设为直连',
+                        title: tr('Route Direct'),
                         showChevron: false,
                         onTap: () => applyAction(RuleActionType.direct),
                       ),
                       SettingsNavRow(
                         icon: Icons.block_rounded,
-                        title: '设为拦截',
+                        title: tr('Block Traffic'),
                         destructive: true,
                         showChevron: false,
                         onTap: () => applyAction(RuleActionType.reject),
                       ),
                       SettingsNavRow(
                         icon: Icons.cancel_outlined,
-                        title: '断开连接',
+                        title: tr('Close Connection'),
                         showChevron: false,
                         onTap: () {
                           notifier.closeConnection(conn.id);
@@ -534,18 +558,23 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     AppStateNotifier notifier, {
     required bool isWide,
   }) {
-    final filtered = _logLevelFilter == 'all'
-        ? logs
-        : logs
-            .where((l) => l.level.toLowerCase().contains(_logLevelFilter))
-            .toList();
+    final lq = _logQuery.trim().toLowerCase();
+    final filtered = logs.where((l) {
+      if (_logLevelFilter != 'all' &&
+          !l.level.toLowerCase().contains(_logLevelFilter)) {
+        return false;
+      }
+      if (lq.isEmpty) return true;
+      return l.message.toLowerCase().contains(lq) ||
+          l.level.toLowerCase().contains(lq);
+    }).toList();
     final hPad = isWide ? 24.0 : 16.0;
     final bPad = isWide ? 28.0 : 112.0;
 
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
+          padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 4),
           child: Row(
             children: [
               Expanded(
@@ -554,11 +583,11 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
-                      for (final item in const [
-                        ('all', '全部'),
-                        ('info', '信息'),
-                        ('warn', '警告'),
-                        ('error', '错误'),
+                      for (final item in [
+                        ('all', tr('All')),
+                        ('info', tr('Info')),
+                        ('warn', tr('Warn')),
+                        ('error', tr('Error')),
                       ]) ...[
                         CompactFilterPill(
                           label: item.$2,
@@ -573,7 +602,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                 ),
               ),
               IconButton(
-                tooltip: '复制日志',
+                tooltip: tr('Copy'),
                 icon: const Icon(Icons.copy_all_rounded),
                 onPressed: filtered.isEmpty
                     ? null
@@ -584,16 +613,25 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                             .join('\n');
                         Clipboard.setData(ClipboardData(text: txt));
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('已复制全部日志')),
+                          SnackBar(content: Text(tr('Logs copied to clipboard'))),
                         );
                       },
               ),
               IconButton(
-                tooltip: '清空日志',
+                tooltip: tr('Clear'),
                 icon: const Icon(Icons.delete_sweep_outlined),
                 onPressed: notifier.clearLogs,
               ),
             ],
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
+          child: CompactSearchField(
+            hintText: tr('Search logs'),
+            value: _logQuery,
+            onChanged: (v) => setState(() => _logQuery = v),
+            onClear: () => setState(() => _logQuery = ''),
           ),
         ),
         Expanded(
@@ -602,7 +640,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                   child: Padding(
                     padding: EdgeInsets.only(bottom: isWide ? 36 : 100),
                     child: Text(
-                      '暂无日志',
+                      tr('No logs yet'),
                       style: TextStyle(
                         fontSize: 13.5,
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -683,26 +721,28 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
         Widget buildContent(ScrollController? scrollController) => Column(
               children: [
                 ListTile(
-                  title: const Text(
-                    '配置预览',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  title: Text(
+                    tr('Config Preview'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        tooltip: '复制',
+                        tooltip: tr('Copy'),
                         icon: const Icon(Icons.copy_rounded),
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: displayJson));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('已复制配置')),
+                            SnackBar(
+                              content: Text(tr('Config copied to clipboard')),
+                            ),
                           );
                         },
                       ),
                       if (isWide)
                         IconButton(
-                          tooltip: '关闭',
+                          tooltip: tr('Close'),
                           icon: const Icon(Icons.close_rounded),
                           onPressed: () => Navigator.pop(ctx),
                         ),

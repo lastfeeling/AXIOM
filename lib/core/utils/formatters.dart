@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import '../l10n/app_i18n.dart';
+
 final _rng = Random.secure();
 
 String generateId([String prefix = '']) {
@@ -25,7 +27,7 @@ String formatSpeed(int bytesPerSec) => '${formatBytes(bytesPerSec)}/s';
 
 String formatLatency(int? ms) {
   if (ms == null) return '--';
-  if (ms < 0) return '超时';
+  if (ms < 0) return tr('Timeout');
   return '${ms}ms';
 }
 

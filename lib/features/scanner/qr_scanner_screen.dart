@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/l10n/app_i18n.dart';
+
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
 
@@ -47,7 +49,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       }
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('未在所选图片中识别到二维码')),
+      SnackBar(content: Text(tr('No QR code found in selected image'))),
     );
   }
 
@@ -57,17 +59,17 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
-        title: const Text('扫描节点 / 订阅二维码'),
+        title: Text(tr('Scan QR Code')),
         actions: [
           if (supported)
             IconButton(
-              tooltip: '从相册识图',
+              tooltip: tr('Pick from Gallery'),
               icon: const Icon(Icons.photo_library_outlined),
               onPressed: _pickFromGallery,
             ),
           if (supported)
             IconButton(
-              tooltip: '闪光灯',
+              tooltip: tr('Torch'),
               icon: const Icon(Icons.flash_on_rounded),
               onPressed: _controller.toggleTorch,
             ),
@@ -101,14 +103,16 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                     child: FilledButton.tonalIcon(
                       onPressed: _pickFromGallery,
                       icon: const Icon(Icons.image_search_rounded),
-                      label: const Text('从相册选择二维码图片'),
+                      label: Text(tr('Choose QR Image from Gallery')),
                     ),
                   ),
                 ),
               ],
             )
-          : const Center(
-              child: Text('当前桌面平台请直接使用剪贴板导入节点或订阅链接'),
+          : Center(
+              child: Text(
+                tr('Use clipboard import for nodes or subscriptions on desktop'),
+              ),
             ),
     );
   }

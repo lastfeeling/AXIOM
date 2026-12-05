@@ -137,7 +137,7 @@ class DesktopSheetTopBar extends StatelessWidget {
 }
 
 /// Compact architectural outline button (`32dp` height, `8dp` radius) used in
-/// Desktop top bars (`测速`, `+ 导入`, `全部更新`, `新建分组`, `配置预览`).
+/// Desktop top bars (Ping, + Import, Update All, New Group, Config Preview).
 class DesktopActionButton extends StatelessWidget {
   const DesktopActionButton({
     super.key,
@@ -208,7 +208,7 @@ class DesktopActionButton extends StatelessWidget {
   }
 }
 
-/// Crisp `32dp` icon-only desktop toolbar button (`刷新`, `导入`, etc.).
+/// Crisp `32dp` icon-only desktop toolbar button (Refresh, Import, etc.).
 class DesktopIconButton extends StatelessWidget {
   const DesktopIconButton({
     super.key,
@@ -248,8 +248,9 @@ class DesktopIconButton extends StatelessWidget {
   }
 }
 
-/// Recessed compact segmented switcher (`规则 | 海外 | 全局 | 直连`, `手动 | 自动 | 智能`,
-/// `默认 | 延迟 | 名称`, `系统 | TUN | 端口`) matching desktop-pro.css `.dk-seg`.
+/// Recessed compact segmented switcher (Rule | Abroad | Global | Direct,
+/// Manual | Auto | Smart, Default | Latency | Name, System | TUN | Port)
+/// matching desktop-pro.css `.dk-seg`.
 class DesktopSegmentBar<T> extends StatelessWidget {
   const DesktopSegmentBar({
     super.key,

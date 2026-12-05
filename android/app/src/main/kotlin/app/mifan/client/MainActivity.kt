@@ -492,7 +492,7 @@ class MainActivity : FlutterActivity() {
             if (resultCode == Activity.RESULT_OK && args != null) {
                 launchVpnService(args, res)
             } else {
-                res.success(mapOf("ok" to false, "message" to "用户取消了 Android VPN 授权"))
+                res.success(mapOf("ok" to false, "message" to "VPN permission denied"))
             }
             return
         }
@@ -578,7 +578,7 @@ class MainActivity : FlutterActivity() {
                             if (n <= 0) break
                             total += n
                             if (total > maxBytes) {
-                                throw IllegalStateException("配置文件超过 25 MB 限制")
+                                throw IllegalStateException("Profile exceeds 25 MB limit")
                             }
                             out.write(buf, 0, n)
                         }
@@ -596,7 +596,7 @@ class MainActivity : FlutterActivity() {
     private fun launchVpnService(args: Map<String, Any?>, result: MethodChannel.Result) {
         val configJson = args["configJson"] as? String
         if (configJson.isNullOrBlank()) {
-            result.success(mapOf("ok" to false, "message" to "配置内容为空"))
+            result.success(mapOf("ok" to false, "message" to "Empty configuration"))
             return
         }
 
@@ -620,7 +620,7 @@ class MainActivity : FlutterActivity() {
         result.success(
             mapOf(
                 "ok" to true,
-                "message" to "已提交 AXIOM VPN 启动请求"
+                "message" to "AXIOM VPN start requested"
             )
         )
     }

@@ -122,7 +122,20 @@ class DesktopBridge {
   bool hotkey_registered_ = false;
   std::wstring hotkey_label_;
   NOTIFYICONDATAW nid_{};
-  std::wstring last_tooltip_ = L"AXIOM \u00B7 \u672A\u8FDE\u63A5";
+  std::wstring last_tooltip_ = L"AXIOM \u00B7 Disconnected";
+  std::wstring label_status_connected_ = L"Status: Connected  ";
+  std::wstring label_status_connecting_ = L"Status: Connecting  ";
+  std::wstring label_status_disconnected_ = L"Status: Disconnected  ";
+  std::wstring label_local_prefix_ = L"Local:[mixed:";
+  std::wstring label_lan_prefix_ = L"  LAN:[mixed:";
+  std::wstring label_show_ = L"Show AXIOM";
+  std::wstring label_disconnect_ = L"Disconnect Proxy";
+  std::wstring label_connect_ = L"Connect Proxy";
+  std::wstring label_mode_system_proxy_ = L"Mode: System Proxy";
+  std::wstring label_mode_tun_ = L"Mode: TUN Adapter";
+  std::wstring label_mode_tun_admin_ = L"Mode: TUN Adapter (Admin)";
+  std::wstring label_mode_proxy_only_ = L"Mode: Local Port Only";
+  std::wstring label_quit_ = L"Disconnect & Quit";
 
   HICON app_big_icon_ = nullptr;
   HICON app_small_icon_ = nullptr;

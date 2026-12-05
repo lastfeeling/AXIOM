@@ -1,3 +1,5 @@
+import '../core/l10n/app_i18n.dart';
+
 enum RoutingPreset {
   bypassLanAndCn,
   gfwOnly,
@@ -5,17 +7,17 @@ enum RoutingPreset {
   directAll;
 
   String get displayName => switch (this) {
-        RoutingPreset.bypassLanAndCn => '规则分流（绕过局域网与大陆）',
-        RoutingPreset.gfwOnly => '仅代理海外常见域名',
-        RoutingPreset.globalProxy => '全局代理',
-        RoutingPreset.directAll => '全局直连',
+        RoutingPreset.bypassLanAndCn => tr('Rule Routing (Bypass LAN & Local)'),
+        RoutingPreset.gfwOnly => tr('Proxy Selected Global Domains Only'),
+        RoutingPreset.globalProxy => tr('Global Proxy'),
+        RoutingPreset.directAll => tr('Global Direct'),
       };
 
   String get shortName => switch (this) {
-        RoutingPreset.bypassLanAndCn => '规则分流',
-        RoutingPreset.gfwOnly => '仅海外',
-        RoutingPreset.globalProxy => '全局代理',
-        RoutingPreset.directAll => '全局直连',
+        RoutingPreset.bypassLanAndCn => tr('Rule'),
+        RoutingPreset.gfwOnly => tr('Selective'),
+        RoutingPreset.globalProxy => tr('Global'),
+        RoutingPreset.directAll => tr('Direct'),
       };
 
   static RoutingPreset fromString(String? value) {
@@ -31,8 +33,8 @@ enum DnsMode {
   fakeIp;
 
   String get displayName => switch (this) {
-        DnsMode.realIpSplit => 'Real-IP 防污染分流（默认）',
-        DnsMode.fakeIp => 'FakeIP 极速响应模式',
+        DnsMode.realIpSplit => tr('Real-IP Split DNS (Default)'),
+        DnsMode.fakeIp => tr('FakeIP Low-Latency Mode'),
       };
 
   static DnsMode fromString(String? value) {
@@ -53,14 +55,14 @@ enum RuleMatchType {
   geoIp;
 
   String get displayName => switch (this) {
-        RuleMatchType.domainSuffix => '域名后缀',
-        RuleMatchType.domainKeyword => '域名关键字',
-        RuleMatchType.domainFull => '完整域名',
-        RuleMatchType.domainRegex => '域名正则',
+        RuleMatchType.domainSuffix => tr('Domain Suffix'),
+        RuleMatchType.domainKeyword => tr('Domain Keyword'),
+        RuleMatchType.domainFull => tr('Exact Domain'),
+        RuleMatchType.domainRegex => tr('Domain Regex'),
         RuleMatchType.ipCidr => 'IP / CIDR',
-        RuleMatchType.port => '目标端口',
-        RuleMatchType.packageName => '应用包名',
-        RuleMatchType.processName => '进程名',
+        RuleMatchType.port => tr('Destination Port'),
+        RuleMatchType.packageName => tr('Package Name'),
+        RuleMatchType.processName => tr('Process Name'),
         RuleMatchType.geoSite => 'GeoSite',
         RuleMatchType.geoIp => 'GeoIP',
       };
@@ -80,10 +82,10 @@ enum RuleActionType {
   specificNode;
 
   String get displayName => switch (this) {
-        RuleActionType.proxy => '代理',
-        RuleActionType.direct => '直连',
-        RuleActionType.reject => '拦截',
-        RuleActionType.specificNode => '指定节点',
+        RuleActionType.proxy => tr('Proxy'),
+        RuleActionType.direct => tr('Direct'),
+        RuleActionType.reject => tr('Block'),
+        RuleActionType.specificNode => tr('Target Node'),
       };
 
   static RuleActionType fromString(String? value) {
@@ -94,7 +96,7 @@ enum RuleActionType {
   }
 }
 
-/// Visual & logical grouping for the 32 ultra-granular built-in routing categories.
+/// Visual & logical grouping for the 32 granular built-in routing categories.
 enum RuleCategoryGroup {
   securityAndNetwork,
   ai,
@@ -106,14 +108,14 @@ enum RuleCategoryGroup {
   financeAndDomestic;
 
   String get title => switch (this) {
-        RuleCategoryGroup.securityAndNetwork => '安全与保护',
-        RuleCategoryGroup.ai => 'AI 大模型',
-        RuleCategoryGroup.socialAndMessaging => '社媒与通讯',
-        RuleCategoryGroup.streamingAndAcg => '影音与流媒体',
-        RuleCategoryGroup.devAndScholar => '开发与学术',
-        RuleCategoryGroup.appleAndMicrosoft => 'Apple 与 Microsoft',
-        RuleCategoryGroup.gaming => '游戏平台',
-        RuleCategoryGroup.financeAndDomestic => '金融与国内服务',
+        RuleCategoryGroup.securityAndNetwork => tr('Security & Protection'),
+        RuleCategoryGroup.ai => tr('AI & Foundation Models'),
+        RuleCategoryGroup.socialAndMessaging => tr('Social & Messaging'),
+        RuleCategoryGroup.streamingAndAcg => tr('Streaming & Media'),
+        RuleCategoryGroup.devAndScholar => tr('Developer & Research'),
+        RuleCategoryGroup.appleAndMicrosoft => tr('Apple & Microsoft'),
+        RuleCategoryGroup.gaming => tr('Gaming Platforms'),
+        RuleCategoryGroup.financeAndDomestic => tr('Finance & Regional'),
       };
 
   List<BuiltInRuleCategory> get categories => BuiltInRuleCategory.values
@@ -221,73 +223,105 @@ enum BuiltInRuleCategory {
       };
 
   String get title => switch (this) {
-        BuiltInRuleCategory.adBlock => '广告拦截',
-        BuiltInRuleCategory.privateLan => '局域网直连',
-        BuiltInRuleCategory.btPtDirect => 'BT / PT 下载',
+        BuiltInRuleCategory.adBlock => tr('Ad & Tracker Block'),
+        BuiltInRuleCategory.privateLan => tr('Private LAN'),
+        BuiltInRuleCategory.btPtDirect => tr('BitTorrent Direct'),
         BuiltInRuleCategory.openai => 'OpenAI',
         BuiltInRuleCategory.anthropic => 'Claude',
         BuiltInRuleCategory.gemini => 'Gemini',
         BuiltInRuleCategory.xaiPerplexityCursor => 'Grok / Cursor',
-        BuiltInRuleCategory.aiServices => 'AI 大模型服务',
+        BuiltInRuleCategory.aiServices => tr('AI Services'),
         BuiltInRuleCategory.telegram => 'Telegram',
         BuiltInRuleCategory.discord => 'Discord',
         BuiltInRuleCategory.twitterSocial => 'X / Reddit',
         BuiltInRuleCategory.metaSocial => 'Meta / WhatsApp',
-        BuiltInRuleCategory.lineAndOtherSocial => 'LINE / 社媒',
+        BuiltInRuleCategory.lineAndOtherSocial => tr('LINE / Social'),
         BuiltInRuleCategory.youtube => 'YouTube',
         BuiltInRuleCategory.netflix => 'Netflix',
         BuiltInRuleCategory.disneyAndHbo => 'Disney+ / HBO',
         BuiltInRuleCategory.spotifyAndTwitch => 'Spotify / Twitch',
         BuiltInRuleCategory.tiktok => 'TikTok',
-        BuiltInRuleCategory.acgAndBahamut => 'Pixiv / 巴哈姆特',
-        BuiltInRuleCategory.githubDev => 'GitHub / 开发',
-        BuiltInRuleCategory.googleCn => 'Google 国内',
+        BuiltInRuleCategory.acgAndBahamut => tr('Pixiv / Anime'),
+        BuiltInRuleCategory.githubDev => tr('GitHub / Dev'),
+        BuiltInRuleCategory.googleCn => tr('Google Regional CDN'),
         BuiltInRuleCategory.google => 'Google',
-        BuiltInRuleCategory.cloudflareAndScholar => 'Cloudflare / 学术',
-        BuiltInRuleCategory.appleCn => 'Apple 国内',
+        BuiltInRuleCategory.cloudflareAndScholar => tr('Cloudflare / Scholar'),
+        BuiltInRuleCategory.appleCn => tr('Apple Regional CDN'),
         BuiltInRuleCategory.appleGlobal => 'Apple',
-        BuiltInRuleCategory.microsoftCn => 'Microsoft 国内',
+        BuiltInRuleCategory.microsoftCn => tr('Microsoft Regional CDN'),
         BuiltInRuleCategory.microsoftGlobal => 'Microsoft',
-        BuiltInRuleCategory.gameDownloads => '游戏下载 CDN',
-        BuiltInRuleCategory.steamAndGames => 'Steam / 游戏',
-        BuiltInRuleCategory.financeAndCrypto => 'PayPal / 金融',
-        BuiltInRuleCategory.amazonAndSpeedtest => 'Amazon / 测速',
-        BuiltInRuleCategory.domesticMedia => '国内影音与大厂',
+        BuiltInRuleCategory.gameDownloads => tr('Game Download CDN'),
+        BuiltInRuleCategory.steamAndGames => tr('Steam / Gaming'),
+        BuiltInRuleCategory.financeAndCrypto => tr('PayPal / Finance'),
+        BuiltInRuleCategory.amazonAndSpeedtest => tr('Amazon / Speedtest'),
+        BuiltInRuleCategory.domesticMedia => tr('Regional Direct Services'),
       };
 
   String get subtitle => switch (this) {
-        BuiltInRuleCategory.adBlock => '屏蔽网页/App 广告、统计埋点与恶意追踪域名',
-        BuiltInRuleCategory.privateLan => '内网主机名、路由器管理页、mDNS 与保留 IP 段',
-        BuiltInRuleCategory.btPtDirect => 'BitTorrent 协议与 PT/公网 Tracker 强制直连，防耗流量与封号',
-        BuiltInRuleCategory.openai => 'chatgpt.com / openai.com / API（支持单独绑干净落地）',
-        BuiltInRuleCategory.anthropic => 'claude.ai / anthropic.com（防风控可绑专属节点）',
-        BuiltInRuleCategory.gemini => 'gemini.google.com / aistudio / Vertex AI',
-        BuiltInRuleCategory.xaiPerplexityCursor => 'x.ai / Grok / Perplexity / Cursor AI IDE',
-        BuiltInRuleCategory.aiServices => 'Apple Intelligence / Poe / Midjourney / HuggingFace 等',
-        BuiltInRuleCategory.telegram => 'Telegram 全量域名、官方 IPv4/IPv6 CIDR 与安卓客户端包名',
-        BuiltInRuleCategory.discord => 'Discord 文本、图片 CDN 与语音频道',
-        BuiltInRuleCategory.twitterSocial => 'X (Twitter) 全量域名与 IP 段、Reddit 社区',
-        BuiltInRuleCategory.metaSocial => 'Meta 系社交与通讯全量域名及 IP 段',
-        BuiltInRuleCategory.lineAndOtherSocial => 'LINE / Threads / Tumblr / Pinterest 等国际社媒',
-        BuiltInRuleCategory.youtube => 'YouTube 视频流、Shorts 与 YouTube Music',
-        BuiltInRuleCategory.netflix => 'Netflix 域名与官方 IP 段（可单独绑解锁节点）',
-        BuiltInRuleCategory.disneyAndHbo => 'Disney+ / Max (HBO) / Amazon Prime Video',
-        BuiltInRuleCategory.spotifyAndTwitch => 'Spotify 音乐流媒体与 Twitch 直播',
-        BuiltInRuleCategory.tiktok => 'TikTok 全球节点分流（可绑特定地区落地节点）',
-        BuiltInRuleCategory.acgAndBahamut => '巴哈姆特动画疯（可绑台湾节点）、Pixiv、Niconico',
-        BuiltInRuleCategory.githubDev => 'GitHub / GitLab / Docker Hub / JetBrains / 开发文档',
-        BuiltInRuleCategory.googleCn => 'Google 字体、Chrome 更新、国内可直连 CDN（优先匹配）',
-        BuiltInRuleCategory.google => 'Google 搜索、Gmail、Drive、Play 商店及官方 IP 段',
-        BuiltInRuleCategory.cloudflareAndScholar => 'Cloudflare 节点与 Google Scholar / IEEE / arXiv 等学术库',
-        BuiltInRuleCategory.appleCn => '国内 App Store、系统更新、iCloud 云上贵州与 CDN',
-        BuiltInRuleCategory.appleGlobal => 'Apple 国际商店、iCloud 国际版与 Apple TV+',
-        BuiltInRuleCategory.microsoftCn => 'Windows Update、国内商店与 Office 国内 CDN',
-        BuiltInRuleCategory.microsoftGlobal => 'Bing / Copilot / OneDrive / Microsoft 国际服务',
-        BuiltInRuleCategory.gameDownloads => 'Steam / Epic / 战网 / 育碧等游戏下载 CDN 走直连省流量',
-        BuiltInRuleCategory.steamAndGames => 'Steam 社区商店、Epic、PSN、Nintendo、Xbox、EA、暴雪、Riot',
-        BuiltInRuleCategory.financeAndCrypto => 'PayPal / Stripe / Wise / Binance / OKX 等风控敏感金融服务',
-        BuiltInRuleCategory.amazonAndSpeedtest => 'Amazon 跨境购物与 Ookla Speedtest 测速',
-        BuiltInRuleCategory.domesticMedia => 'B站、抖音、爱奇艺、优酷、腾讯、阿里、网易、字节与国内学术直连',
+        BuiltInRuleCategory.adBlock =>
+          tr('Blocks web/app advertising, telemetry trackers, and malicious domains'),
+        BuiltInRuleCategory.privateLan =>
+          tr('Local hostnames, router gateways, mDNS, and RFC1918 private ranges'),
+        BuiltInRuleCategory.btPtDirect =>
+          tr('Routes BitTorrent and public/private tracker traffic directly'),
+        BuiltInRuleCategory.openai =>
+          tr('chatgpt.com / openai.com / API endpoints (supports dedicated exit node)'),
+        BuiltInRuleCategory.anthropic =>
+          tr('claude.ai / anthropic.com API and web endpoints'),
+        BuiltInRuleCategory.gemini =>
+          tr('gemini.google.com / Google AI Studio / Vertex AI'),
+        BuiltInRuleCategory.xaiPerplexityCursor =>
+          tr('x.ai / Grok / Perplexity / Cursor AI IDE'),
+        BuiltInRuleCategory.aiServices =>
+          tr('Apple Intelligence / Poe / Midjourney / HuggingFace'),
+        BuiltInRuleCategory.telegram =>
+          tr('Telegram domains, official IPv4/IPv6 CIDRs, and client packages'),
+        BuiltInRuleCategory.discord =>
+          tr('Discord messaging, media CDN, and voice gateways'),
+        BuiltInRuleCategory.twitterSocial =>
+          tr('X (Twitter) domains, IP ranges, and Reddit'),
+        BuiltInRuleCategory.metaSocial =>
+          tr('Instagram, Facebook, Messenger, and WhatsApp endpoints'),
+        BuiltInRuleCategory.lineAndOtherSocial =>
+          tr('LINE, Threads, Tumblr, Pinterest, and global social platforms'),
+        BuiltInRuleCategory.youtube =>
+          tr('YouTube video streams, Shorts, and YouTube Music'),
+        BuiltInRuleCategory.netflix =>
+          tr('Netflix domains and official ASN ranges'),
+        BuiltInRuleCategory.disneyAndHbo =>
+          tr('Disney+, Max (HBO), and Amazon Prime Video'),
+        BuiltInRuleCategory.spotifyAndTwitch =>
+          tr('Spotify audio streaming and Twitch live video'),
+        BuiltInRuleCategory.tiktok =>
+          tr('TikTok global routing with optional dedicated exit binding'),
+        BuiltInRuleCategory.acgAndBahamut =>
+          tr('Pixiv, Bahamut, and Niconico media endpoints'),
+        BuiltInRuleCategory.githubDev =>
+          tr('GitHub, GitLab, Docker Hub, JetBrains, and developer registries'),
+        BuiltInRuleCategory.googleCn =>
+          tr('Regional Google Fonts, Chrome update, and local CDN endpoints'),
+        BuiltInRuleCategory.google =>
+          tr('Google Search, Gmail, Drive, Play Store, and official IP blocks'),
+        BuiltInRuleCategory.cloudflareAndScholar =>
+          tr('Cloudflare edge and Google Scholar, IEEE, and arXiv repositories'),
+        BuiltInRuleCategory.appleCn =>
+          tr('Regional App Store, OS software updates, and local iCloud CDN'),
+        BuiltInRuleCategory.appleGlobal =>
+          tr('Global Apple Store, iCloud services, and Apple TV+'),
+        BuiltInRuleCategory.microsoftCn =>
+          tr('Windows Update and regional Office CDN endpoints'),
+        BuiltInRuleCategory.microsoftGlobal =>
+          tr('Bing, Copilot, OneDrive, and global Microsoft cloud services'),
+        BuiltInRuleCategory.gameDownloads =>
+          tr('High-volume Steam, Epic, Battle.net, and Ubisoft download CDNs'),
+        BuiltInRuleCategory.steamAndGames =>
+          tr('Steam Store/Community, Epic, PSN, Nintendo, Xbox, EA, and Riot'),
+        BuiltInRuleCategory.financeAndCrypto =>
+          tr('PayPal, Stripe, Wise, Binance, OKX, and financial endpoints'),
+        BuiltInRuleCategory.amazonAndSpeedtest =>
+          tr('Amazon global e-commerce and Ookla Speedtest servers'),
+        BuiltInRuleCategory.domesticMedia =>
+          tr('Regional video, cloud platforms, and academic direct routes'),
       };
 
   /// Binary `.srs` rule-set tags (matching [RulesetManager] keys) bound to this category.
@@ -674,11 +708,11 @@ class CustomRouteRule {
 
     RuleActionType parseAction(String? raw) {
       final up = (raw ?? '').trim().toUpperCase();
-      if (up == 'DIRECT' || up == '直连') return RuleActionType.direct;
-      if (up == 'REJECT' || up == 'BLOCK' || up == 'DROP' || up == '拦截') {
+      if (up == 'DIRECT') return RuleActionType.direct;
+      if (up == 'REJECT' || up == 'BLOCK' || up == 'DROP') {
         return RuleActionType.reject;
       }
-      if (up == 'PROXY' || up == '代理') return RuleActionType.proxy;
+      if (up == 'PROXY') return RuleActionType.proxy;
       return defaultAction;
     }
 
@@ -757,9 +791,9 @@ enum PerAppProxyMode {
   bypassSelected;
 
   String get displayName => switch (this) {
-        PerAppProxyMode.off => '关闭（接管全部应用）',
-        PerAppProxyMode.allowSelected => '白名单（仅代理选中应用）',
-        PerAppProxyMode.bypassSelected => '黑名单（绕过选中应用）',
+        PerAppProxyMode.off => tr('Off (Route All Apps)'),
+        PerAppProxyMode.allowSelected => tr('Allowlist (Selected Apps Only)'),
+        PerAppProxyMode.bypassSelected => tr('Bypass (Exclude Selected Apps)'),
       };
 
   static PerAppProxyMode fromString(String? value) {
@@ -826,8 +860,8 @@ class RoutingAndDnsConfig {
 
   final RoutingPreset preset;
 
-  /// User override for `漏网之鱼` (`route.final` unmatched fallback).
-  /// When `null`, follows [preset] default (`规则` -> proxy, `海外` -> direct).
+  /// User override for `route.final` unmatched fallback action.
+  /// When `null`, follows [preset] default (`bypassLanAndCn` -> proxy, `gfwOnly` -> direct).
   final RuleActionType? finalActionOverride;
   final String? finalTargetNodeId;
 
@@ -846,7 +880,7 @@ class RoutingAndDnsConfig {
   final bool ipv6Enabled;
   final bool sniffEnabled;
 
-  /// Effective fallback action for unmatched traffic (`漏网之鱼`).
+  /// Effective fallback action for unmatched traffic (`route.final`).
   RuleActionType get effectiveFinalAction {
     if (preset == RoutingPreset.globalProxy) return RuleActionType.proxy;
     if (preset == RoutingPreset.directAll) return RuleActionType.direct;

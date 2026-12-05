@@ -1,3 +1,5 @@
+import '../l10n/app_i18n.dart';
+
 /// Parses one-click subscription import deep links (`clash://`, `clashmeta://`,
 /// `sing-box://`, `axiom://`) and strips sensitive URL query/path tokens from error logs.
 class ParsedSubscriptionDeepLink {
@@ -89,7 +91,7 @@ class SubscriptionDeepLinkParser {
       (m) {
         final matched = m.group(0)!;
         final u = Uri.tryParse(matched);
-        if (u == null || u.host.isEmpty) return '[已脱敏链接]';
+        if (u == null || u.host.isEmpty) return tr('[Redacted URL]');
         return '${u.scheme}://${u.host}/***';
       },
     );

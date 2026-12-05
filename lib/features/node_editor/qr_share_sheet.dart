@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/uri_parser.dart';
 import '../../models/proxy_node.dart';
 
@@ -70,11 +71,13 @@ class QrShareSheet extends StatelessWidget {
                   Clipboard.setData(ClipboardData(text: shareUri));
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制分享链接到剪贴板')),
+                    SnackBar(
+                      content: Text(tr('Copied share URI to clipboard')),
+                    ),
                   );
                 },
                 icon: const Icon(Icons.copy_rounded),
-                label: const Text('复制分享链接'),
+                label: Text(tr('Copy Share URI')),
               ),
             ),
           ],

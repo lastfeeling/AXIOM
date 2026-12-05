@@ -19,7 +19,7 @@ class NodeRenamePreviewItem {
 /// emoji stripping, source prefixing, and duplicate auto-numbering engine.
 class NodeRenameEngine {
   static final RegExp _infoNodeRegex = RegExp(
-    r'(剩余流量|套餐到期|到期时间|距离下次重置|流量重置|过期时间|官网|备用网址|防失联|使用说明|群组|频道|客服|套餐剩余|expire|traffic\s*reset)',
+    r'(remaining\s*traffic|traffic\s*left|available\s*traffic|data\s*left|plan\s*expir|expir(?:e|y|ation)|valid\s*until|next\s*reset|traffic\s*reset|reset\s*in|official\s*(?:site|website|channel)|backup\s*url|support\s*group|customer\s*service|update\s*subscription)',
     caseSensitive: false,
   );
 

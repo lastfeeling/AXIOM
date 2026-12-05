@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/profile_structure_parser.dart';
 import '../../core/storage/ruleset_manager.dart';
 import '../../core/utils/formatters.dart';
@@ -66,9 +67,14 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final hPad = isWide ? 24.0 : 16.0;
 
+    final installedCount =
+        rulesetStatus?.installedCount ?? RulesetManager.allRuleSetTags.length;
     final rulesetTrailing = rsProgress != null
         ? '${rsProgress.completed}/${rsProgress.total}'
-        : '${rulesetStatus?.installedCount ?? RulesetManager.allRuleSetTags.length} 份';
+        : trArgs('{count} sets', {'count': installedCount});
+    final processRuleCount = routing.customRules
+        .where((r) => r.matchType == RuleMatchType.processName)
+        .length;
 
     final bodyList = Center(
       child: ConstrainedBox(
@@ -83,12 +89,16 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   icon: Platform.isAndroid
                       ? Icons.apps_rounded
                       : Icons.terminal_rounded,
-                  title: Platform.isAndroid ? '分应用代理' : '按进程分流',
+                  title: Platform.isAndroid
+                      ? tr('Per-App Proxy')
+                      : tr('Process Routing'),
                   trailingValue: Platform.isAndroid
                       ? (routing.perAppConfig.mode == PerAppProxyMode.off
-                          ? '全部应用'
-                          : '已选 ${routing.perAppConfig.packages.length} 个')
-                      : '${routing.customRules.where((r) => r.matchType == RuleMatchType.processName).length} 条',
+                          ? tr('All Apps')
+                          : trArgs('{count} selected', {
+                              'count': routing.perAppConfig.packages.length,
+                            }))
+                      : trArgs('{count} rules', {'count': processRuleCount}),
                   onTap: () {
                     if (Platform.isAndroid) {
                       pushPage(const PerAppProxyScreen());
@@ -99,8 +109,10 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 ),
                 SettingsNavRow(
                   icon: Icons.link_rounded,
-                  title: '链式代理',
-                  trailingValue: chainCount > 0 ? '$chainCount 条' : null,
+                  title: tr('Chain Proxy'),
+                  trailingValue: chainCount > 0
+                      ? trArgs('{count} chains', {'count': chainCount})
+                      : null,
                   onTap: () => pushPage(
                     ChainProxyScreen(
                       initialGroupId: group.id,
@@ -110,13 +122,15 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 ),
                 SettingsNavRow(
                   icon: Icons.tune_rounded,
-                  title: '自定义规则',
-                  trailingValue: customTotal > 0 ? '$customTotal 条' : null,
+                  title: tr('Custom Rules'),
+                  trailingValue: customTotal > 0
+                      ? trArgs('{count} rules', {'count': customTotal})
+                      : null,
                   onTap: () => pushPage(const CustomRulesScreen()),
                 ),
                 SettingsNavRow(
                   icon: Icons.dns_outlined,
-                  title: 'DNS 与嗅探',
+                  title: tr('DNS & Sniffing'),
                   trailingValue: routing.dnsMode == DnsMode.fakeIp
                       ? 'FakeIP'
                       : 'Real-IP',
@@ -124,7 +138,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 ),
                 SettingsNavRow(
                   icon: Icons.folder_zip_outlined,
-                  title: '规则库',
+                  title: tr('Rule Sets'),
                   trailingValue: rulesetTrailing,
                   trailingWidget: rsProgress != null
                       ? const SizedBox(
@@ -151,12 +165,12 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: isWide ? null : AppBar(title: const Text('分流')),
+      appBar: isWide ? null : AppBar(title: Text(tr('Routing'))),
       body: isWide
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const DesktopSheetTopBar(title: '分流'),
+                DesktopSheetTopBar(title: tr('Routing')),
                 Expanded(child: bodyList),
               ],
             )
@@ -193,7 +207,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       Padding(
         padding: const EdgeInsets.only(left: 14, bottom: 7),
         child: Text(
-          '配置规则 (${structure.rules.length})',
+          trArgs('Profile Rules ({count})', {'count': structure.rules.length}),
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
@@ -202,7 +216,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         ),
       ),
       CompactSearchField(
-        hintText: '搜索规则',
+        hintText: tr('Search rules'),
         value: _ruleSearchQuery,
         onChanged: (v) => setState(() => _ruleSearchQuery = v),
         onClear: () => setState(() => _ruleSearchQuery = ''),
@@ -214,7 +228,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           scrollDirection: Axis.horizontal,
           children: [
             CompactFilterPill(
-              label: '全部 (${structure.rules.length})',
+              label: '${tr('All')} (${structure.rules.length})',
               selected: _ruleTargetFilter == 'ALL',
               onTap: () => setState(() => _ruleTargetFilter = 'ALL'),
             ),
@@ -239,7 +253,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
             padding: const EdgeInsets.symmetric(vertical: 28),
             child: Center(
               child: Text(
-                '无匹配规则',
+                tr('No matching rules'),
                 style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
               ),
             ),
@@ -296,13 +310,16 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final filteredPolicies = builtIns.where(matches).toList();
     final showFinalFallback = routing.preset == RoutingPreset.bypassLanAndCn ||
         routing.preset == RoutingPreset.gfwOnly;
+    final finalTitleLower = tr('Final Fallback').toLowerCase();
+    final unmatchedLower = tr('Unmatched Traffic').toLowerCase();
     final finalMatchesFilter = showFinalFallback &&
         (_builtInActionFilter == null ||
             routing.effectiveFinalAction == _builtInActionFilter) &&
         (q.isEmpty ||
-            '漏网之鱼'.contains(q) ||
-            '兜底'.contains(q) ||
+            finalTitleLower.contains(q) ||
+            unmatchedLower.contains(q) ||
             'final'.contains(q) ||
+            'fallback'.contains(q) ||
             'match'.contains(q));
 
     return [
@@ -313,7 +330,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           children: [
             Expanded(
               child: Text(
-                '内置规则',
+                tr('Built-in Rules'),
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -327,7 +344,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Text(
-                  '重置',
+                  tr('Reset'),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
@@ -340,7 +357,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
         ),
       ),
       CompactSearchField(
-        hintText: '搜索规则',
+        hintText: tr('Search rules'),
         value: _builtInSearchQuery,
         onChanged: (v) => setState(() => _builtInSearchQuery = v),
         onClear: () => setState(() => _builtInSearchQuery = ''),
@@ -352,7 +369,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           scrollDirection: Axis.horizontal,
           children: [
             CompactFilterPill(
-              label: '全部',
+              label: tr('All'),
               selected: _builtInActionFilter == null,
               onTap: () => setState(() => _builtInActionFilter = null),
             ),
@@ -382,7 +399,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
               padding: const EdgeInsets.symmetric(vertical: 28),
               child: Center(
                 child: Text(
-                  '无匹配规则',
+                  tr('No matching rules'),
                   style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
                 ),
               ),
@@ -480,7 +497,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
-                      '漏网之鱼',
+                      tr('Final Fallback'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -559,9 +576,9 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '漏网之鱼',
-                    style: TextStyle(
+                  Text(
+                    tr('Unmatched Traffic'),
+                    style: const TextStyle(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -588,11 +605,11 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                             ? filterGroupId
                             : null,
                         isExpanded: true,
-                        decoration: const InputDecoration(labelText: '分组'),
+                        decoration: InputDecoration(labelText: tr('Group')),
                         items: [
-                          const DropdownMenuItem<String?>(
+                          DropdownMenuItem<String?>(
                             value: null,
-                            child: Text('全部分组'),
+                            child: Text(tr('All Groups')),
                           ),
                           for (final g in groups)
                             DropdownMenuItem<String?>(
@@ -611,13 +628,13 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                       key: ValueKey((filterGroupId, validValue)),
                       initialValue: validValue,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '目标节点'),
+                      decoration: InputDecoration(labelText: tr('Target Node')),
                       items: [
                         for (final n in groupNodes)
                           DropdownMenuItem(
                             value: n.id,
                             child: Text(
-                              '${n.isChained ? '[链式] ' : ''}${n.name}',
+                              '${n.isChained ? '[${tr('Chain')}] ' : ''}${n.name}',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -646,7 +663,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                               );
                               Navigator.pop(ctx);
                             },
-                      child: const Text('应用'),
+                      child: Text(tr('Apply')),
                     ),
                   ),
                 ],
@@ -665,16 +682,18 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('重置内置规则'),
-        content: const Text('将内置分流规则恢复为默认设置。'),
+        title: Text(tr('Reset Built-in Rules')),
+        content: Text(
+          tr('Restore all built-in routing rules to their default settings.'),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('重置'),
+            child: Text(tr('Reset')),
           ),
         ],
       ),
@@ -776,11 +795,11 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                             ? filterGroupId
                             : null,
                         isExpanded: true,
-                        decoration: const InputDecoration(labelText: '分组'),
+                        decoration: InputDecoration(labelText: tr('Group')),
                         items: [
-                          const DropdownMenuItem<String?>(
+                          DropdownMenuItem<String?>(
                             value: null,
-                            child: Text('全部分组'),
+                            child: Text(tr('All Groups')),
                           ),
                           for (final g in groups)
                             DropdownMenuItem<String?>(
@@ -799,13 +818,13 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                       key: ValueKey((filterGroupId, validValue)),
                       initialValue: validValue,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '目标节点'),
+                      decoration: InputDecoration(labelText: tr('Target Node')),
                       items: [
                         for (final n in groupNodes)
                           DropdownMenuItem(
                             value: n.id,
                             child: Text(
-                              '${n.isChained ? '[链式] ' : ''}${n.name}',
+                              '${n.isChained ? '[${tr('Chain')}] ' : ''}${n.name}',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -833,7 +852,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                               );
                               Navigator.pop(ctx);
                             },
-                      child: const Text('应用'),
+                      child: Text(tr('Apply')),
                     ),
                   ),
                 ],
@@ -849,7 +868,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    const presets = <(String, String)>[
+    final presets = <(String, String)>[
       ('Telegram.exe', 'Telegram'),
       ('Discord.exe', 'Discord'),
       ('chrome.exe', 'Chrome'),
@@ -859,7 +878,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       ('steam.exe', 'Steam'),
       ('git.exe', 'Git'),
       ('qbittorrent.exe', 'qBittorrent'),
-      ('Thunder.exe', '迅雷'),
+      ('Thunder.exe', tr('Thunder')),
       ('python.exe', 'Python'),
     ];
     final customCtrl = TextEditingController();
@@ -869,7 +888,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('按进程分流'),
+          title: Text(tr('Process Routing')),
           content: SizedBox(
             width: 440,
             child: Column(
@@ -880,18 +899,18 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   width: double.infinity,
                   child: SegmentedButton<RuleActionType>(
                     showSelectedIcon: false,
-                    segments: const [
+                    segments: [
                       ButtonSegment(
                         value: RuleActionType.proxy,
-                        label: Text('代理'),
+                        label: Text(tr('Proxy')),
                       ),
                       ButtonSegment(
                         value: RuleActionType.direct,
-                        label: Text('直连'),
+                        label: Text(tr('Direct')),
                       ),
                       ButtonSegment(
                         value: RuleActionType.reject,
-                        label: Text('拦截'),
+                        label: Text(tr('Block')),
                       ),
                     ],
                     selected: {action},
@@ -931,8 +950,8 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: customCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '进程名',
+                  decoration: InputDecoration(
+                    labelText: tr('Process Name'),
                     hintText: 'qbittorrent.exe',
                   ),
                 ),
@@ -942,7 +961,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () async {
@@ -962,7 +981,7 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                     );
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('添加'),
+              child: Text(tr('Add')),
             ),
           ],
         ),
@@ -988,15 +1007,15 @@ class CustomRulesScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('自定义规则'),
+        title: Text(tr('Custom Rules')),
         actions: [
           IconButton(
-            tooltip: '批量粘贴',
+            tooltip: tr('Batch Paste'),
             icon: const Icon(Icons.playlist_add_rounded),
             onPressed: () => _showBatchImportRulesDialog(context, ref),
           ),
           IconButton(
-            tooltip: '添加规则',
+            tooltip: tr('Add Rule'),
             icon: const Icon(Icons.add_rounded),
             onPressed: () => _showAddRuleDialog(context, ref),
           ),
@@ -1013,7 +1032,7 @@ class CustomRulesScreen extends ConsumerWidget {
                   children: [
                     SettingsSwitchRow(
                       icon: Icons.layers_outlined,
-                      title: '叠加到完整配置',
+                      title: tr('Apply to Full Profile'),
                       value: routing.applyCustomRulesToFullProfile,
                       onChanged: (v) => notifier.updateRouting(
                         routing.copyWith(applyCustomRulesToFullProfile: v),
@@ -1024,7 +1043,7 @@ class CustomRulesScreen extends ConsumerWidget {
                 const SizedBox(height: 18),
               ],
               SettingsSection(
-                title: '规则',
+                title: tr('Rules'),
                 children: [
                   for (int i = 0; i < routing.customRules.length; i++)
                     _CustomRuleRow(
@@ -1066,7 +1085,7 @@ class CustomRulesScreen extends ConsumerWidget {
                     ),
                   SettingsNavRow(
                     icon: Icons.add_rounded,
-                    title: '添加规则',
+                    title: tr('Add Rule'),
                     showChevron: false,
                     onTap: () => _showAddRuleDialog(context, ref),
                   ),
@@ -1074,7 +1093,7 @@ class CustomRulesScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: '远程规则集',
+                title: tr('Remote Rule Sets'),
                 children: [
                   for (int i = 0; i < routing.customRemoteRuleSets.length; i++)
                     _RemoteRuleSetRow(
@@ -1102,7 +1121,7 @@ class CustomRulesScreen extends ConsumerWidget {
                     ),
                   SettingsNavRow(
                     icon: Icons.add_link_rounded,
-                    title: '添加远程规则集',
+                    title: tr('Add Remote Rule Set'),
                     showChevron: false,
                     onTap: () => _showAddRemoteRuleSetDialog(context, ref),
                   ),
@@ -1127,7 +1146,7 @@ class CustomRulesScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('添加规则'),
+          title: Text(tr('Add Rule')),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -1136,7 +1155,7 @@ class CustomRulesScreen extends ConsumerWidget {
                 children: [
                   DropdownButtonFormField<RuleMatchType>(
                     initialValue: matchType,
-                    decoration: const InputDecoration(labelText: '类型'),
+                    decoration: InputDecoration(labelText: tr('Type')),
                     items: [
                       for (final t in RuleMatchType.values)
                         if (Platform.isAndroid
@@ -1152,14 +1171,14 @@ class CustomRulesScreen extends ConsumerWidget {
                   TextField(
                     controller: valCtrl,
                     decoration: InputDecoration(
-                      labelText: '匹配值',
+                      labelText: tr('Match Value'),
                       hintText: switch (matchType) {
                         RuleMatchType.domainSuffix => 'openai.com',
                         RuleMatchType.domainKeyword => 'github',
                         RuleMatchType.domainFull => 'api.example.com',
                         RuleMatchType.domainRegex => r'^ad\..*\.com$',
                         RuleMatchType.ipCidr => '1.1.1.0/24',
-                        RuleMatchType.port => '443 或 8000:8080',
+                        RuleMatchType.port => tr('443 or 8000:8080'),
                         RuleMatchType.packageName => 'org.telegram.messenger',
                         RuleMatchType.processName => 'chrome.exe',
                         RuleMatchType.geoSite => 'geosite-openai',
@@ -1170,7 +1189,7 @@ class CustomRulesScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<RuleActionType>(
                     initialValue: action,
-                    decoration: const InputDecoration(labelText: '动作'),
+                    decoration: InputDecoration(labelText: tr('Action')),
                     items: [
                       for (final a in RuleActionType.values)
                         DropdownMenuItem(value: a, child: Text(a.displayName)),
@@ -1184,7 +1203,7 @@ class CustomRulesScreen extends ConsumerWidget {
                     DropdownButtonFormField<String>(
                       initialValue: targetNodeId,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '目标节点'),
+                      decoration: InputDecoration(labelText: tr('Target Node')),
                       items: [
                         for (final n in ui.data.nodes)
                           DropdownMenuItem(
@@ -1198,7 +1217,7 @@ class CustomRulesScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   TextField(
                     controller: remarkCtrl,
-                    decoration: const InputDecoration(labelText: '备注'),
+                    decoration: InputDecoration(labelText: tr('Remark')),
                   ),
                 ],
               ),
@@ -1207,14 +1226,14 @@ class CustomRulesScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: action == RuleActionType.specificNode &&
                       targetNodeId == null
                   ? null
                   : () => Navigator.pop(ctx, true),
-              child: const Text('添加'),
+              child: Text(tr('Add')),
             ),
           ],
         ),
@@ -1248,7 +1267,7 @@ class CustomRulesScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('批量粘贴'),
+          title: Text(tr('Batch Paste')),
           content: SizedBox(
             width: 480,
             child: Column(
@@ -1259,18 +1278,18 @@ class CustomRulesScreen extends ConsumerWidget {
                   width: double.infinity,
                   child: SegmentedButton<RuleActionType>(
                     showSelectedIcon: false,
-                    segments: const [
+                    segments: [
                       ButtonSegment(
                         value: RuleActionType.proxy,
-                        label: Text('代理'),
+                        label: Text(tr('Proxy')),
                       ),
                       ButtonSegment(
                         value: RuleActionType.direct,
-                        label: Text('直连'),
+                        label: Text(tr('Direct')),
                       ),
                       ButtonSegment(
                         value: RuleActionType.reject,
-                        label: Text('拦截'),
+                        label: Text(tr('Block')),
                       ),
                     ],
                     selected: {defaultAction},
@@ -1293,11 +1312,11 @@ class CustomRulesScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('导入'),
+              child: Text(tr('Import')),
             ),
           ],
         ),
@@ -1317,7 +1336,11 @@ class CustomRulesScreen extends ConsumerWidget {
           );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已导入 ${parsed.length} 条规则')),
+          SnackBar(
+            content: Text(
+              trArgs('Imported {count} rules', {'count': parsed.length}),
+            ),
+          ),
         );
       }
     }
@@ -1339,7 +1362,7 @@ class CustomRulesScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('添加远程规则集'),
+          title: Text(tr('Add Remote Rule Set')),
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
@@ -1348,13 +1371,13 @@ class CustomRulesScreen extends ConsumerWidget {
                 children: [
                   TextField(
                     controller: tagCtrl,
-                    decoration: const InputDecoration(labelText: '名称'),
+                    decoration: InputDecoration(labelText: tr('Name')),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: urlCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '链接 (.srs / .json)',
+                    decoration: InputDecoration(
+                      labelText: tr('URL (.srs / .json)'),
                       hintText: 'https://.../rule.srs',
                     ),
                     onChanged: (v) {
@@ -1370,7 +1393,7 @@ class CustomRulesScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<RuleActionType>(
                     initialValue: action,
-                    decoration: const InputDecoration(labelText: '动作'),
+                    decoration: InputDecoration(labelText: tr('Action')),
                     items: [
                       for (final a in RuleActionType.values)
                         DropdownMenuItem(value: a, child: Text(a.displayName)),
@@ -1384,7 +1407,7 @@ class CustomRulesScreen extends ConsumerWidget {
                     DropdownButtonFormField<String>(
                       initialValue: targetNodeId,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '目标节点'),
+                      decoration: InputDecoration(labelText: tr('Target Node')),
                       items: [
                         for (final n in ui.data.nodes)
                           DropdownMenuItem(
@@ -1398,7 +1421,10 @@ class CustomRulesScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('代理下载', style: TextStyle(fontSize: 14)),
+                    title: Text(
+                      tr('Download via Proxy'),
+                      style: const TextStyle(fontSize: 14),
+                    ),
                     value: viaProxy,
                     onChanged: (v) => setLocal(() => viaProxy = v),
                   ),
@@ -1409,14 +1435,14 @@ class CustomRulesScreen extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: action == RuleActionType.specificNode &&
                       targetNodeId == null
                   ? null
                   : () => Navigator.pop(ctx, true),
-              child: const Text('添加'),
+              child: Text(tr('Add')),
             ),
           ],
         ),
@@ -1428,7 +1454,9 @@ class CustomRulesScreen extends ConsumerWidget {
         (url.startsWith('http://') || url.startsWith('https://'))) {
       final rs = CustomRemoteRuleSet(
         id: generateId('rs'),
-        tag: tagCtrl.text.trim().isNotEmpty ? tagCtrl.text.trim() : '远程规则',
+        tag: tagCtrl.text.trim().isNotEmpty
+            ? tagCtrl.text.trim()
+            : tr('Remote Rule'),
         url: url,
         action: action,
         format: format,
@@ -1473,11 +1501,11 @@ class DnsAdvancedScreen extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -1494,7 +1522,7 @@ class DnsAdvancedScreen extends ConsumerWidget {
     final routing = ui.data.routing;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('DNS 与嗅探')),
+      appBar: AppBar(title: Text(tr('DNS & Sniffing'))),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
@@ -1523,17 +1551,17 @@ class DnsAdvancedScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: 'DNS 服务器',
+                title: tr('DNS Servers'),
                 children: [
                   SettingsNavRow(
                     icon: Icons.public_rounded,
-                    title: '远程 DNS',
+                    title: tr('Remote DNS'),
                     trailingValue: routing.remoteDnsServer,
                     onTap: () => _editString(
                       context,
-                      title: '远程 DNS',
+                      title: tr('Remote DNS'),
                       initial: routing.remoteDnsServer,
-                      hint: '1.1.1.1 或 https://dns.google/dns-query',
+                      hint: tr('1.1.1.1 or https://dns.google/dns-query'),
                       onSave: (v) => notifier.updateRouting(
                         routing.copyWith(remoteDnsServer: v),
                       ),
@@ -1541,13 +1569,13 @@ class DnsAdvancedScreen extends ConsumerWidget {
                   ),
                   SettingsNavRow(
                     icon: Icons.home_outlined,
-                    title: '直连 DNS',
+                    title: tr('Direct DNS'),
                     trailingValue: routing.directDnsServer,
                     onTap: () => _editString(
                       context,
-                      title: '直连 DNS',
+                      title: tr('Direct DNS'),
                       initial: routing.directDnsServer,
-                      hint: '223.5.5.5 或 119.29.29.29',
+                      hint: tr('223.5.5.5 or 119.29.29.29'),
                       onSave: (v) => notifier.updateRouting(
                         routing.copyWith(directDnsServer: v),
                       ),
@@ -1557,11 +1585,11 @@ class DnsAdvancedScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 18),
               SettingsSection(
-                title: '高级',
+                title: tr('Advanced'),
                 children: [
                   SettingsSwitchRow(
                     icon: Icons.troubleshoot_rounded,
-                    title: '协议嗅探',
+                    title: tr('Protocol Sniffing'),
                     value: routing.sniffEnabled,
                     onChanged: (v) => notifier.updateRouting(
                       routing.copyWith(sniffEnabled: v),
@@ -1569,7 +1597,7 @@ class DnsAdvancedScreen extends ConsumerWidget {
                   ),
                   SettingsSwitchRow(
                     icon: Icons.bolt_outlined,
-                    title: '屏蔽 QUIC',
+                    title: tr('Block QUIC'),
                     value: routing.blockQuic,
                     onChanged: (v) => notifier.updateRouting(
                       routing.copyWith(blockQuic: v),
@@ -1577,7 +1605,7 @@ class DnsAdvancedScreen extends ConsumerWidget {
                   ),
                   SettingsSwitchRow(
                     icon: Icons.looks_6_outlined,
-                    title: 'IPv6 路由',
+                    title: tr('IPv6 Routing'),
                     value: routing.ipv6Enabled,
                     onChanged: (v) => notifier.updateRouting(
                       routing.copyWith(ipv6Enabled: v),
@@ -1849,7 +1877,7 @@ class _CustomRuleRow extends StatelessWidget {
           ),
           if (canMoveUp)
             IconButton(
-              tooltip: '上移',
+              tooltip: tr('Move Up'),
               visualDensity: VisualDensity.compact,
               iconSize: 17,
               icon: const Icon(Icons.arrow_upward_rounded),
@@ -1857,14 +1885,14 @@ class _CustomRuleRow extends StatelessWidget {
             ),
           if (canMoveDown)
             IconButton(
-              tooltip: '下移',
+              tooltip: tr('Move Down'),
               visualDensity: VisualDensity.compact,
               iconSize: 17,
               icon: const Icon(Icons.arrow_downward_rounded),
               onPressed: onMoveDown,
             ),
           IconButton(
-            tooltip: '删除',
+            tooltip: tr('Delete'),
             visualDensity: VisualDensity.compact,
             iconSize: 18,
             icon: Icon(Icons.delete_outline, color: scheme.error),
@@ -1931,7 +1959,7 @@ class _RemoteRuleSetRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: '删除',
+            tooltip: tr('Delete'),
             visualDensity: VisualDensity.compact,
             iconSize: 18,
             icon: Icon(Icons.delete_outline, color: scheme.error),

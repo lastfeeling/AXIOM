@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
+import '../l10n/app_i18n.dart';
 import '../utils/formatters.dart';
 import 'clash_yaml_parser.dart';
 import 'singbox_json_parser.dart';
@@ -99,7 +100,7 @@ class SubscriptionParser {
       );
     }
 
-    // 4. Try Base64-decoded URI lines (standard V2Ray / Airport subscription)
+    // 4. Try Base64-decoded URI lines (standard V2Ray / URI subscription)
     try {
       final decoded = utf8.decode(base64.decode(decodeBase64Flexible(content)));
       final b64Nodes = _parseUriLines(decoded, groupId);
@@ -145,7 +146,9 @@ class SubscriptionParser {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     if (requireProxy && (localProxyPort == null || localProxyPort <= 0)) {
-      throw StateError('已开启仅在连接时更新，禁止直连拉取订阅');
+      throw StateError(
+        tr('Update only when connected is enabled; direct fetch blocked'),
+      );
     }
     final uri = Uri.parse(url.trim());
     final client = HttpClient()..connectionTimeout = timeout;
@@ -158,14 +161,19 @@ class SubscriptionParser {
       req.headers.set(HttpHeaders.acceptHeader, '*/*');
       final res = await req.close().timeout(timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('订阅拉取失败：HTTP ${res.statusCode} (${uri.host})');
+        throw HttpException(
+          trArgs(
+            'Subscription fetch failed: HTTP {code} ({host})',
+            {'code': res.statusCode, 'host': uri.host},
+          ),
+        );
       }
 
       const int maxBytes = 25 * 1024 * 1024; // 25 MB safety cap
       final builder = BytesBuilder(copy: false);
       await for (final chunk in res.timeout(timeout)) {
         if (builder.length + chunk.length > maxBytes) {
-          throw const FormatException('订阅内容超过 25 MB 安全上限');
+          throw FormatException(tr('Subscription exceeds 25 MB safety limit'));
         }
         builder.add(chunk);
       }
@@ -185,7 +193,9 @@ class SubscriptionParser {
             );
 
       if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
-        throw const FormatException('未能从订阅内容中解析出有效节点或配置档，请尝试切换 User-Agent 后重试');
+        throw FormatException(
+          tr('No valid nodes or profile found in subscription; try switching User-Agent'),
+        );
       }
 
       return FetchedSubscription(

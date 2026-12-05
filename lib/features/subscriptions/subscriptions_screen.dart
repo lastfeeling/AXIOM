@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/subscription_group.dart';
@@ -14,8 +15,17 @@ import '../../ui/local_profile_import.dart';
 import '../settings/settings_subscreens.dart';
 import 'subscription_subscreens.dart';
 
-/// Unified single-column Subscriptions screen supporting both standalone subscriptions
-/// and full-width Aggregated Subscription Groups (`聚合组`) with nested 1-per-row sources.
+String _displayGroupName(SubscriptionGroup group) =>
+    group.id == 'default' && group.name == 'Default Group'
+        ? tr('Default Group')
+        : group.name;
+
+String _formatIntervalHours(int h) => h >= 24 && h % 24 == 0
+    ? trArgs('{days}d', {'days': h ~/ 24})
+    : trArgs('{hours}h', {'hours': h});
+
+/// Unified single-column Profiles screen supporting both standalone profiles
+/// and full-width Aggregated Groups with nested 1-per-row sources.
 class SubscriptionsScreen extends ConsumerStatefulWidget {
   const SubscriptionsScreen({super.key, this.embedded = false});
 
@@ -44,7 +54,10 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final filtered = q.isEmpty
         ? visible
         : visible.where((g) {
-            if (g.name.toLowerCase().contains(q)) return true;
+            if (g.name.toLowerCase().contains(q) ||
+                _displayGroupName(g).toLowerCase().contains(q)) {
+              return true;
+            }
             return g.sources.any((s) => s.name.toLowerCase().contains(q));
           }).toList();
 
@@ -100,7 +113,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final bodyWidget = filtered.isEmpty
         ? Center(
             child: Text(
-              q.isNotEmpty ? '无匹配订阅' : '暂无订阅',
+              q.isNotEmpty ? tr('No matching profiles') : tr('No profiles'),
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -126,8 +139,8 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
               title: _searching
                   ? TextField(
                       autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: '搜索订阅',
+                      decoration: InputDecoration(
+                        hintText: tr('Search profiles'),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
@@ -135,11 +148,12 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       ),
                       onChanged: (v) => setState(() => _query = v),
                     )
-                  : const Text('订阅'),
+                  : Text(tr('Profiles')),
               actions: [
                 if (visible.length >= 4 || _searching)
                   IconButton(
-                    tooltip: _searching ? '关闭搜索' : '搜索订阅',
+                    tooltip:
+                        _searching ? tr('Close search') : tr('Search profiles'),
                     icon: Icon(
                       _searching ? Icons.close_rounded : Icons.search_rounded,
                     ),
@@ -179,19 +193,19 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                           ),
                         )
                       : IconButton(
-                          tooltip: '全部更新',
+                          tooltip: tr('Update All'),
                           icon: const Icon(Icons.sync_rounded),
                           onPressed: ui.isUpdatingSubscription
                               ? null
                               : () => _refreshAll(context),
                         ),
                 IconButton(
-                  tooltip: '导入本地文件',
+                  tooltip: tr('Import File'),
                   icon: const Icon(Icons.upload_file_outlined),
                   onPressed: () => importLocalProfileWithDialog(context, ref),
                 ),
                 IconButton(
-                  tooltip: '新建分组',
+                  tooltip: tr('New Group'),
                   icon: const Icon(Icons.create_new_folder_outlined),
                   onPressed: () => _showNewGroupTypeSheet(context),
                 ),
@@ -207,7 +221,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                     ),
                     onPressed: () => _showAddSubscriptionDialog(context),
                     icon: const Icon(Icons.add_link_rounded, size: 17),
-                    label: const Text('添加订阅'),
+                    label: Text(tr('Add Profile')),
                   ),
                 ),
               ],
@@ -217,10 +231,10 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 DesktopSheetTopBar(
-                  title: '订阅',
+                  title: tr('Profiles'),
                   trailing: [
                     DesktopInlineSearch(
-                      hintText: '搜索订阅...',
+                      hintText: tr('Search profiles'),
                       value: _query,
                       width: MediaQuery.sizeOf(context).width >= 1040
                           ? 200
@@ -233,7 +247,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       DesktopActionButton(
                         label: progress != null
                             ? '${progress.completed}/${progress.total}'
-                            : '全部更新',
+                            : tr('Update All'),
                         leadingWidget: progress != null
                             ? const SizedBox(
                                 width: 13,
@@ -252,18 +266,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                     ],
                     DesktopIconButton(
                       icon: Icons.upload_file_outlined,
-                      tooltip: '导入本地文件',
+                      tooltip: tr('Import File'),
                       onTap: () => importLocalProfileWithDialog(context, ref),
                     ),
                     const SizedBox(width: 4),
                     DesktopIconButton(
                       icon: Icons.create_new_folder_outlined,
-                      tooltip: '新建分组',
+                      tooltip: tr('New Group'),
                       onTap: () => _showNewGroupTypeSheet(context),
                     ),
                     const SizedBox(width: 8),
                     DesktopActionButton(
-                      label: '添加订阅',
+                      label: tr('Add Profile'),
                       icon: Icons.add_link_rounded,
                       primary: true,
                       onTap: () => _showAddSubscriptionDialog(context),
@@ -299,7 +313,14 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
           .refreshSubscription(group.id);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已更新「${group.name}」，共 $count 个节点')),
+          SnackBar(
+            content: Text(
+              trArgs(
+                'Updated "{name}" ({count} nodes)',
+                {'name': _displayGroupName(group), 'count': count},
+              ),
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -324,7 +345,14 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
           .refreshAggregatedSource(aggGroupId, source.id);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已更新「${source.name}」，共 $count 个节点')),
+          SnackBar(
+            content: Text(
+              trArgs(
+                'Updated "{name}" ({count} nodes)',
+                {'name': source.name, 'count': count},
+              ),
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -343,8 +371,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
         await ref.read(appStateProvider.notifier).refreshAllSubscriptions();
     if (!context.mounted) return;
     final msg = res.failed == 0
-        ? '全部更新完成 (${res.succeeded})'
-        : '更新完成：${res.succeeded} 成功，${res.failed} 失败';
+        ? trArgs('Updated all ({succeeded})', {'succeeded': res.succeeded})
+        : trArgs(
+            'Updated: {succeeded} succeeded, {failed} failed',
+            {'succeeded': res.succeeded, 'failed': res.failed},
+          );
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
@@ -359,28 +390,31 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 6, bottom: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 12),
                 child: Text(
-                  '新建分组',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  tr('New Group'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               SettingsSection(
                 children: [
                   SettingsNavRow(
                     icon: Icons.upload_file_outlined,
-                    title: '导入本地文件',
+                    title: tr('Import File'),
                     onTap: () => Navigator.pop(ctx, 'file'),
                   ),
                   SettingsNavRow(
                     icon: Icons.hub_rounded,
-                    title: '新建聚合组',
+                    title: tr('Aggregated Group'),
                     onTap: () => Navigator.pop(ctx, 'agg'),
                   ),
                   SettingsNavRow(
                     icon: Icons.folder_outlined,
-                    title: '新建本地分组',
+                    title: tr('Local Group'),
                     onTap: () => Navigator.pop(ctx, 'local'),
                   ),
                 ],
@@ -410,7 +444,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
         .where((g) => g.id != 'default' && !g.isAggregated && g.isRemote)
         .toList();
 
-    final nameCtrl = TextEditingController(text: '主力聚合');
+    final nameCtrl = TextEditingController(text: tr('Core Cluster'));
     final urlCtrl = TextEditingController();
     final urlNameCtrl = TextEditingController();
     final selectedIds = <String>{
@@ -422,7 +456,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('新建聚合组'),
+          title: Text(tr('Aggregated Group')),
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
@@ -433,12 +467,15 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                   TextField(
                     controller: nameCtrl,
                     autofocus: true,
-                    decoration: const InputDecoration(labelText: '分组名称'),
+                    decoration: InputDecoration(
+                      labelText: tr('Group Name'),
+                      hintText: tr('e.g. Core Cluster'),
+                    ),
                   ),
                   if (singles.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     Text(
-                      '并入已有订阅',
+                      tr('Merge Existing Profiles'),
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -453,7 +490,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                         for (final g in singles)
                           FilterChip(
                             showCheckmark: false,
-                            label: Text(g.name),
+                            label: Text(_displayGroupName(g)),
                             selected: selectedIds.contains(g.id),
                             onSelected: (v) => setLocal(() {
                               if (v) {
@@ -469,25 +506,25 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: urlNameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '新增订阅名称',
-                      hintText: '可选',
+                    decoration: InputDecoration(
+                      labelText: tr('Profile Name'),
+                      hintText: tr('Optional'),
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: urlCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '新增订阅 URL',
-                      hintText: '可选，https://...',
+                    decoration: InputDecoration(
+                      labelText: tr('Subscription URL'),
+                      hintText: 'https://example.com/profile',
                     ),
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      '启用标准地区命名与自动编号',
-                      style: TextStyle(fontSize: 14),
+                    title: Text(
+                      tr('Standard Region Naming & Auto-Number'),
+                      style: const TextStyle(fontSize: 14),
                     ),
                     value: useStandardPreset,
                     onChanged: (v) => setLocal(() => useStandardPreset = v),
@@ -499,11 +536,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: Text(tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('创建'),
+              child: Text(tr('Create')),
             ),
           ],
         ),
@@ -528,7 +565,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 ? [
                     (
                       name: urlNameCtrl.text.trim().isEmpty
-                          ? '订阅 1'
+                          ? trArgs('Profile {index}', {'index': 1})
                           : urlNameCtrl.text.trim(),
                       url: newUrl,
                       userAgent: 'clash.meta/v1.18.0',
@@ -570,11 +607,14 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 6, bottom: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 12),
                 child: Text(
-                  '并入聚合组',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  tr('Merge into Group'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               SettingsSection(
@@ -582,14 +622,17 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                   for (final g in aggGroups)
                     SettingsNavRow(
                       icon: Icons.hub_rounded,
-                      title: g.name,
-                      trailingValue: '${g.sources.length} 订阅',
+                      title: _displayGroupName(g),
+                      trailingValue: trArgs(
+                        '{count} profiles',
+                        {'count': g.sources.length},
+                      ),
                       showChevron: false,
                       onTap: () => Navigator.pop(ctx, g.id),
                     ),
                   SettingsNavRow(
                     icon: Icons.add_rounded,
-                    title: '新建聚合组',
+                    title: tr('New Aggregated Group'),
                     showChevron: false,
                     onTap: () => Navigator.pop(ctx, '_new'),
                   ),
@@ -633,7 +676,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
               Padding(
                 padding: const EdgeInsets.only(left: 6, bottom: 12),
                 child: Text(
-                  group.name,
+                  _displayGroupName(group),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -648,53 +691,55 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                     icon: group.isPinned
                         ? Icons.push_pin_outlined
                         : Icons.push_pin_rounded,
-                    title: group.isPinned ? '取消置顶' : '置顶分组',
+                    title: group.isPinned ? tr('Unpin') : tr('Pin Group'),
                     showChevron: false,
                     onTap: () => Navigator.pop(ctx, 'pin'),
                   ),
                   if (group.isRemote)
                     SettingsNavRow(
                       icon: Icons.refresh_rounded,
-                      title: '立即更新',
+                      title: tr('Update Now'),
                       showChevron: false,
                       onTap: () => Navigator.pop(ctx, 'refresh'),
                     ),
                   if (group.isAggregated)
                     SettingsNavRow(
                       icon: Icons.tune_rounded,
-                      title: '管理订阅',
+                      title: tr('Manage Profiles'),
                       onTap: () => Navigator.pop(ctx, 'manage'),
                     )
                   else ...[
                     if (group.isRemote)
                       SettingsNavRow(
                         icon: Icons.hub_rounded,
-                        title: '并入聚合组',
+                        title: tr('Merge into Group'),
                         onTap: () => Navigator.pop(ctx, 'merge'),
                       ),
                     SettingsNavRow(
                       icon: Icons.edit_outlined,
-                      title: '编辑设置',
+                      title: tr('Edit Settings'),
                       onTap: () => Navigator.pop(ctx, 'edit'),
                     ),
                   ],
                   if (!group.isFullProfile)
                     SettingsNavRow(
                       icon: Icons.drive_file_rename_outline_rounded,
-                      title: '节点命名',
+                      title: tr('Node Naming'),
                       onTap: () => Navigator.pop(ctx, 'naming'),
                     ),
                   if (group.isAggregated && group.sources.isNotEmpty)
                     SettingsNavRow(
                       icon: Icons.call_split_rounded,
-                      title: '解散分组',
+                      title: tr('Ungroup'),
                       showChevron: false,
                       onTap: () => Navigator.pop(ctx, 'ungroup'),
                     ),
                   if (group.id != 'default')
                     SettingsNavRow(
                       icon: Icons.delete_outline,
-                      title: group.isAggregated ? '删除分组' : '删除订阅',
+                      title: group.isAggregated
+                          ? tr('Delete Group')
+                          : tr('Delete Profile'),
                       destructive: true,
                       showChevron: false,
                       onTap: () => Navigator.pop(ctx, 'delete'),
@@ -727,7 +772,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
           final count = await notifier.ungroupAggregatedGroup(group.id);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('已解散分组，还原 $count 个独立订阅')),
+              SnackBar(
+                content: Text(
+                  trArgs('Ungrouped into {count} profiles', {'count': count}),
+                ),
+              ),
             );
           }
         }
@@ -746,18 +795,24 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('解散分组'),
+        title: Text(tr('Ungroup')),
         content: Text(
-          '将「${group.name}」拆回 ${group.sources.length} 个独立订阅，并恢复原始节点名称？',
+          trArgs(
+            'Split "{name}" back into {count} standalone profiles and restore original node names?',
+            {
+              'name': _displayGroupName(group),
+              'count': group.sources.length,
+            },
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('解散'),
+            child: Text(tr('Split')),
           ),
         ],
       ),
@@ -773,16 +828,27 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final res = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(group.isAggregated ? '删除分组' : '删除订阅'),
+        title: Text(
+          group.isAggregated ? tr('Delete Group') : tr('Delete Profile'),
+        ),
         content: Text(
           group.isAggregated && group.sources.isNotEmpty
-              ? '确认删除「${group.name}」及其包含的 ${group.sources.length} 个子订阅与节点？（若只想保留各子订阅，请选「解散分组」）'
-              : '确认删除「${group.name}」及其下属节点？',
+              ? trArgs(
+                  'Delete "{name}" and all {count} sub-profiles and nodes? (Use "Ungroup" to keep sub-profiles.)',
+                  {
+                    'name': _displayGroupName(group),
+                    'count': group.sources.length,
+                  },
+                )
+              : trArgs(
+                  'Delete "{name}" and all its nodes?',
+                  {'name': _displayGroupName(group)},
+                ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -790,7 +856,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
               foregroundColor: scheme.onError,
             ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
+            child: Text(tr('Delete')),
           ),
         ],
       ),
@@ -803,23 +869,23 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('新建本地分组'),
+        title: Text(tr('Local Group')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '分组名称',
-            hintText: '自建节点',
+          decoration: InputDecoration(
+            labelText: tr('Group Name'),
+            hintText: tr('e.g. Self-Hosted'),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('创建'),
+            child: Text(tr('Create')),
           ),
         ],
       ),
@@ -851,7 +917,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           return AlertDialog(
-            title: const Text('添加订阅'),
+            title: Text(tr('Add Profile')),
             content: SizedBox(
               width: 460,
               child: SingleChildScrollView(
@@ -861,15 +927,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                   children: [
                     TextField(
                       controller: nameCtrl,
-                      decoration: const InputDecoration(labelText: '订阅备注'),
+                      decoration: InputDecoration(
+                        labelText: tr('Profile Name'),
+                        hintText: tr('e.g. Core Cluster'),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: urlCtrl,
                       maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: '订阅 URL',
-                        hintText: 'https://...',
+                      decoration: InputDecoration(
+                        labelText: tr('Subscription URL'),
+                        hintText: 'https://example.com/profile',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -877,7 +946,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       initialValue: userAgent,
                       isExpanded: true,
                       decoration:
-                          const InputDecoration(labelText: 'User-Agent'),
+                          InputDecoration(labelText: tr('User-Agent')),
                       items: [
                         for (final opt in uaOptions)
                           DropdownMenuItem(
@@ -895,14 +964,14 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       width: double.infinity,
                       child: SegmentedButton<ProfileMode>(
                         showSelectedIcon: false,
-                        segments: const [
+                        segments: [
                           ButtonSegment(
                             value: ProfileMode.nodeList,
-                            label: Text('节点列表'),
+                            label: Text(tr('Node List')),
                           ),
                           ButtonSegment(
                             value: ProfileMode.fullProfile,
-                            label: Text('完整配置'),
+                            label: Text(tr('Full Config')),
                           ),
                         ],
                         selected: {mode},
@@ -913,18 +982,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                     const SizedBox(height: 10),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        '仅连接更新',
-                        style: TextStyle(fontSize: 14),
+                      title: Text(
+                        tr('Update When Connected'),
+                        style: const TextStyle(fontSize: 14),
                       ),
                       value: onlyConnected,
                       onChanged: (v) => setLocal(() => onlyConnected = v),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        '定时更新',
-                        style: TextStyle(fontSize: 14),
+                      title: Text(
+                        tr('Auto Update'),
+                        style: const TextStyle(fontSize: 14),
                       ),
                       value: autoUpdate,
                       onChanged: (v) => setLocal(() => autoUpdate = v),
@@ -938,11 +1007,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                             ChoiceChip(
                               visualDensity: VisualDensity.compact,
                               showCheckmark: false,
-                              label: Text(
-                                h >= 24 && h % 24 == 0
-                                    ? '${h ~/ 24}天'
-                                    : '${h}h',
-                              ),
+                              label: Text(_formatIntervalHours(h)),
                               selected: customHours == h,
                               onSelected: (_) => setLocal(() {
                                 customHours = h;
@@ -955,8 +1020,8 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       TextField(
                         controller: hoursCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '间隔小时',
+                        decoration: InputDecoration(
+                          labelText: tr('Interval (Hours)'),
                           isDense: true,
                         ),
                         onChanged: (v) {
@@ -974,11 +1039,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
+                child: Text(tr('Cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('保存'),
+                child: Text(tr('Save')),
               ),
             ],
           );
@@ -1000,7 +1065,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已添加订阅，共 $count 个节点')),
+            SnackBar(
+              content: Text(
+                trArgs('Added profile ({count} nodes)', {'count': count}),
+              ),
+            ),
           );
         }
       } catch (e) {
@@ -1020,7 +1089,8 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     SubscriptionGroup group,
   ) async {
     final settings = ref.read(appStateProvider).data.settings;
-    final nameCtrl = TextEditingController(text: group.name);
+    final initialDisplayName = _displayGroupName(group);
+    final nameCtrl = TextEditingController(text: initialDisplayName);
     final urlCtrl = TextEditingController(text: group.url ?? '');
     final uaCtrl = TextEditingController(text: group.userAgent);
     ProfileMode mode = group.profileMode;
@@ -1043,7 +1113,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
         builder: (ctx, setLocal) {
           final isRemoteUrl = urlCtrl.text.trim().isNotEmpty || group.isRemote;
           return AlertDialog(
-            title: const Text('编辑订阅'),
+            title: Text(tr('Edit Profile')),
             content: SizedBox(
               width: 460,
               child: SingleChildScrollView(
@@ -1053,20 +1123,23 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                   children: [
                     TextField(
                       controller: nameCtrl,
-                      decoration: const InputDecoration(labelText: '名称'),
+                      decoration: InputDecoration(labelText: tr('Name')),
                     ),
                     if (group.isRemote) ...[
                       const SizedBox(height: 12),
                       TextField(
                         controller: urlCtrl,
                         maxLines: 2,
-                        decoration: const InputDecoration(labelText: '订阅 URL'),
+                        decoration: InputDecoration(
+                          labelText: tr('Subscription URL'),
+                          hintText: 'https://example.com/profile',
+                        ),
                       ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: uaCtrl,
                         decoration:
-                            const InputDecoration(labelText: 'User-Agent'),
+                            InputDecoration(labelText: tr('User-Agent')),
                       ),
                     ],
                     if (group.rawFormat != RawProfileFormat.none ||
@@ -1076,14 +1149,14 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                         width: double.infinity,
                         child: SegmentedButton<ProfileMode>(
                           showSelectedIcon: false,
-                          segments: const [
+                          segments: [
                             ButtonSegment(
                               value: ProfileMode.nodeList,
-                              label: Text('节点列表'),
+                              label: Text(tr('Node List')),
                             ),
                             ButtonSegment(
                               value: ProfileMode.fullProfile,
-                              label: Text('完整配置'),
+                              label: Text(tr('Full Config')),
                             ),
                           ],
                           selected: {mode},
@@ -1097,18 +1170,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       width: double.infinity,
                       child: SegmentedButton<NodeSortMode>(
                         showSelectedIcon: false,
-                        segments: const [
+                        segments: [
                           ButtonSegment(
                             value: NodeSortMode.defaultOrder,
-                            label: Text('默认'),
+                            label: Text(tr('Default')),
                           ),
                           ButtonSegment(
                             value: NodeSortMode.latency,
-                            label: Text('按延迟'),
+                            label: Text(tr('By Latency')),
                           ),
                           ButtonSegment(
                             value: NodeSortMode.name,
-                            label: Text('按名称'),
+                            label: Text(tr('By Name')),
                           ),
                         ],
                         selected: {sortMode},
@@ -1120,18 +1193,18 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                       const SizedBox(height: 10),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          '仅连接更新',
-                          style: TextStyle(fontSize: 14),
+                        title: Text(
+                          tr('Update When Connected'),
+                          style: const TextStyle(fontSize: 14),
                         ),
                         value: onlyConnected,
                         onChanged: (v) => setLocal(() => onlyConnected = v),
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          '定时更新',
-                          style: TextStyle(fontSize: 14),
+                        title: Text(
+                          tr('Auto Update'),
+                          style: const TextStyle(fontSize: 14),
                         ),
                         value: autoUpdate,
                         onChanged: (v) => setLocal(() => autoUpdate = v),
@@ -1145,11 +1218,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                               ChoiceChip(
                                 visualDensity: VisualDensity.compact,
                                 showCheckmark: false,
-                                label: Text(
-                                  h >= 24 && h % 24 == 0
-                                      ? '${h ~/ 24}天'
-                                      : '${h}h',
-                                ),
+                                label: Text(_formatIntervalHours(h)),
                                 selected: customHours == h,
                                 onSelected: (_) => setLocal(() {
                                   customHours = h;
@@ -1162,8 +1231,8 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                         TextField(
                           controller: hoursCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '间隔小时',
+                          decoration: InputDecoration(
+                            labelText: tr('Interval (Hours)'),
                             isDense: true,
                           ),
                           onChanged: (v) {
@@ -1184,11 +1253,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
+                child: Text(tr('Cancel')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('保存'),
+                child: Text(tr('Save')),
               ),
             ],
           );
@@ -1198,11 +1267,17 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
 
     if (ok == true) {
       final parsedHours = int.tryParse(hoursCtrl.text.trim()) ?? customHours;
+      final editedName = nameCtrl.text.trim();
+      final resolvedName = editedName.isEmpty
+          ? group.name
+          : (group.id == 'default' &&
+                  group.name == 'Default Group' &&
+                  editedName == initialDisplayName)
+              ? 'Default Group'
+              : editedName;
       await ref.read(appStateProvider.notifier).updateGroupMetadata(
             group.copyWith(
-              name: nameCtrl.text.trim().isEmpty
-                  ? group.name
-                  : nameCtrl.text.trim(),
+              name: resolvedName,
               url: group.isRemote ? urlCtrl.text.trim() : null,
               userAgent: group.isRemote ? uaCtrl.text.trim() : null,
               profileMode: mode,
@@ -1218,7 +1293,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
 }
 
 // =============================================================================
-// Full-Width Container Card for Aggregated Subscription Groups (`聚合组`)
+// Full-Width Container Card for Aggregated Groups
 // =============================================================================
 
 class _AggregatedSubscriptionCard extends StatelessWidget {
@@ -1284,7 +1359,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          group.name,
+                          _displayGroupName(group),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1307,7 +1382,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  '$nodeCount 节点',
+                  trArgs('{count} nodes', {'count': nodeCount}),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1317,7 +1392,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                 ),
                 if (refreshError != null) ...[
                   const SizedBox(width: 6),
-                  _MiniBadge(label: '异常', color: scheme.error),
+                  _MiniBadge(label: tr('Error'), color: scheme.error),
                 ],
                 if (onRefreshGroup != null)
                   SizedBox(
@@ -1326,7 +1401,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                     child: IconButton(
                       padding: EdgeInsets.zero,
                       iconSize: 19,
-                      tooltip: '更新全组',
+                      tooltip: tr('Update Group'),
                       onPressed: isUpdating ? null : onRefreshGroup,
                       icon: const Icon(Icons.refresh_rounded),
                     ),
@@ -1337,7 +1412,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                   child: IconButton(
                     padding: EdgeInsets.zero,
                     iconSize: 19,
-                    tooltip: '更多操作',
+                    tooltip: tr('More Actions'),
                     onPressed: onMoreActions,
                     icon: Icon(
                       Icons.more_horiz_rounded,
@@ -1354,17 +1429,34 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 28, right: 6, bottom: 2),
                 child: Row(
                   children: [
-                    Text(
-                      '汇总 ${formatBytes(aggInfo.usedBytes)} / ${formatBytes(aggInfo.totalBytes)}',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          trArgs(
+                            'Total {used} / {total}',
+                            {
+                              'used': formatBytes(aggInfo.usedBytes),
+                              'total': formatBytes(aggInfo.totalBytes),
+                            },
+                          ),
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Text(
-                      '${group.sources.length} 个订阅',
+                      trArgs(
+                        '{count} profiles',
+                        {'count': group.sources.length},
+                      ),
+                      maxLines: 1,
                       style: TextStyle(
                         fontSize: 11.5,
                         color: scheme.onSurfaceVariant,
@@ -1398,7 +1490,7 @@ class _AggregatedSubscriptionCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '添加订阅',
+                          tr('Add Profile'),
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -1449,7 +1541,7 @@ class _AggregatedSourceRowBlock extends StatelessWidget {
     final hasTraffic = info != null && info.totalBytes > 0;
     final metaParts = <String>[
       if (info?.expireDate != null)
-        info!.isExpired ? '已过期' : formatDateOnly(info.expireDate),
+        info!.isExpired ? tr('Expired') : formatDateOnly(info.expireDate),
       if (source.lastUpdatedAt != null) formatTimestamp(source.lastUpdatedAt),
     ];
 
@@ -1483,10 +1575,10 @@ class _AggregatedSourceRowBlock extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 if (!source.enabled)
-                  _MiniBadge(label: '已停用', color: scheme.outline)
+                  _MiniBadge(label: tr('Disabled'), color: scheme.outline)
                 else ...[
                   Text(
-                    '$nodeCount 节点',
+                    trArgs('{count} nodes', {'count': nodeCount}),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -1502,7 +1594,7 @@ class _AggregatedSourceRowBlock extends StatelessWidget {
                       child: IconButton(
                         padding: EdgeInsets.zero,
                         iconSize: 16,
-                        tooltip: '更新该订阅',
+                        tooltip: tr('Update Profile'),
                         onPressed: isUpdating ? null : onRefresh,
                         icon: Icon(
                           Icons.refresh_rounded,
@@ -1545,7 +1637,7 @@ class _AggregatedSourceRowBlock extends StatelessWidget {
                       ),
                     const Spacer(),
                     if (source.lastError != null)
-                      _MiniBadge(label: '更新失败', color: scheme.error)
+                      _MiniBadge(label: tr('Failed'), color: scheme.error)
                     else if (metaParts.isNotEmpty)
                       Text(
                         metaParts.join(' · '),
@@ -1599,9 +1691,6 @@ class _CompactSubscriptionCard extends StatelessWidget {
   final VoidCallback? onRefresh;
   final VoidCallback onMoreActions;
 
-  String _formatHours(int h) =>
-      h >= 24 && h % 24 == 0 ? '${h ~/ 24}天' : '${h}h';
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -1619,7 +1708,7 @@ class _CompactSubscriptionCard extends StatelessWidget {
         );
 
     final metaParts = <String>[
-      if (group.isFullProfile) '完整配置' else '节点列表',
+      if (group.isFullProfile) tr('Full Config') else tr('Node List'),
       if (group.lastUpdatedAt != null) formatTimestamp(group.lastUpdatedAt),
     ];
 
@@ -1655,7 +1744,7 @@ class _CompactSubscriptionCard extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          group.name,
+                          _displayGroupName(group),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1678,7 +1767,7 @@ class _CompactSubscriptionCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  '$nodeCount 节点',
+                  trArgs('{count} nodes', {'count': nodeCount}),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1690,14 +1779,14 @@ class _CompactSubscriptionCard extends StatelessWidget {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     iconSize: 19,
-                    tooltip: '更新订阅',
+                    tooltip: tr('Update Profile'),
                     onPressed: isUpdating ? null : onRefresh,
                     icon: const Icon(Icons.refresh_rounded),
                   ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   iconSize: 19,
-                  tooltip: '更多操作',
+                  tooltip: tr('More Actions'),
                   onPressed: onMoreActions,
                   icon: Icon(
                     Icons.more_horiz_rounded,
@@ -1735,7 +1824,7 @@ class _CompactSubscriptionCard extends StatelessWidget {
                         if (info.expireDate != null)
                           Text(
                             info.isExpired
-                                ? '已过期'
+                                ? tr('Expired')
                                 : formatDateOnly(info.expireDate),
                             style: TextStyle(
                               fontSize: 11,
@@ -1774,19 +1863,22 @@ class _CompactSubscriptionCard extends StatelessWidget {
                   ),
                   if (refreshError != null)
                     _MiniBadge(
-                      label: '更新失败',
+                      label: tr('Failed'),
                       color: scheme.error,
                     )
                   else ...[
                     if (onlyConn)
-                      const _MiniBadge(
-                        label: '仅连接',
-                        color: Color(0xFF10B981),
+                      _MiniBadge(
+                        label: tr('Connected Only'),
+                        color: const Color(0xFF10B981),
                       ),
                     if (autoOn) ...[
                       if (onlyConn) const SizedBox(width: 5),
                       _MiniBadge(
-                        label: '每 ${_formatHours(autoHours)}',
+                        label: trArgs(
+                          'Every {interval}',
+                          {'interval': _formatIntervalHours(autoHours)},
+                        ),
                         color: scheme.primary,
                       ),
                     ],

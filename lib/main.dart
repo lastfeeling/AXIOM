@@ -6,15 +6,18 @@ import 'package:path_provider/path_provider.dart';
 import 'app/adaptive_shell.dart';
 import 'app/providers.dart';
 import 'app/theme.dart';
+import 'core/l10n/app_i18n.dart';
 import 'core/storage/app_repository.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppI18n.ensureLoaded();
   PreloadedAppBootstrap? preloaded;
   try {
     final supportDir = await getApplicationSupportDirectory();
     final repository = AppRepository(storageDir: supportDir);
     final snapshot = await repository.load();
+    AppI18n.setLanguage(snapshot.settings.language);
     preloaded = PreloadedAppBootstrap(
       repository: repository,
       snapshot: snapshot,
@@ -43,13 +46,14 @@ class AxiomApp extends ConsumerWidget {
     final (settings, initialized) = ref.watch(
       appStateProvider.select((s) => (s.data.settings, s.initialized)),
     );
+    AppI18n.setLanguage(settings.language);
     return MaterialApp(
       title: 'AXIOM',
       debugShowCheckedModeBanner: false,
-      locale: const Locale('zh', 'CN'),
+      locale: settings.language.locale,
       supportedLocales: const [
-        Locale('zh', 'CN'),
         Locale('en', 'US'),
+        Locale('zh', 'CN'),
       ],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

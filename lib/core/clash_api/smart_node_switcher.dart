@@ -1,4 +1,5 @@
 import '../../models/proxy_node.dart';
+import '../l10n/app_i18n.dart';
 
 /// Result of a single smart-failover patrol tick.
 class SmartSwitchDecision {
@@ -158,7 +159,9 @@ class SmartFailoverTracker {
     required Future<int> Function(ProxyNode node) tcpPingNode,
   }) async {
     if (groupNodes.length < 2) {
-      return const SmartSwitchDecision.noop('单节点分组无需切换');
+      return SmartSwitchDecision.noop(
+        tr('Single-node group requires no switching'),
+      );
     }
 
     final currentMs = await urlTestNode(currentNode);
@@ -166,7 +169,7 @@ class SmartFailoverTracker {
       recordSuccess(currentNode.id);
       if (!shouldRunHealthyReprobe()) {
         return SmartSwitchDecision.noop(
-          '当前节点健康',
+          tr('Active node is healthy'),
           currentLatencyMs: currentMs,
         );
       }
@@ -185,14 +188,14 @@ class SmartFailoverTracker {
         markSwitched();
         return SmartSwitchDecision(
           switched: true,
-          reason: '发现更低延迟节点',
+          reason: tr('Found lower-latency node'),
           targetNode: best.node,
           targetLatencyMs: best.latencyMs,
           currentLatencyMs: currentMs,
         );
       }
       return SmartSwitchDecision.noop(
-        '保持当前最优节点',
+        tr('Keeping current optimal node'),
         currentLatencyMs: currentMs,
       );
     }
@@ -206,12 +209,15 @@ class SmartFailoverTracker {
       tcpPingNode: tcpPingNode,
     );
     if (best == null) {
-      return const SmartSwitchDecision.noop('同组暂无可用备用节点', currentLatencyMs: -1);
+      return SmartSwitchDecision.noop(
+        tr('No healthy fallback node available in group'),
+        currentLatencyMs: -1,
+      );
     }
     markSwitched();
     return SmartSwitchDecision(
       switched: true,
-      reason: '当前节点断流自动避障',
+      reason: tr('Auto failover on dead active node'),
       targetNode: best.node,
       targetLatencyMs: best.latencyMs,
       currentLatencyMs: -1,

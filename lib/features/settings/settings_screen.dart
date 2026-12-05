@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/app_version.dart';
+import '../../core/l10n/app_i18n.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
@@ -16,10 +17,10 @@ import 'settings_subscreens.dart';
 enum _SettingsPane { theme, network, core, resources, desktop, backup, about }
 
 /// FlClash Tools-inspired minimalist grouped Settings screen:
-/// - Mobile (`width < 820`): clean grouped rows pushing sub-screens.
-/// - Desktop (`width >= 820`): native Windows 11 Master-Detail split view
-///   so switching between 主题 / 网络 / 内核 / 桌面 / 备份 / 关于 stays inline
-///   without hiding the main desktop sidebar.
+/// - Mobile (`width < 720`): clean grouped rows pushing sub-screens.
+/// - Desktop (`width >= 720`): native Windows 11 Master-Detail split view
+///   so switching between Appearance / Network / Core / Desktop / Backup / About
+///   stays inline without hiding the main desktop sidebar.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -29,6 +30,22 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   _SettingsPane _selectedPane = _SettingsPane.theme;
+
+  Future<void> _pickLanguage(BuildContext context, AppSettings settings) async {
+    final notifier = ref.read(appStateProvider.notifier);
+    final chosen = await showSettingsOptionSheet<AppLanguage>(
+      context,
+      title: tr('Language'),
+      current: settings.language,
+      options: [
+        (AppLanguage.en, 'English'),
+        (AppLanguage.zh, AppLanguage.zh.nativeLabel),
+      ],
+    );
+    if (chosen != null && chosen != settings.language) {
+      await notifier.updateSettings(settings.copyWith(language: chosen));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,20 +70,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(title: Text(tr('Settings'))),
       body: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: isWide ? 960 : 760),
           child: ListView(
             padding: EdgeInsets.fromLTRB(hPad, 8, hPad, isWide ? 28 : 112),
             children: [
-              // 1. Monitoring (desktop already exposes `连接与日志` directly in the left sidebar)
+              // 1. Monitoring (desktop already exposes Monitor directly in the left sidebar)
               if (!isWide) ...[
                 SettingsSection(
                   children: [
                     SettingsNavRow(
                       icon: Icons.insights_rounded,
-                      title: '连接与日志',
+                      title: tr('Monitor'),
                       trailingWidget: isConnected
                           ? RepaintBoundary(
                               child: Consumer(
@@ -97,13 +114,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 20),
               ],
 
-              // 2. Settings
+              // 2. Settings & Appearance
               SettingsSection(
-                title: '设置',
+                title: tr('Settings'),
                 children: [
                   SettingsNavRow(
                     icon: Icons.palette_outlined,
-                    title: '主题',
+                    title: tr('Appearance'),
                     trailingWidget: Container(
                       width: 14,
                       height: 14,
@@ -115,38 +132,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onTap: () => pushPage(const ThemeScreen()),
                   ),
                   SettingsNavRow(
+                    icon: Icons.language_rounded,
+                    title: tr('Language'),
+                    trailingValue: settings.language.nativeLabel,
+                    onTap: () => _pickLanguage(context, settings),
+                  ),
+                  SettingsNavRow(
                     icon: Icons.lan_outlined,
-                    title: '网络',
+                    title: tr('Network & Inbound'),
                     trailingValue:
                         '${settings.takeoverMode.shortLabel} · ${settings.mixedPort}',
                     onTap: () => pushPage(const NetworkSettingsScreen()),
                   ),
                   SettingsNavRow(
                     icon: Icons.memory_rounded,
-                    title: '内核',
+                    title: tr('Core & Rules'),
                     trailingValue: 'sing-box',
                     onTap: () => pushPage(const CoreSettingsScreen()),
                   ),
                   SettingsNavRow(
                     icon: Icons.folder_zip_outlined,
-                    title: '资源',
+                    title: tr('Resources'),
                     trailingValue: (ui.rulesetStatus != null &&
                             ui.rulesetStatus!.totalBytes > 0)
                         ? formatBytes(ui.rulesetStatus!.totalBytes)
                             .replaceAll(' ', '')
-                        : '${ui.rulesetStatus?.installedCount ?? 0} 份',
+                        : trArgs('{count} sets', {
+                            'count': ui.rulesetStatus?.installedCount ?? 0,
+                          }),
                     onTap: () => pushPage(const ResourcesSettingsScreen()),
                   ),
                   if (Platform.isWindows)
                     SettingsNavRow(
                       icon: Icons.desktop_windows_outlined,
-                      title: '桌面',
-                      trailingValue: ui.windowsIsAdmin ? '管理员' : null,
+                      title: tr('Desktop'),
+                      trailingValue: ui.windowsIsAdmin ? tr('Admin') : null,
                       onTap: () => pushPage(const DesktopSettingsScreen()),
                     ),
                   SettingsNavRow(
                     icon: Icons.backup_outlined,
-                    title: '备份与恢复',
+                    title: tr('Backup & Restore'),
                     onTap: () => pushPage(const BackupRestoreScreen()),
                   ),
                 ],
@@ -155,11 +180,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
               // 3. Other
               SettingsSection(
-                title: '其他',
+                title: tr('Other'),
                 children: [
                   SettingsNavRow(
                     icon: Icons.info_outline_rounded,
-                    title: '关于',
+                    title: tr('About'),
                     trailingValue: 'v$kAxiomVersion',
                     onTap: () => pushPage(const AboutScreen()),
                   ),
@@ -187,7 +212,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       (
         pane: _SettingsPane.theme,
         icon: Icons.palette_outlined,
-        title: '主题',
+        title: tr('Appearance'),
         trailing: Container(
           width: 12,
           height: 12,
@@ -200,38 +225,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       (
         pane: _SettingsPane.network,
         icon: Icons.lan_outlined,
-        title: '网络',
+        title: tr('Network & Inbound'),
         trailing: null,
       ),
       (
         pane: _SettingsPane.core,
         icon: Icons.memory_rounded,
-        title: '内核',
+        title: tr('Core & Rules'),
         trailing: null,
       ),
       (
         pane: _SettingsPane.resources,
         icon: Icons.folder_zip_outlined,
-        title: '资源',
+        title: tr('Resources'),
         trailing: null,
       ),
       if (Platform.isWindows)
         (
           pane: _SettingsPane.desktop,
           icon: Icons.desktop_windows_outlined,
-          title: '桌面',
+          title: tr('Desktop'),
           trailing: null,
         ),
       (
         pane: _SettingsPane.backup,
         icon: Icons.backup_outlined,
-        title: '备份与恢复',
+        title: tr('Backup & Restore'),
         trailing: null,
       ),
       (
         pane: _SettingsPane.about,
         icon: Icons.info_outline_rounded,
-        title: '关于',
+        title: tr('About'),
         trailing: null,
       ),
     ];
@@ -240,15 +265,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ? _selectedPane
         : _SettingsPane.theme;
 
-    final detailWidget = switch (activePane) {
-      _SettingsPane.theme => const ThemeScreen(embedded: true),
-      _SettingsPane.network => const NetworkSettingsScreen(embedded: true),
-      _SettingsPane.core => const CoreSettingsScreen(embedded: true),
-      _SettingsPane.resources => const ResourcesSettingsScreen(embedded: true),
-      _SettingsPane.desktop => const DesktopSettingsScreen(embedded: true),
-      _SettingsPane.backup => const BackupRestoreScreen(embedded: true),
-      _SettingsPane.about => const AboutScreen(embedded: true),
-    };
+    final detailWidget = KeyedSubtree(
+      key: ValueKey((activePane, settings.language)),
+      child: switch (activePane) {
+        _SettingsPane.theme => const ThemeScreen(embedded: true),
+        _SettingsPane.network => const NetworkSettingsScreen(embedded: true),
+        _SettingsPane.core => const CoreSettingsScreen(embedded: true),
+        _SettingsPane.resources =>
+          const ResourcesSettingsScreen(embedded: true),
+        _SettingsPane.desktop => const DesktopSettingsScreen(embedded: true),
+        _SettingsPane.backup => const BackupRestoreScreen(embedded: true),
+        _SettingsPane.about => const AboutScreen(embedded: true),
+      },
+    );
 
     final dk = AxiomDesktopColors.of(context);
 
@@ -257,12 +286,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const DesktopSheetTopBar(title: '设置'),
+          DesktopSheetTopBar(
+            title: tr('Settings'),
+            trailing: [
+              DesktopActionButton(
+                label: settings.language.nativeLabel,
+                icon: Icons.language_rounded,
+                onTap: () => _pickLanguage(context, settings),
+              ),
+            ],
+          ),
           Expanded(
             child: Row(
               children: [
                 Container(
-                  width: 196,
+                  width: 208,
                   decoration: BoxDecoration(
                     color: dk.subtleBg,
                     border: Border(
