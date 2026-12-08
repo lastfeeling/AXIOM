@@ -5,6 +5,7 @@
   <p>Built with custom GLSL optical shaders, a native Win32 &amp; Android VpnService bridge, and an embedded <code>sing-box</code> core.</p>
 
   <p>
+    <a href="https://github.com/lastfeeling/AXIOM/actions/workflows/ci.yml"><img src="https://github.com/lastfeeling/AXIOM/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/lastfeeling/AXIOM/releases/latest"><img src="https://img.shields.io/github/v/release/lastfeeling/AXIOM?style=flat-square&color=007AFF&label=release" alt="Latest Release" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android%20ARM64-0F172A?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/core-sing--box%20v1.14-10B981?style=flat-square" alt="sing-box Core" />
@@ -28,10 +29,10 @@ Pre-built signed binaries are published on **[GitHub Releases](https://github.co
 
 | Platform | Package | Architecture | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | [`AXIOM-v1.0.13-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
-| **Windows 10 / 11** | [`AXIOM-v1.0.13-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
-| **Android 10+** | [`AXIOM-v1.0.13-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
-| **Android 10+** | [`AXIOM-v1.0.13-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
+| **Windows 10 / 11** | [`AXIOM-v1.0.14-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
+| **Windows 10 / 11** | [`AXIOM-v1.0.14-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
+| **Android 10+** | [`AXIOM-v1.0.14-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
+| **Android 10+** | [`AXIOM-v1.0.14-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
 
 Verify package integrity against `SHA256SUMS.txt` attached to each release.
 

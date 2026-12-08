@@ -19,8 +19,10 @@ import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.mifan.client.vpn.AxiomLocalResolver
+import app.mifan.client.vpn.AxiomNativeL10n
 import app.mifan.client.vpn.AxiomNetworkMonitor
 import app.mifan.client.vpn.AxiomPlatformHelper
+import app.mifan.client.vpn.AxiomTileService
 import app.mifan.client.vpn.MifanVpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -168,6 +170,19 @@ class MainActivity : FlutterActivity() {
                                 putExtra(MifanVpnService.EXTRA_NODE_NAME, nodeName)
                             }
                             startService(intent)
+                        }
+                        result.success(null)
+                    }
+                    "updateNativeL10n" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val labels = (call.arguments as? Map<String, Any?>) ?: emptyMap()
+                        AxiomNativeL10n.save(applicationContext, labels)
+                        AxiomTileService.requestUpdate(applicationContext)
+                        if (MifanVpnService.currentState == "connected") {
+                            val intent = Intent(this, MifanVpnService::class.java).apply {
+                                action = MifanVpnService.ACTION_UPDATE_L10N
+                            }
+                            runCatching { startService(intent) }
                         }
                         result.success(null)
                     }

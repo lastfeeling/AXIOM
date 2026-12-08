@@ -335,7 +335,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                           ],
                         ),
                         trailing: IconButton(
-                          tooltip: tr('Close connection'),
+                          tooltip: tr('Close Connection'),
                           icon: Icon(
                             Icons.cancel_outlined,
                             color: Theme.of(context).colorScheme.error,

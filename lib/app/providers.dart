@@ -753,6 +753,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       windowsHotkeyConflict: winHotkeyConflict,
     );
     _syncWindowsTray();
+    if (Platform.isAndroid) {
+      unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
+    }
     _startAutoUpdateScheduler();
 
     if (initialDeepLink != null && initialDeepLink.isNotEmpty) {
@@ -4380,12 +4383,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (languageChanged) {
       _lastTrayTooltip = '';
       _lastTrayStatus = '';
-      if (Platform.isAndroid && wasConnected) {
-        unawaited(
-          SingBoxCoreAdapter.updateAndroidActiveNodeName(
-            state.activeDisplayNodeName,
-          ),
-        );
+      if (Platform.isAndroid) {
+        unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
+        if (wasConnected) {
+          unawaited(
+            SingBoxCoreAdapter.updateAndroidActiveNodeName(
+              state.activeDisplayNodeName,
+            ),
+          );
+        }
       }
     }
     if (Platform.isWindows) {
@@ -4614,6 +4620,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       state = state.copyWith(windowsHotkeyConflict: hk.conflict);
     }
     _syncWindowsTray();
+    if (Platform.isAndroid) {
+      unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
+    }
     _scheduleLiveCoreReload();
   }
 

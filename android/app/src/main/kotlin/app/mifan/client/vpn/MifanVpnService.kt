@@ -72,6 +72,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         const val ACTION_STOP = "app.mifan.client.vpn.ACTION_STOP"
         const val ACTION_UPDATE_TRAFFIC = "app.mifan.client.vpn.ACTION_UPDATE_TRAFFIC"
         const val ACTION_UPDATE_NODE = "app.mifan.client.vpn.ACTION_UPDATE_NODE"
+        const val ACTION_UPDATE_L10N = "app.mifan.client.vpn.ACTION_UPDATE_L10N"
 
         const val EXTRA_CONFIG_JSON = "configJson"
         const val EXTRA_NODE_NAME = "nodeDisplayName"
@@ -85,10 +86,21 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             private set
 
         @Volatile
+        var currentNodeName: String = "AXIOM"
+            private set
+
+        @Volatile
         var statusListener: ((state: String, message: String?) -> Unit)? = null
 
         @Volatile
         private var libboxInitialized = false
+
+        fun hasSavedSession(context: Context): Boolean {
+            return runCatching {
+                val file = File(context.applicationContext.filesDir, LAST_SESSION_FILE)
+                file.exists() && file.length() > 32L
+            }.getOrDefault(false)
+        }
 
         fun isLibboxAvailable(): Boolean {
             return try {
@@ -143,6 +155,18 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     @Volatile
     private var screenReceiverRegistered = false
 
+    @Volatile
+    private var networkMonitorAcquired = false
+
+    @Volatile
+    private var lastUplinkBytes: Long = 0L
+
+    @Volatile
+    private var lastDownlinkBytes: Long = 0L
+
+    @Volatile
+    private var lastTotalDownBytes: Long = -1L
+
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
 
@@ -175,10 +199,12 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private val notifLock = Any()
-    private val notificationBuilder: NotificationCompat.Builder by lazy {
-        NotificationCompat.Builder(this, CHANNEL_ID)
+
+    private fun newNotificationBuilder(): NotificationCompat.Builder {
+        val labels = AxiomNativeL10n.get(this)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_axiom)
-            .setSubText("VPN Active")
+            .setSubText(labels.vpnActive)
             .setOngoing(true)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
@@ -188,7 +214,11 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", stopPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                labels.disconnect,
+                stopPendingIntent
+            )
     }
 
     private val screenStateReceiver = object : BroadcastReceiver() {
@@ -229,6 +259,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 val newName = intent.getStringExtra(EXTRA_NODE_NAME)
                 if (!newName.isNullOrBlank() && newName != activeNodeName) {
                     activeNodeName = newName
+                    currentNodeName = newName
+                    AxiomTileService.requestUpdate(this)
                     if (currentState == "connected" && isScreenInteractive()) {
                         updateNotificationIfChanged(
                             title = "AXIOM · $activeNodeName",
@@ -239,10 +271,32 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 return START_NOT_STICKY
             }
 
+            ACTION_UPDATE_L10N -> {
+                ensureNotificationChannel()
+                AxiomTileService.requestUpdate(this)
+                if (currentState == "connected") {
+                    if (lastTotalDownBytes >= 0L) {
+                        val labels = AxiomNativeL10n.get(this)
+                        val up = Libbox.formatBytes(lastUplinkBytes)
+                        val down = Libbox.formatBytes(lastDownlinkBytes)
+                        val totalDown = Libbox.formatBytes(lastTotalDownBytes)
+                        lastSpeedSummary = "↑ $up/s   ↓ $down/s  ·  ${labels.totalPrefix} ↓$totalDown"
+                    }
+                    lastNotifTitle = ""
+                    lastNotifContent = ""
+                    updateNotificationIfChanged(
+                        title = "AXIOM · $activeNodeName",
+                        content = lastSpeedSummary
+                    )
+                }
+                return START_NOT_STICKY
+            }
+
             ACTION_UPDATE_TRAFFIC -> {
                 val newNode = intent.getStringExtra(EXTRA_NODE_NAME)
                 if (!newNode.isNullOrBlank()) {
                     activeNodeName = newNode
+                    currentNodeName = newNode
                 }
                 val speed = intent.getStringExtra(EXTRA_SPEED_TEXT) ?: ""
                 val total = intent.getStringExtra(EXTRA_TOTAL_TEXT) ?: ""
@@ -280,12 +334,15 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     return START_NOT_STICKY
                 }
 
+                currentNodeName = activeNodeName
                 lastNotifTitle = ""
                 lastNotifContent = ""
+                lastTotalDownBytes = -1L
+                ensureNotificationChannel()
                 startForegroundCompat(
                     buildNotificationLocked(
                         title = "AXIOM · $activeNodeName",
-                        content = "Establishing encrypted tunnel..."
+                        content = AxiomNativeL10n.get(this).connecting
                     )
                 )
                 val finalCfg = configJson
@@ -353,8 +410,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         try {
             ensureLibboxSetupStatic(applicationContext)
-            // Start monitoring physical non-VPN network BEFORE sing-box binds sockets or resolves DNS!
-            AxiomNetworkMonitor.start(applicationContext)
+            // Start monitoring physical non-VPN network ONCE per VPN lifecycle (strictly paired with stopCoreObjectsOnly)
+            acquireNetworkMonitorOnce()
 
             val version = runCatching { Libbox.version() }.getOrDefault("1.14")
             val server = CommandServer(this, this)
@@ -479,10 +536,14 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         override fun writeStatus(message: StatusMessage?) {
             if (message == null || statusEpoch.get() != epoch) return
             if (currentState != "connected" || !isScreenInteractive()) return
+            lastUplinkBytes = message.uplink
+            lastDownlinkBytes = message.downlink
+            lastTotalDownBytes = message.downlinkTotal
             val up = Libbox.formatBytes(message.uplink)
             val down = Libbox.formatBytes(message.downlink)
             val totalDown = Libbox.formatBytes(message.downlinkTotal)
-            val summary = "↑ $up/s   ↓ $down/s  ·  Total ↓$totalDown"
+            val totalPrefix = AxiomNativeL10n.get(this@MifanVpnService).totalPrefix
+            val summary = "↑ $up/s   ↓ $down/s  ·  $totalPrefix ↓$totalDown"
             lastSpeedSummary = summary
             updateNotificationIfChanged(
                 title = "AXIOM · $activeNodeName",
@@ -655,8 +716,15 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         return pfd.fd
     }
 
+    private fun acquireNetworkMonitorOnce() {
+        if (!networkMonitorAcquired) {
+            networkMonitorAcquired = true
+            AxiomNetworkMonitor.start(applicationContext)
+        }
+    }
+
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        AxiomNetworkMonitor.start(applicationContext)
+        acquireNetworkMonitorOnce()
         AxiomNetworkMonitor.addListener(listener)
     }
 
@@ -771,7 +839,10 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         if (pfd != null) {
             runCatching { pfd.close() }
         }
-        AxiomNetworkMonitor.stop()
+        if (networkMonitorAcquired) {
+            networkMonitorAcquired = false
+            AxiomNetworkMonitor.stop()
+        }
     }
 
     private fun stopTunnel(notify: Boolean) {
@@ -788,16 +859,18 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun emitState(state: String, message: String?) {
         currentState = state
         statusListener?.invoke(state, message)
+        AxiomTileService.requestUpdate(this)
     }
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val labels = AxiomNativeL10n.get(this)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "AXIOM Tunnel Status",
+                labels.channelName,
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Displays active proxy node and live throughput"
+                description = labels.channelDesc
                 setShowBadge(false)
                 enableVibration(false)
                 setSound(null, null)
@@ -810,7 +883,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         synchronized(notifLock) {
             lastNotifTitle = title
             lastNotifContent = content
-            return notificationBuilder
+            return newNotificationBuilder()
                 .setContentTitle(title)
                 .setContentText(content)
                 .build()

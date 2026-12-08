@@ -512,6 +512,24 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     } catch (_) {}
   }
 
+  static Future<void> syncAndroidNativeLabels() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _methodChannel.invokeMethod<void>('updateNativeL10n', {
+        'vpnActive': tr('VPN Active'),
+        'disconnect': tr('Disconnect'),
+        'connecting': tr('Establishing encrypted tunnel...'),
+        'totalPrefix': tr('Total'),
+        'channelName': tr('AXIOM Tunnel Status'),
+        'channelDesc': tr('Displays active proxy node and live throughput'),
+        'tileLabel': 'AXIOM',
+        'tileDisconnected': tr('Disconnected'),
+        'tileConnecting': tr('Connecting...'),
+        'tileConnected': tr('VPN Connected'),
+      });
+    } catch (_) {}
+  }
+
   static Future<({bool ok, String? error})> startAndroidEphemeralCore(
     String configJson,
   ) async {

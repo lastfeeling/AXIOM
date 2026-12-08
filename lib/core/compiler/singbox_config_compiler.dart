@@ -131,6 +131,114 @@ class SingBoxConfigCompiler {
     'uz.unnarsx.cherrygram',
     'it.octogram.android',
   ];
+
+  /// Domestic HTTPDNS & local-auth domains that must resolve via direct DNS (never FakeIP)
+  /// and bypass `geosite-category-ads-all` when Regional Direct Services are direct.
+  static const List<String> domesticHttpDnsDomains = <String>[
+    'dig.bdurl.net',
+    'sf3-ttcdn-tos.pstatp.com',
+    'dns.weixin.qq.com',
+    'dns.weixin.qq.com.cn',
+    'httpdns.alicdn.com',
+    'httpdns.n.netease.com',
+    'httpdns.bilivideo.com',
+    'httpdns.meituan.com',
+    'httpdns.baidu.com',
+    'dns.jd.com',
+    'resolver.msg.xiaomi.net',
+    'localhost.ptlogin2.qq.com',
+    'localhost.sec.qq.com',
+  ];
+
+  /// Extra ByteDance / Douyin image CDN suffixes not yet covered by older geosite snapshots.
+  static const List<String> domesticMediaExtraSuffixes = <String>[
+    'bytedtos.com',
+    'byteeffecttos.com',
+    'bdxiguapic.com',
+  ];
+
+  /// Local LAN, OS connectivity probes, and NTP suffixes that must always resolve via real IP
+  /// rather than FakeIP (`198.18.0.0/15`).
+  static const List<String> fakeIpDirectBypassSuffixes = <String>[
+    'lan',
+    'local',
+    'home.arpa',
+    'msftconnecttest.com',
+    'msftncsi.com',
+    'pool.ntp.org',
+    'ntp.aliyun.com',
+    'time.windows.com',
+    'time.apple.com',
+  ];
+
+  /// Builds `blockQuic` route rules that reject proxy-bound QUIC / UDP:443 without breaking
+  /// domestic direct QUIC traffic (Douyin, Bilibili, WeChat, etc.).
+  static List<Map<String, dynamic>> buildQuicBlockRules({
+    required RoutingAndDnsConfig routing,
+    required RulesetPaths rulesetPaths,
+    required Set<String> usedRuleSetTags,
+    bool forceBypassCn = false,
+  }) {
+    if (!routing.blockQuic) return const [];
+    if (!forceBypassCn && routing.preset == RoutingPreset.directAll) {
+      return const [];
+    }
+    if (!forceBypassCn && routing.preset == RoutingPreset.globalProxy) {
+      return [
+        {'protocol': 'quic', 'action': 'reject'},
+        {'network': 'udp', 'port': [443], 'action': 'reject'},
+      ];
+    }
+
+    final cnTags = <String>[
+      if (rulesetPaths.has('geosite-cn')) 'geosite-cn',
+      if (rulesetPaths.has('geoip-cn')) 'geoip-cn',
+    ];
+    if (cnTags.isNotEmpty) {
+      usedRuleSetTags.addAll(cnTags);
+      return [
+        {
+          'type': 'logical',
+          'mode': 'and',
+          'rules': [
+            {
+              'type': 'logical',
+              'mode': 'or',
+              'rules': [
+                {'protocol': 'quic'},
+                {'network': 'udp', 'port': [443]},
+              ],
+            },
+            {'rule_set': cnTags, 'invert': true},
+            {'domain_suffix': domesticMediaExtraSuffixes, 'invert': true},
+            {'domain': domesticHttpDnsDomains, 'invert': true},
+          ],
+          'action': 'reject',
+        },
+      ];
+    }
+
+    return [
+      {
+        'type': 'logical',
+        'mode': 'and',
+        'rules': [
+          {
+            'type': 'logical',
+            'mode': 'or',
+            'rules': [
+              {'protocol': 'quic'},
+              {'network': 'udp', 'port': [443]},
+            ],
+          },
+          {'domain_suffix': domesticMediaExtraSuffixes, 'invert': true},
+          {'domain': domesticHttpDnsDomains, 'invert': true},
+        ],
+        'action': 'reject',
+      },
+    ];
+  }
+
   static const String kProbeInboundTag = 'axiom-probe-in';
 
   static CompiledSingBoxConfig compileNodeMode({
@@ -1048,13 +1156,30 @@ class SingBoxConfigCompiler {
       }
     }
 
+    // Always resolve LAN, OS connectivity probes, and NTP servers with real direct IPs (never FakeIP)
+    if (routing.dnsMode == DnsMode.fakeIp) {
+      rules.add({
+        'domain_suffix': fakeIpDirectBypassSuffixes,
+        'action': 'route',
+        'server': 'dns_direct',
+      });
+    }
+
     // Built-in category DNS rules (only in non-directAll/non-globalProxy presets, except adblock)
-    final hasDomesticDirect = builtIns.any(
-      (p) =>
-          p.enabled &&
-          p.category == BuiltInRuleCategory.domesticMedia &&
-          p.action == RuleActionType.direct,
-    );
+    final hasDomesticDirect = routing.preset != RoutingPreset.globalProxy &&
+        builtIns.any(
+          (p) =>
+              p.enabled &&
+              p.category == BuiltInRuleCategory.domesticMedia &&
+              p.action == RuleActionType.direct,
+        );
+    if (hasDomesticDirect) {
+      rules.add({
+        'domain': domesticHttpDnsDomains,
+        'action': 'route',
+        'server': 'dns_direct',
+      });
+    }
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
       final isAd = policy.category == BuiltInRuleCategory.adBlock;
@@ -1063,20 +1188,9 @@ class SingBoxConfigCompiler {
               routing.preset == RoutingPreset.directAll)) {
         continue;
       }
-      if (isAd && hasDomesticDirect) {
-        rules.add({
-          'domain': ['dig.bdurl.net', 'sf3-ttcdn-tos.pstatp.com'],
-          'action': 'route',
-          'server': 'dns_direct',
-        });
-      }
       if (policy.category == BuiltInRuleCategory.domesticMedia) {
         rules.add({
-          'domain_suffix': [
-            'bytedtos.com',
-            'byteeffecttos.com',
-            'bdxiguapic.com',
-          ],
+          'domain_suffix': domesticMediaExtraSuffixes,
           'action': 'route',
           'server': policy.action == RuleActionType.direct
               ? 'dns_direct'
@@ -1274,10 +1388,6 @@ class SingBoxConfigCompiler {
               routing.preset == RoutingPreset.directAll ? 'direct' : 'proxy',
         },
       {'ip_is_private': true, 'outbound': 'direct'},
-      if (routing.blockQuic) ...[
-        {'protocol': 'quic', 'action': 'reject'},
-        {'network': 'udp', 'port': [443], 'action': 'reject'},
-      ],
     ];
 
     // 1. User custom rules (highest priority)
@@ -1316,13 +1426,30 @@ class SingBoxConfigCompiler {
       rules.add(map);
     }
 
-    // 2. Built-in 32 ultra-granular rule categories
-    final hasDomesticDirect = builtIns.any(
-      (p) =>
-          p.enabled &&
-          p.category == BuiltInRuleCategory.domesticMedia &&
-          p.action == RuleActionType.direct,
+    // 1c. Reject proxy-bound QUIC / UDP:443 after user custom rules while preserving domestic direct QUIC
+    rules.addAll(
+      buildQuicBlockRules(
+        routing: routing,
+        rulesetPaths: rulesetPaths,
+        usedRuleSetTags: usedRuleSetTags,
+      ),
     );
+
+    // 2. Built-in 32 ultra-granular rule categories
+    final hasDomesticDirect = routing.preset != RoutingPreset.globalProxy &&
+        builtIns.any(
+          (p) =>
+              p.enabled &&
+              p.category == BuiltInRuleCategory.domesticMedia &&
+              p.action == RuleActionType.direct,
+        );
+    if (hasDomesticDirect) {
+      // Prevent geosite-category-ads-all from blocking major domestic HTTPDNS & core CDN assets
+      rules.add({
+        'domain': domesticHttpDnsDomains,
+        'outbound': 'direct',
+      });
+    }
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
       final isAlwaysHonored = policy.category == BuiltInRuleCategory.adBlock ||
@@ -1353,22 +1480,10 @@ class SingBoxConfigCompiler {
         }
       }
 
-      // Prevent geosite-category-ads-all from blocking ByteDance HTTPDNS & core CDN assets
-      if (policy.category == BuiltInRuleCategory.adBlock && hasDomesticDirect) {
-        rules.add({
-          'domain': ['dig.bdurl.net', 'sf3-ttcdn-tos.pstatp.com'],
-          'outbound': 'direct',
-        });
-      }
-
       // Supplement missing ByteDance image CDN suffixes for Domestic Media
       if (policy.category == BuiltInRuleCategory.domesticMedia) {
         rules.add(attachAction({
-          'domain_suffix': [
-            'bytedtos.com',
-            'byteeffecttos.com',
-            'bdxiguapic.com',
-          ],
+          'domain_suffix': domesticMediaExtraSuffixes,
         }));
       }
 

@@ -217,10 +217,6 @@ class FullClashProfileCompiler {
           'outbound': primaryTag,
         },
       {'ip_is_private': true, 'outbound': 'direct'},
-      if (routing.blockQuic) ...[
-        {'protocol': 'quic', 'action': 'reject'},
-        {'network': 'udp', 'port': [443], 'action': 'reject'},
-      ],
     ];
 
     final neededRuleSets = <String>{};
@@ -284,6 +280,15 @@ class FullClashProfileCompiler {
         routeRules.add(ruleMap);
       }
     }
+    // Reject proxy-bound QUIC / UDP:443 after user custom rules while preserving domestic direct QUIC
+    routeRules.addAll(
+      SingBoxConfigCompiler.buildQuicBlockRules(
+        routing: routing,
+        rulesetPaths: rulesetPaths,
+        usedRuleSetTags: neededRuleSets,
+        forceBypassCn: true,
+      ),
+    );
     final preProfileRuleCount = routeRules.length;
 
     // Parse native Clash YAML `rule-providers` that already expose direct `.srs` binary URLs
@@ -651,6 +656,19 @@ class FullClashProfileCompiler {
               'action': 'route',
               'server': 'dns_remote',
             },
+          if (routing.dnsMode == DnsMode.fakeIp) ...[
+            {
+              'domain_suffix':
+                  SingBoxConfigCompiler.fakeIpDirectBypassSuffixes,
+              'action': 'route',
+              'server': 'dns_direct',
+            },
+            {
+              'domain': SingBoxConfigCompiler.domesticHttpDnsDomains,
+              'action': 'route',
+              'server': 'dns_direct',
+            },
+          ],
           if (neededRuleSets.contains('geosite-cn'))
             {
               'rule_set': ['geosite-cn'],

@@ -13,6 +13,100 @@ import '../../ui/liquid_glass/liquid_glass_widgets.dart';
 class PerAppProxyScreen extends ConsumerStatefulWidget {
   const PerAppProxyScreen({super.key});
 
+  /// Curated package IDs for common mainland China everyday apps (messaging,
+  /// payments, banking, short video, shopping, maps, travel, cloud, work)
+  /// that benefit from bypassing Android VPN TUN directly.
+  static const Set<String> domesticBypassPackages = <String>{
+    // Messaging & Social
+    'com.tencent.mm',
+    'com.tencent.mobileqq',
+    'com.tencent.tim',
+    'com.sina.weibo',
+    'com.xingin.xhs',
+    'com.zhihu.android',
+    'com.douban.frodo',
+    'com.baidu.tieba',
+    'com.coolapk.market',
+    // Short Video, Streaming & Music
+    'com.ss.android.ugc.aweme',
+    'com.ss.android.ugc.aweme.lite',
+    'com.smile.gifmaker',
+    'com.kuaishou.nebula',
+    'tv.danmaku.bili',
+    'com.bilibili.app.in',
+    'com.qiyi.video',
+    'com.tencent.qqlive',
+    'com.youku.phone',
+    'com.hunantv.imgo.activity',
+    'com.netease.cloudmusic',
+    'com.tencent.qqmusic',
+    'com.kugou.android',
+    'cn.kuwo.player',
+    'com.ximalaya.ting.android',
+    // Payments & Banking
+    'com.eg.android.AlipayGphone',
+    'com.unionpay',
+    'com.icbc',
+    'cmb.pb',
+    'com.chinamworld.main',
+    'com.android.bankabc',
+    'com.chinamworld.bocmbci',
+    'com.yitong.mbank.psbc',
+    'com.bankcomm.Bankcomm',
+    'com.pingan.paces.ccms',
+    'com.ecitic.bank.mobile',
+    'com.spdbccc.app',
+    'com.cib.cibmb',
+    'com.cebbank.mobile.cemb',
+    // Shopping, Local Life & Delivery
+    'com.taobao.taobao',
+    'com.taobao.idlefish',
+    'com.tmall.wireless',
+    'com.jingdong.app.mall',
+    'com.xunmeng.pinduoduo',
+    'com.sankuai.meituan',
+    'me.ele',
+    'com.dianping.v1',
+    'com.achievo.vipshop',
+    'com.sf.activity',
+    'com.cainiao.wireless',
+    // Maps, Ride-Hailing & Travel
+    'com.autonavi.minimap',
+    'com.baidu.BaiduMap',
+    'com.tencent.map',
+    'com.sdu.didi.psnger',
+    'com.MobileTicket',
+    'ctrip.android.view',
+    'com.Qunar',
+    'com.taobao.trip',
+    'com.umetrip.android.msky.app',
+    // Work, Cloud, Reading & Smart Home
+    'com.alibaba.android.rimet',
+    'com.ss.android.lark',
+    'com.tencent.wework',
+    'com.tencent.wemeet.app',
+    'cn.wps.moffice_eng',
+    'com.baidu.netdisk',
+    'com.alicloud.databox',
+    'com.quark.browser',
+    'com.UCMobile',
+    'com.baidu.searchbox',
+    'com.dragon.read',
+    'com.tencent.weread',
+    'com.xiaomi.smarthome',
+    'com.huawei.health',
+  };
+
+  /// Filters installed package names against [domesticBypassPackages].
+  static List<String> matchDomesticBypassPackages(
+    Iterable<InstalledAppInfo> installedApps,
+  ) {
+    return installedApps
+        .where((a) => domesticBypassPackages.contains(a.packageName))
+        .map((a) => a.packageName)
+        .toList(growable: false);
+  }
+
   @override
   ConsumerState<PerAppProxyScreen> createState() => _PerAppProxyScreenState();
 }
@@ -84,6 +178,59 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
       notifier.updateRouting(
         ui.data.routing.copyWith(
           perAppConfig: perApp.copyWith(packages: next.toList()),
+        ),
+      );
+    }
+
+    final matchedDomestic =
+        PerAppProxyScreen.matchDomesticBypassPackages(_apps);
+    final allDomesticBypassed = perApp.mode == PerAppProxyMode.bypassSelected &&
+        matchedDomestic.isNotEmpty &&
+        matchedDomestic.every(selectedSet.contains);
+
+    void toggleDomesticPreset() {
+      if (matchedDomestic.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('No preset domestic apps found'))),
+        );
+        return;
+      }
+      if (allDomesticBypassed) {
+        final next = {...selectedSet}..removeAll(matchedDomestic);
+        notifier.updateRouting(
+          ui.data.routing.copyWith(
+            perAppConfig: perApp.copyWith(packages: next.toList()),
+          ),
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              trArgs(
+                'Removed {count} preset domestic apps',
+                {'count': matchedDomestic.length},
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      final next = {...selectedSet, ...matchedDomestic};
+      notifier.updateRouting(
+        ui.data.routing.copyWith(
+          perAppConfig: perApp.copyWith(
+            mode: PerAppProxyMode.bypassSelected,
+            packages: next.toList(),
+          ),
+        ),
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            trArgs(
+              'Applied {count} domestic apps to bypass',
+              {'count': matchedDomestic.length},
+            ),
+          ),
         ),
       );
     }
@@ -165,6 +312,81 @@ class _PerAppProxyScreenState extends ConsumerState<PerAppProxyScreen> {
                           ),
                         ],
                       ),
+                      if (!_loading &&
+                          perApp.mode != PerAppProxyMode.allowSelected) ...[
+                        const SizedBox(height: 8),
+                        Material(
+                          color: allDomesticBypassed
+                              ? scheme.primary.withValues(alpha: 0.12)
+                              : MifanSurfaceLevel.card.colorOf(scheme),
+                          borderRadius: BorderRadius.circular(14),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: toggleDomesticPreset,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 44),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      allDomesticBypassed
+                                          ? Icons.check_circle_rounded
+                                          : Icons.bolt_rounded,
+                                      size: 19,
+                                      color: allDomesticBypassed
+                                          ? scheme.primary
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        tr('Bypass Domestic Apps'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                          color: allDomesticBypassed
+                                              ? scheme.primary
+                                              : scheme.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    if (matchedDomestic.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: scheme.primary.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          allDomesticBypassed
+                                              ? '${tr('Applied')} · ${matchedDomestic.length}'
+                                              : '${matchedDomestic.length}',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

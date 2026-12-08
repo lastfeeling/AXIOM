@@ -62,11 +62,11 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
+          - **Android IPv4-Only TUN Fix & Zero Monitor Leak**: Avoids advertising fake IPv6 TUN routes when \`ipv6Enabled\` is off (fixing IPv6 CDN blackholes in HTTPDNS apps on IPv4-only Wi-Fi) and pairs \`AxiomNetworkMonitor\` acquisition/release 1:1.
+          - **Android Quick Settings Tile & Native Localization**: Toggle AXIOM directly from the Android Quick Settings shade (\`AxiomTileService\`) with live EN/ZH localized notifications synced to in-app language settings, plus one-tap domestic app bypass presets in Per-App Proxy.
+          - **Smart Proxy-Only QUIC Blocking & Domestic HTTPDNS/FakeIP Hardening**: Rejects proxy-bound QUIC without disrupting domestic direct QUIC traffic, and shields major domestic HTTPDNS, LAN, NCSI, and NTP domains from ad-block false positives and FakeIP hijacking.
           - **GPU-Accelerated Liquid Glass UI**: Custom GLSL fragment shaders (\`liquid_glass.frag\` & \`liquid_mesh.frag\`) with real-time Snell refraction, chromatic dispersion, 6-layer choreographed M3 superellipse launch actuator, and zero-cost solid fallback mode.
-          - **Bilingual Interface**: Native **English** default with instant in-app switching between **English** and **Simplified Chinese**.
-          - **Zero-Wakeup Mobile Telemetry**: Native Android \`libbox.CommandClient\` integration that automatically suspends IPC tickers when the screen turns off, eliminating background battery wakeups.
           - **Native Windows Desktop Bridge**: Win32 system tray controller, DWM Mica/Acrylic window integration, automatic system proxy crash-recovery guard, on-demand UAC elevation for TUN mode, and global hotkey (\`Ctrl+Alt+A\`).
-          - **Deterministic Routing & Multi-Hop Chains**: Cycle-checked DAG outbound detour chains, 32 built-in service routing categories, split-horizon DoH/FakeIP DNS, and atomic \`.bak\` state persistence.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

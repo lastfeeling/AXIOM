@@ -536,7 +536,19 @@ rules:
           .cast<Map<String, dynamic>>();
       final nodeRuleSets = (nodeRoute['rule_set'] as List<dynamic>)
           .cast<Map<String, dynamic>>();
-      expect(nodeRules.any((r) => r['protocol'] == 'quic' && r['action'] == 'reject'), isTrue);
+      expect(
+        nodeRules.any((r) {
+          if (r['type'] != 'logical' || r['action'] != 'reject') return false;
+          final sub = (r['rules'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+          final hasQuicOr = sub.any((s) {
+            final nested = (s['rules'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+            return nested.any((n) => n['protocol'] == 'quic');
+          });
+          final hasCnInvert = sub.any((s) => s['invert'] == true);
+          return hasQuicOr && hasCnInvert;
+        }),
+        isTrue,
+      );
       expect(nodeRules.any((r) => r['protocol'] == 'bittorrent' && r['outbound'] == 'direct'), isTrue);
       expect(nodeRuleSets.any((rs) => rs['tag'] == 'remote_emby_rs' && rs['type'] == 'remote'), isTrue);
       // Verify gameDownloads (steam@cn) comes BEFORE steamAndGames (steam)!
