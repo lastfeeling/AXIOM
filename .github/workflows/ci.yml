@@ -25,10 +25,27 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install dependencies
+      - name: Cache compiled .srs rulesets
+        id: cache-rulesets
+        uses: actions/cache@v4
+        with:
+          path: assets/rulesets
+          key: rulesets-v1-${{ hashFiles('scripts/rulesets_manifest.txt') }}
+
+      - name: Fetch MetaCubeX .srs rulesets
+        if: steps.cache-rulesets.outputs.cache-hit != 'true'
         run: |
           mkdir -p assets/rulesets
-          flutter pub get
+          BASE="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
+          grep -v '^[[:space:]]*#' scripts/rulesets_manifest.txt | grep -v '^[[:space:]]*$' | tr -d '\r' | xargs -P 8 -I {} sh -c '
+            entry="$1"
+            type="${entry%%/*}"
+            name="${entry#*/}"
+            curl -fLsS --retry 3 -o "assets/rulesets/${type}-${name}.srs" "'"$BASE"'/${type}/${name}.srs"
+          ' _ {}
+
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Static analysis
         run: flutter analyze --no-fatal-infos
