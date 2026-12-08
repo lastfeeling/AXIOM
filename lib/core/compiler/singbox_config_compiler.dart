@@ -941,7 +941,7 @@ class SingBoxConfigCompiler {
     if (includeTun) {
       final addresses = <String>[
         '172.19.0.1/30',
-        if (routing.ipv6Enabled || isAndroid) 'fdfe:dcba:9876::1/126',
+        if (routing.ipv6Enabled) 'fdfe:dcba:9876::1/126',
       ];
       final effectiveMtu = isAndroid
           ? ((settings.tunMtu >= 1280 && settings.tunMtu <= 1500)
@@ -1049,6 +1049,12 @@ class SingBoxConfigCompiler {
     }
 
     // Built-in category DNS rules (only in non-directAll/non-globalProxy presets, except adblock)
+    final hasDomesticDirect = builtIns.any(
+      (p) =>
+          p.enabled &&
+          p.category == BuiltInRuleCategory.domesticMedia &&
+          p.action == RuleActionType.direct,
+    );
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
       final isAd = policy.category == BuiltInRuleCategory.adBlock;
@@ -1056,6 +1062,28 @@ class SingBoxConfigCompiler {
           (routing.preset == RoutingPreset.globalProxy ||
               routing.preset == RoutingPreset.directAll)) {
         continue;
+      }
+      if (isAd && hasDomesticDirect) {
+        rules.add({
+          'domain': ['dig.bdurl.net', 'sf3-ttcdn-tos.pstatp.com'],
+          'action': 'route',
+          'server': 'dns_direct',
+        });
+      }
+      if (policy.category == BuiltInRuleCategory.domesticMedia) {
+        rules.add({
+          'domain_suffix': [
+            'bytedtos.com',
+            'byteeffecttos.com',
+            'bdxiguapic.com',
+          ],
+          'action': 'route',
+          'server': policy.action == RuleActionType.direct
+              ? 'dns_direct'
+              : (routing.dnsMode == DnsMode.fakeIp
+                  ? 'dns_fakeip'
+                  : 'dns_remote'),
+        });
       }
       final availableTags =
           policy.category.dnsRuleSetTags.where(rulesetPaths.has).toList();
@@ -1289,6 +1317,12 @@ class SingBoxConfigCompiler {
     }
 
     // 2. Built-in 32 ultra-granular rule categories
+    final hasDomesticDirect = builtIns.any(
+      (p) =>
+          p.enabled &&
+          p.category == BuiltInRuleCategory.domesticMedia &&
+          p.action == RuleActionType.direct,
+    );
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
       final isAlwaysHonored = policy.category == BuiltInRuleCategory.adBlock ||
@@ -1317,6 +1351,25 @@ class SingBoxConfigCompiler {
                 policy.targetNodeId != null ? byId[policy.targetNodeId] : null;
             return {...base, 'outbound': target?.tag ?? 'proxy'};
         }
+      }
+
+      // Prevent geosite-category-ads-all from blocking ByteDance HTTPDNS & core CDN assets
+      if (policy.category == BuiltInRuleCategory.adBlock && hasDomesticDirect) {
+        rules.add({
+          'domain': ['dig.bdurl.net', 'sf3-ttcdn-tos.pstatp.com'],
+          'outbound': 'direct',
+        });
+      }
+
+      // Supplement missing ByteDance image CDN suffixes for Domestic Media
+      if (policy.category == BuiltInRuleCategory.domesticMedia) {
+        rules.add(attachAction({
+          'domain_suffix': [
+            'bytedtos.com',
+            'byteeffecttos.com',
+            'bdxiguapic.com',
+          ],
+        }));
       }
 
       // Protocol-level BitTorrent / PT guard (catches raw BT/uTP peers beyond tracker domains!)

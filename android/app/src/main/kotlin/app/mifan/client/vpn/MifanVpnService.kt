@@ -534,10 +534,9 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             builder.addAddress(p.address(), p.prefix())
             hasV6Addr = true
         }
-        if (!hasV6Addr) {
-            builder.addAddress("fdfe:dcba:9876::1", 126)
-            hasV6Addr = true
-        }
+        // Do NOT force an IPv6 TUN address when sing-box config has ipv6Enabled=false:
+        // advertising a fake IPv6 route on IPv4-only Wi-Fi causes apps with HTTPDNS
+        // (e.g., Douyin TTNet) to dial unreachable IPv6 CDN addresses (`network is unreachable`).
 
         // 2. DNS Servers inside TUN
         var addedDns = false
@@ -570,13 +569,15 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     builder.addRoute("0.0.0.0", 0)
                 }
 
-                val r6 = options.inet6RouteAddress
-                if (r6.hasNext()) {
-                    while (r6.hasNext()) {
-                        builder.addRoute(r6.next().toIpPrefixCompat())
+                if (hasV6Addr) {
+                    val r6 = options.inet6RouteAddress
+                    if (r6.hasNext()) {
+                        while (r6.hasNext()) {
+                            builder.addRoute(r6.next().toIpPrefixCompat())
+                        }
+                    } else {
+                        builder.addRoute("::", 0)
                     }
-                } else if (hasV6Addr) {
-                    builder.addRoute("::", 0)
                 }
 
                 val ex4 = options.inet4RouteExcludeAddress
@@ -584,9 +585,11 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     runCatching { builder.excludeRoute(ex4.next().toIpPrefixCompat()) }
                 }
 
-                val ex6 = options.inet6RouteExcludeAddress
-                while (ex6.hasNext()) {
-                    runCatching { builder.excludeRoute(ex6.next().toIpPrefixCompat()) }
+                if (hasV6Addr) {
+                    val ex6 = options.inet6RouteExcludeAddress
+                    while (ex6.hasNext()) {
+                        runCatching { builder.excludeRoute(ex6.next().toIpPrefixCompat()) }
+                    }
                 }
             } else {
                 var addedV4 = false
@@ -600,15 +603,17 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     builder.addRoute("0.0.0.0", 0)
                 }
 
-                var addedV6 = false
-                val r6 = options.inet6RouteRange
-                while (r6.hasNext()) {
-                    val p = r6.next()
-                    builder.addRoute(p.address(), p.prefix())
-                    addedV6 = true
-                }
-                if (!addedV6 && hasV6Addr) {
-                    builder.addRoute("::", 0)
+                if (hasV6Addr) {
+                    var addedV6 = false
+                    val r6 = options.inet6RouteRange
+                    while (r6.hasNext()) {
+                        val p = r6.next()
+                        builder.addRoute(p.address(), p.prefix())
+                        addedV6 = true
+                    }
+                    if (!addedV6) {
+                        builder.addRoute("::", 0)
+                    }
                 }
             }
         }

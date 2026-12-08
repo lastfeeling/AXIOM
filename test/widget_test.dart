@@ -250,10 +250,28 @@ rules:
     final tun = inbounds.firstWhere(
       (e) => (e as Map<String, dynamic>)['type'] == 'tun',
     ) as Map<String, dynamic>;
-    // Legacy 9000 MTU must be clamped to 1400 on Android, gvisor stack & dual-stack IPv6 TUN address!
+    // Legacy 9000 MTU must be clamped to 1400 on Android, gvisor stack, and IPv4-only TUN when ipv6Enabled=false
+    // (avoiding fake IPv6 routes on IPv4-only Wi-Fi that break HTTPDNS CDN apps like Douyin).
     expect(tun['mtu'], 1400);
     expect(tun['stack'], 'gvisor');
-    expect((tun['address'] as List<dynamic>), contains('fdfe:dcba:9876::1/126'));
+    expect((tun['address'] as List<dynamic>), equals(['172.19.0.1/30']));
+
+    final compiledV6 = FullClashProfileCompiler.compile(
+      yamlText: clashWithRuleSet,
+      routing: const RoutingAndDnsConfig(ipv6Enabled: true),
+      settings: const AppSettings(tunMtu: 1400),
+      rulesetPaths: const RulesetPaths(),
+      clashSecret: 'sec',
+      includeTun: true,
+      isAndroid: true,
+    );
+    final tunV6 = (compiledV6.configMap['inbounds'] as List<dynamic>)
+        .firstWhere((e) => (e as Map<String, dynamic>)['type'] == 'tun')
+        as Map<String, dynamic>;
+    expect(
+      (tunV6['address'] as List<dynamic>),
+      contains('fdfe:dcba:9876::1/126'),
+    );
 
     final route = compiled.configMap['route'] as Map<String, dynamic>;
     expect(route['auto_detect_interface'], isTrue);

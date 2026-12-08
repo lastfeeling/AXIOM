@@ -596,7 +596,7 @@ class FullClashProfileCompiler {
           'tag': 'tun-in',
           'address': [
             '172.19.0.1/30',
-            if (routing.ipv6Enabled || isAndroid) 'fdfe:dcba:9876::1/126',
+            if (routing.ipv6Enabled) 'fdfe:dcba:9876::1/126',
           ],
           'mtu': effectiveMtu,
           'auto_route': true,
