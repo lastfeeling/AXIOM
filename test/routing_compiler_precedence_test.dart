@@ -7,11 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/l10n/app_i18n.dart';
+import 'package:mifan/core/parser/node_display_cleaner.dart';
+import 'package:mifan/core/parser/node_rename_engine.dart';
 import 'package:mifan/features/per_app_proxy/per_app_proxy_screen.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
 import 'package:mifan/models/proxy_protocol.dart';
 import 'package:mifan/models/routing_config.dart';
+import 'package:mifan/models/subscription_group.dart';
 import 'package:mifan/models/telemetry.dart';
 
 void main() {
@@ -383,6 +386,64 @@ rules:
       await tester.pumpAndSettle();
       expect(find.text(tr('Bypass Domestic Apps')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    test('NodeDisplayCleaner groups flagless CJK node names into exact regions and filters CJK info nodes', () async {
+      await AppI18n.ensureLoaded();
+      AppI18n.setLanguage(AppLanguage.zh);
+      addTearDown(() => AppI18n.setLanguage(AppLanguage.en));
+
+      ProxyNode mk(String id, String name) => ProxyNode(
+            id: id,
+            groupId: 'g1',
+            name: name,
+            protocol: ProxyProtocol.vless,
+            server: '$id.example.com',
+            port: 443,
+            uuid: '11111111-2222-3333-4444-555555555555',
+          );
+
+      // Flagless CJK names matching real subscriptions (HK, US, ID vs IN, LA, AE, MA, RS, HR, AL, CR)
+      final nodes = <ProxyNode>[
+        mk('hk1', 'lite-\u9999\u6e2f-01'),
+        mk('us1', 'pro-\u7f8e\u56fd01'),
+        mk('id1', 'pro-\u5370\u5ea6\u5c3c\u897f\u4e9a-2x'),
+        mk('in1', 'pro-\u5370\u5ea6-2x'),
+        mk('la1', 'pro-\u8001\u631d-2x'),
+        mk('ae1', 'pro-\u8fea\u62dc-2x'),
+        mk('ma1', 'pro-\u6469\u6d1b\u54e5-5x'),
+        mk('rs1', 'pro-\u585e\u5c14\u7ef4\u4e9a-2x'),
+        mk('hr1', 'pro-\u514b\u7f57\u5730\u4e9a-2x'),
+        mk('al1', 'pro-\u963f\u5c14\u5df4\u5c3c\u4e9a-2x'),
+        mk('cr1', 'pro-\u54e5\u65af\u8fbe\u9ece\u52a0-2x'),
+      ];
+
+      final buckets = NodeDisplayCleaner.groupByRegion(nodes);
+      final byCode = {for (final b in buckets) b.countryCode: b};
+      expect(byCode.keys, containsAll(['HK', 'US', 'ID', 'IN', 'LA', 'AE', 'MA', 'RS', 'HR', 'AL', 'CR']));
+      expect(byCode['ID']!.items.single.node.id, equals('id1'));
+      expect(byCode['IN']!.items.single.node.id, equals('in1'));
+      expect(byCode['HK']!.regionName, equals(tr('Hong Kong')));
+
+      // Works identically even when UI language is English
+      AppI18n.setLanguage(AppLanguage.en);
+      final enBuckets = NodeDisplayCleaner.groupByRegion(nodes);
+      expect(enBuckets.map((b) => b.countryCode), containsAll(['HK', 'US', 'ID', 'IN', 'LA']));
+      expect(
+        enBuckets.firstWhere((b) => b.countryCode == 'LA').regionName,
+        equals('Laos'),
+      );
+
+      // CJK info notice node detection & summary extraction
+      final infoNode = mk('info1', '\u5269\u4f59\u6d41\u91cf\uff1a128.5 GB');
+      expect(NodeDisplayCleaner.isInfoNoticeNode(infoNode), isTrue);
+      final renamed = NodeRenameEngine.applyToNodes(
+        nodes: [infoNode, nodes.first],
+        config: const GroupNamingConfig(filterInfoNodes: true),
+        sourcesById: const {},
+      );
+      expect(renamed.first.hiddenByFilter, isTrue);
+      expect(renamed.last.hiddenByFilter, isFalse);
     });
   });
 }

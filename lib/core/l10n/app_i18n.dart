@@ -26,6 +26,88 @@ enum AppLanguage {
   }
 }
 
+/// Pre-compiled localized pattern bundle loaded from `assets/l10n/node_matchers.json`
+/// so regional grouping, info-node filtering, and tag extraction work on non-ASCII
+/// subscription names regardless of active UI language.
+class NodeMatcherBundle {
+  const NodeMatcherBundle({
+    this.regionAliases = const [],
+    this.leadingStripAliases = const {},
+    this.infoNodeRegex,
+    this.trafficExtractRegex,
+    this.resetDaysExtractRegex,
+    this.expireDateExtractRegex,
+    this.tagAliases = const {},
+  });
+
+  static const empty = NodeMatcherBundle();
+
+  final List<(String, RegExp)> regionAliases;
+  final Map<String, RegExp> leadingStripAliases;
+  final RegExp? infoNodeRegex;
+  final RegExp? trafficExtractRegex;
+  final RegExp? resetDaysExtractRegex;
+  final RegExp? expireDateExtractRegex;
+  final Map<String, RegExp> tagAliases;
+
+  static NodeMatcherBundle fromJsonString(String rawJson) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map) return empty;
+
+    final regions = <(String, RegExp)>[];
+    final rawRegions = decoded['regionAliases'];
+    if (rawRegions is List) {
+      for (final item in rawRegions) {
+        if (item is! Map) continue;
+        final code = item['code']?.toString().trim().toUpperCase() ?? '';
+        final pat = item['pattern']?.toString().trim() ?? '';
+        if (code.isNotEmpty && pat.isNotEmpty) {
+          regions.add((code, RegExp(pat, caseSensitive: false)));
+        }
+      }
+    }
+
+    final strips = <String, RegExp>{};
+    final rawStrips = decoded['leadingStripAliases'];
+    if (rawStrips is Map) {
+      rawStrips.forEach((k, v) {
+        final code = k.toString().trim().toUpperCase();
+        final pat = v?.toString().trim() ?? '';
+        if (code.isNotEmpty && pat.isNotEmpty) {
+          strips[code] = RegExp(pat, caseSensitive: false);
+        }
+      });
+    }
+
+    RegExp? compileOpt(Object? raw) {
+      final s = raw?.toString().trim() ?? '';
+      return s.isEmpty ? null : RegExp(s, caseSensitive: false);
+    }
+
+    final tags = <String, RegExp>{};
+    final rawTags = decoded['tagAliases'];
+    if (rawTags is Map) {
+      rawTags.forEach((k, v) {
+        final key = k.toString().trim();
+        final pat = v?.toString().trim() ?? '';
+        if (key.isNotEmpty && pat.isNotEmpty) {
+          tags[key] = RegExp(pat, caseSensitive: false);
+        }
+      });
+    }
+
+    return NodeMatcherBundle(
+      regionAliases: regions,
+      leadingStripAliases: strips,
+      infoNodeRegex: compileOpt(decoded['infoNodePattern']),
+      trafficExtractRegex: compileOpt(decoded['trafficExtractPattern']),
+      resetDaysExtractRegex: compileOpt(decoded['resetDaysExtractPattern']),
+      expireDateExtractRegex: compileOpt(decoded['expireDateExtractPattern']),
+      tagAliases: tags,
+    );
+  }
+}
+
 /// Lightweight, zero-overhead English-default localization registry.
 ///
 /// - Default language is [AppLanguage.en], returning English source strings in O(1).
@@ -36,6 +118,8 @@ class AppI18n {
   static AppLanguage _language = AppLanguage.en;
   static Map<String, String> _zh = const <String, String>{};
   static bool _loaded = false;
+  static NodeMatcherBundle _nodeMatchers = NodeMatcherBundle.empty;
+  static bool _nodeMatchersLoaded = false;
 
   static AppLanguage get language => _language;
   static bool get isZh => _language == AppLanguage.zh;
@@ -43,35 +127,78 @@ class AppI18n {
 
   static String get zhNativeLabel => _zh['__native_zh__'] ?? 'Chinese';
 
+  static NodeMatcherBundle get nodeMatchers {
+    if (!_nodeMatchersLoaded) {
+      ensureNodeMatchersSyncForTests();
+    }
+    return _nodeMatchers;
+  }
+
   static void setLanguage(AppLanguage next) {
     _language = next;
   }
 
   static Future<void> ensureLoaded() async {
-    if (_loaded && _zh.isNotEmpty) return;
-    try {
-      final raw = await rootBundle.loadString('assets/l10n/zh.json');
-      loadFromJsonString(raw);
-      return;
-    } catch (_) {
-      // Fallback for standalone unit tests running without asset bundle binding.
+    if (!_loaded || _zh.isEmpty) {
+      var ok = false;
+      try {
+        final raw = await rootBundle.loadString('assets/l10n/zh.json');
+        loadFromJsonString(raw);
+        ok = true;
+      } catch (_) {
+        // Fallback for standalone unit tests running without asset bundle binding.
+      }
+      if (!ok) {
+        try {
+          final file = File('assets/l10n/zh.json');
+          if (file.existsSync()) {
+            loadFromJsonString(file.readAsStringSync());
+          }
+        } catch (_) {}
+      }
     }
+    if (!_nodeMatchersLoaded) {
+      var ok = false;
+      try {
+        final raw = await rootBundle.loadString('assets/l10n/node_matchers.json');
+        loadNodeMatchersFromJsonString(raw);
+        ok = true;
+      } catch (_) {
+        // Fallback for standalone unit tests.
+      }
+      if (!ok) {
+        ensureNodeMatchersSyncForTests();
+      }
+    }
+  }
+
+  static void ensureLoadedSyncForTests() {
+    if (!_loaded || _zh.isEmpty) {
+      try {
+        final file = File('assets/l10n/zh.json');
+        if (file.existsSync()) {
+          loadFromJsonString(file.readAsStringSync());
+        }
+      } catch (_) {}
+    }
+    if (!_nodeMatchersLoaded) {
+      ensureNodeMatchersSyncForTests();
+    }
+  }
+
+  static void ensureNodeMatchersSyncForTests() {
+    if (_nodeMatchersLoaded) return;
     try {
-      final file = File('assets/l10n/zh.json');
+      final file = File('assets/l10n/node_matchers.json');
       if (file.existsSync()) {
-        loadFromJsonString(file.readAsStringSync());
+        loadNodeMatchersFromJsonString(file.readAsStringSync());
       }
     } catch (_) {}
   }
 
-  static void ensureLoadedSyncForTests() {
-    if (_loaded && _zh.isNotEmpty) return;
-    try {
-      final file = File('assets/l10n/zh.json');
-      if (file.existsSync()) {
-        loadFromJsonString(file.readAsStringSync());
-      }
-    } catch (_) {}
+  static void loadNodeMatchersFromJsonString(String rawJson) {
+    _nodeMatchers = NodeMatcherBundle.fromJsonString(rawJson);
+    _nodeMatchersLoaded = true;
   }
 
   static void loadFromJsonString(String rawJson) {

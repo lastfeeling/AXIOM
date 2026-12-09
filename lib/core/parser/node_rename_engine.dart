@@ -1,5 +1,6 @@
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
+import '../l10n/app_i18n.dart';
 
 class NodeRenamePreviewItem {
   const NodeRenamePreviewItem({
@@ -82,7 +83,10 @@ class NodeRenameEngine {
 
       // 1. Filtering checks (evaluated against raw original name)
       bool filtered = false;
-      if (config.filterInfoNodes && _infoNodeRegex.hasMatch(raw)) {
+      final localizedInfoRe = AppI18n.nodeMatchers.infoNodeRegex;
+      if (config.filterInfoNodes &&
+          (_infoNodeRegex.hasMatch(raw) ||
+              (localizedInfoRe != null && localizedInfoRe.hasMatch(raw)))) {
         filtered = true;
       }
       if (!filtered && excludeRe != null && excludeRe.hasMatch(raw)) {

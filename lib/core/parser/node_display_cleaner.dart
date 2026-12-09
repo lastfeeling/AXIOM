@@ -172,6 +172,12 @@ class NodeDisplayCleaner {
     'EE': 'Estonia',
     'LV': 'Latvia',
     'LT': 'Lithuania',
+    'LA': 'Laos',
+    'MA': 'Morocco',
+    'RS': 'Serbia',
+    'HR': 'Croatia',
+    'AL': 'Albania',
+    'CR': 'Costa Rica',
   };
 
   static final List<(String, RegExp)> _regionMatchers = <(String, RegExp)>[
@@ -236,6 +242,12 @@ class NodeDisplayCleaner {
     ('EE', RegExp(r'\bEST\b|Estonia', caseSensitive: false)),
     ('LV', RegExp(r'\bLVA\b|Latvia', caseSensitive: false)),
     ('LT', RegExp(r'\bLTU\b|Lithuania', caseSensitive: false)),
+    ('LA', RegExp(r'\bLAO\b|Laos|Vientiane', caseSensitive: false)),
+    ('MA', RegExp(r'\bMAR\b|Morocco|Casablanca', caseSensitive: false)),
+    ('RS', RegExp(r'\bSRB\b|Serbia|Belgrade', caseSensitive: false)),
+    ('HR', RegExp(r'\bHRV\b|Croatia|Zagreb', caseSensitive: false)),
+    ('AL', RegExp(r'\bALB\b|Albania|Tirana', caseSensitive: false)),
+    ('CR', RegExp(r'\bCRI\b|Costa\s*Rica', caseSensitive: false)),
     ('MX', RegExp(r'\bMEX\b|Mexico', caseSensitive: false)),
     ('CN', RegExp(r'\bCHN\b|China|Shenzhen|Shanghai|Beijing|Guangzhou', caseSensitive: false)),
   ];
@@ -263,7 +275,9 @@ class NodeDisplayCleaner {
     if (node.isChained) return false;
     final raw = node.name.trim();
     if (raw.isEmpty) return false;
-    return _infoNodeRegex.hasMatch(raw);
+    if (_infoNodeRegex.hasMatch(raw)) return true;
+    final localized = AppI18n.nodeMatchers.infoNodeRegex;
+    return localized != null && localized.hasMatch(raw);
   }
 
   /// Extracts a concise quota summary (e.g. `352.9G · Reset in 3d`) from either
@@ -292,10 +306,12 @@ class NodeDisplayCleaner {
       }
     }
 
+    final matchers = AppI18n.nodeMatchers;
     for (final n in allGroupNodes) {
       final name = n.originalName;
       if (remainText == null) {
-        final m = _trafficExtractRegex.firstMatch(name);
+        final m = _trafficExtractRegex.firstMatch(name) ??
+            matchers.trafficExtractRegex?.firstMatch(name);
         if (m != null) {
           final rawToken = m.group(1)!.replaceAll(' ', '').toUpperCase();
           final numMatch =
@@ -317,13 +333,15 @@ class NodeDisplayCleaner {
         }
       }
       if (resetText == null) {
-        final m = _resetDaysExtractRegex.firstMatch(name);
+        final m = _resetDaysExtractRegex.firstMatch(name) ??
+            matchers.resetDaysExtractRegex?.firstMatch(name);
         if (m != null) {
           resetText = trArgs('Reset in {days}d', {'days': m.group(1)});
         }
       }
       if (expireText == null) {
-        final m = _expireDateExtractRegex.firstMatch(name);
+        final m = _expireDateExtractRegex.firstMatch(name) ??
+            matchers.expireDateExtractRegex?.firstMatch(name);
         if (m != null) {
           expireText = m.group(1)!;
         }
@@ -403,12 +421,15 @@ class NodeDisplayCleaner {
     // Build regionalShortTitle: strip leading country name ONLY if meaningful descriptor remains
     var shortTitle = primary;
     final prefixRx = _leadingRegionPrefixStrip[code];
-    if (prefixRx != null) {
-      final stripped = primary.replaceFirst(prefixRx, '').trim();
+    final localizedPrefixRx = AppI18n.nodeMatchers.leadingStripAliases[code];
+    for (final rx in [prefixRx, localizedPrefixRx]) {
+      if (rx == null) continue;
+      final stripped = primary.replaceFirst(rx, '').trim();
       final nonDigitChars =
           stripped.replaceAll(RegExp(r'[\d\s\-_#.]'), '').length;
-      if (stripped.isNotEmpty && nonDigitChars >= 2) {
+      if (stripped.isNotEmpty && stripped != primary && nonDigitChars >= 2) {
         shortTitle = stripped;
+        break;
       }
     }
 
@@ -513,6 +534,11 @@ class NodeDisplayCleaner {
     if (flagCode != null && _regionNames.containsKey(flagCode)) {
       return flagCode;
     }
+    for (final entry in AppI18n.nodeMatchers.regionAliases) {
+      if (entry.$2.hasMatch(primary) || entry.$2.hasMatch(raw)) {
+        return entry.$1;
+      }
+    }
     for (final entry in _regionMatchers) {
       if (entry.$2.hasMatch(primary) || entry.$2.hasMatch(raw)) {
         return entry.$1;
@@ -528,6 +554,7 @@ class NodeDisplayCleaner {
     final t = raw.trim();
     if (t.isEmpty) return null;
     final upper = t.toUpperCase();
+    final tagAliases = AppI18n.nodeMatchers.tagAliases;
     if (upper.contains('BGP')) return 'BGP';
     if (upper.contains('IEPL')) return 'IEPL';
     if (upper.contains('IPLC')) return 'IPLC';
@@ -536,16 +563,24 @@ class NodeDisplayCleaner {
     if (upper.contains('STREAM') ||
         upper.contains('UNLOCK') ||
         upper.contains('NETFLIX') ||
-        upper.contains('MEDIA')) {
+        upper.contains('MEDIA') ||
+        (tagAliases['Stream']?.hasMatch(t) ?? false)) {
       return tr('Stream');
     }
     if (upper.contains('RESIDENTIAL') ||
         upper.contains('ISP') ||
-        upper.contains('HOME')) {
+        upper.contains('HOME') ||
+        (tagAliases['Residential']?.hasMatch(t) ?? false)) {
       return tr('Residential');
     }
-    if (upper.contains('NATIVE')) return tr('Native');
-    if (upper.contains('GAME') || upper.contains('GAMING') || upper == 'UDP') {
+    if (upper.contains('NATIVE') ||
+        (tagAliases['Native']?.hasMatch(t) ?? false)) {
+      return tr('Native');
+    }
+    if (upper.contains('GAME') ||
+        upper.contains('GAMING') ||
+        upper == 'UDP' ||
+        (tagAliases['Gaming']?.hasMatch(t) ?? false)) {
       return tr('Gaming');
     }
     final rateMatch = RegExp(r'(\d+(?:\.\d+)?)\s*[xX]').firstMatch(t);
