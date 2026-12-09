@@ -62,11 +62,11 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
+          - **Flagless CJK Regional Grouping & Info-Node Filtering**: Data-driven localized matcher bundle (\`assets/l10n/node_matchers.json\`) accurately groups flagless Chinese/multi-language subscriptions across 70+ countries and restores CJK quota/expiry notice filtering in both EN and ZH UI modes.
           - **Android IPv4-Only TUN Fix & Zero Monitor Leak**: Avoids advertising fake IPv6 TUN routes when \`ipv6Enabled\` is off (fixing IPv6 CDN blackholes in HTTPDNS apps on IPv4-only Wi-Fi) and pairs \`AxiomNetworkMonitor\` acquisition/release 1:1.
           - **Android Quick Settings Tile & Native Localization**: Toggle AXIOM directly from the Android Quick Settings shade (\`AxiomTileService\`) with live EN/ZH localized notifications synced to in-app language settings, plus one-tap domestic app bypass presets in Per-App Proxy.
           - **Smart Proxy-Only QUIC Blocking & Domestic HTTPDNS/FakeIP Hardening**: Rejects proxy-bound QUIC without disrupting domestic direct QUIC traffic, and shields major domestic HTTPDNS, LAN, NCSI, and NTP domains from ad-block false positives and FakeIP hijacking.
-          - **GPU-Accelerated Liquid Glass UI**: Custom GLSL fragment shaders (\`liquid_glass.frag\` & \`liquid_mesh.frag\`) with real-time Snell refraction, chromatic dispersion, 6-layer choreographed M3 superellipse launch actuator, and zero-cost solid fallback mode.
-          - **Native Windows Desktop Bridge**: Win32 system tray controller, DWM Mica/Acrylic window integration, automatic system proxy crash-recovery guard, on-demand UAC elevation for TUN mode, and global hotkey (\`Ctrl+Alt+A\`).
+          - **GPU-Accelerated Liquid Glass UI & Native Windows Desktop Bridge**: Custom GLSL fragment shaders, Win32 system tray controller, DWM Mica/Acrylic window integration, automatic system proxy crash-recovery guard, and global hotkey (\`Ctrl+Alt+A\`).
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

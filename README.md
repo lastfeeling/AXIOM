@@ -29,10 +29,10 @@ Pre-built signed binaries are published on **[GitHub Releases](https://github.co
 
 | Platform | Package | Architecture | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | [`AXIOM-v1.0.14-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
-| **Windows 10 / 11** | [`AXIOM-v1.0.14-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
-| **Android 10+** | [`AXIOM-v1.0.14-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
-| **Android 10+** | [`AXIOM-v1.0.14-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
+| **Windows 10 / 11** | [`AXIOM-v1.0.15-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
+| **Windows 10 / 11** | [`AXIOM-v1.0.15-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
+| **Android 10+** | [`AXIOM-v1.0.15-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
+| **Android 10+** | [`AXIOM-v1.0.15-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
 
 Verify package integrity against `SHA256SUMS.txt` attached to each release.
 
