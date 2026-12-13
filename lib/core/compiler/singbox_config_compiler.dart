@@ -327,7 +327,7 @@ class SingBoxConfigCompiler {
       }
     }
 
-    final hasAutoFastest = autoTestTags.length >= 2;
+    final hasAutoFastest = useAutoFastest && autoTestTags.length >= 2;
     final selectorMembers = <String>[
       if (hasAutoFastest) kAutoFastestOutboundTag,
       ...selectableTags,

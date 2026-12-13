@@ -47,6 +47,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _checkUpdatesNow(BuildContext context) async {
+    final res = await ref
+        .read(appStateProvider.notifier)
+        .checkForAppUpdate(manual: true);
+    if (!context.mounted) return;
+    if (res.statusMessage != null && res.statusMessage!.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.statusMessage!)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(uiCoreStateProvider);
@@ -182,6 +194,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SettingsSection(
                 title: tr('Other'),
                 children: [
+                  if (Platform.isAndroid)
+                    SettingsSwitchRow(
+                      icon: Icons.system_update_outlined,
+                      title: tr('Auto Update'),
+                      value: settings.autoCheckUpdates,
+                      onChanged: (v) => ref
+                          .read(appStateProvider.notifier)
+                          .setAutoCheckUpdates(v),
+                    ),
+                  if (Platform.isAndroid)
+                    SettingsNavRow(
+                      icon: Icons.update_rounded,
+                      title: tr('Check Updates'),
+                      trailingValue: ui.availableUpdate != null
+                          ? 'v${ui.availableUpdate!.version}'
+                          : 'v$kAxiomVersion',
+                      trailingWidget: ui.isCheckingUpdate
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : null,
+                      onTap: ui.isCheckingUpdate
+                          ? null
+                          : () => _checkUpdatesNow(context),
+                    ),
                   SettingsNavRow(
                     icon: Icons.info_outline_rounded,
                     title: tr('About'),

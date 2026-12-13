@@ -9,15 +9,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import app.mifan.client.vpn.AxiomLocalResolver
 import app.mifan.client.vpn.AxiomNativeL10n
 import app.mifan.client.vpn.AxiomNetworkMonitor
@@ -51,6 +54,9 @@ import io.nekohasekai.libbox.WIFIState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -237,6 +243,26 @@ class MainActivity : FlutterActivity() {
                         }
                         @Suppress("DEPRECATION")
                         startActivityForResult(openIntent, PICK_PROFILE_REQUEST_CODE)
+                    }
+                    "getDevicePrimaryAbi" -> {
+                        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+                        result.success(abi)
+                    }
+                    "installApk" -> {
+                        val filePath = call.argument<String>("filePath") ?: ""
+                        val expectedSha256 = call.argument<String>("expectedSha256")
+                        installApkAsync(filePath, expectedSha256, result)
+                    }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        val opened = runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        result.success(opened)
                     }
                     else -> result.notImplemented()
                 }
@@ -688,6 +714,79 @@ class MainActivity : FlutterActivity() {
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 80, stream)
         return stream.toByteArray()
+    }
+
+    private fun installApkAsync(
+        filePath: String,
+        expectedSha256: String?,
+        result: MethodChannel.Result
+    ) {
+        ioExecutor.execute {
+            try {
+                val apkFile = File(filePath)
+                if (!apkFile.exists() || !apkFile.isFile || apkFile.length() < 1024 * 1024) {
+                    mainHandler.post {
+                        result.success(mapOf("ok" to false, "message" to "APK file not found"))
+                    }
+                    return@execute
+                }
+                val expected = expectedSha256?.trim()?.lowercase()
+                if (!expected.isNullOrBlank()) {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    FileInputStream(apkFile).use { input ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            digest.update(buf, 0, read)
+                        }
+                    }
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (actual != expected) {
+                        runCatching { apkFile.delete() }
+                        mainHandler.post {
+                            result.success(mapOf("ok" to false, "message" to "APK checksum verification failed"))
+                        }
+                        return@execute
+                    }
+                }
+                mainHandler.post {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !packageManager.canRequestPackageInstalls()
+                        ) {
+                            val settingsIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(settingsIntent)
+                            result.success(mapOf("ok" to false, "needsPermission" to true))
+                            return@post
+                        }
+                        val contentUri = FileProvider.getUriForFile(
+                            this,
+                            "$packageName.fileprovider",
+                            apkFile
+                        )
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(contentUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(installIntent)
+                        result.success(mapOf("ok" to true))
+                    } catch (t: Throwable) {
+                        result.success(mapOf("ok" to false, "message" to (t.message ?: "Install failed")))
+                    }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    result.success(mapOf("ok" to false, "message" to (t.message ?: "Install failed")))
+                }
+            }
+        }
     }
 
     override fun onDestroy() {

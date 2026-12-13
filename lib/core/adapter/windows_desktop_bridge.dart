@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../l10n/app_i18n.dart';
+
 class DesktopNativeEvent {
   const DesktopNativeEvent({required this.action, required this.payload});
   final String action;
@@ -185,6 +187,19 @@ class WindowsDesktopBridge {
         'tooltip': tooltip,
         'mixedPort': mixedPort,
         'allowLan': allowLan,
+        'labelStatusConnected': '${tr('Status: Connected')}  ',
+        'labelStatusConnecting': '${tr('Status: Connecting')}  ',
+        'labelStatusDisconnected': '${tr('Status: Disconnected')}  ',
+        'labelLocal': '${tr('Local')}:[mixed:',
+        'labelLan': '  ${tr('LAN')}:[mixed:',
+        'labelShow': tr('Show AXIOM'),
+        'labelDisconnect': tr('Disconnect Proxy'),
+        'labelConnect': tr('Connect Proxy'),
+        'labelModeSystemProxy': tr('Mode: System Proxy'),
+        'labelModeTun': tr('Mode: TUN Adapter'),
+        'labelModeTunAdmin': tr('Mode: TUN Adapter (Admin)'),
+        'labelModeProxyOnly': tr('Mode: Local Port Only'),
+        'labelQuit': tr('Disconnect & Quit'),
       });
     } catch (_) {}
   }

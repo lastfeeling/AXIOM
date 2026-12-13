@@ -480,6 +480,28 @@ rules:
       expect(urlTest['outbounds'], containsAll([n1.tag, n2.tag]));
 
       await verifyWithRealSingBox(compiled.toPrettyJson());
+
+      // In manual mode (`useAutoFastest: false`), urltest outbound must NOT be emitted
+      // so sing-box does not blast concurrent probes to all group nodes on startup.
+      final manualCompiled = SingBoxConfigCompiler.compileNodeMode(
+        activeNode: n1,
+        allNodes: const [n1, n2],
+        groupNodes: const [n1, n2],
+        routing: const RoutingAndDnsConfig(),
+        settings: const AppSettings(),
+        rulesetPaths: rulesets,
+        clashSecret: 'manual_sec',
+        includeTun: false,
+        isAndroid: false,
+        useAutoFastest: false,
+      );
+      final manualOuts = (manualCompiled.configMap['outbounds'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final manualSel = manualOuts.firstWhere((o) => o['tag'] == 'proxy');
+      expect(manualSel['default'], n1.tag);
+      expect(manualSel['outbounds'], isNot(contains('auto_fastest')));
+      expect(manualOuts.any((o) => o['tag'] == 'auto_fastest'), isFalse);
+      await verifyWithRealSingBox(manualCompiled.toPrettyJson());
     });
 
     test('Compiles 32 ultra-granular categories, QUIC block, BT guard, port/regex rules, remote .srs, and Full Profile custom overlay', () async {

@@ -245,6 +245,8 @@ class AppSettings {
     this.autoUpdateSubscriptions = false,
     this.autoUpdateIntervalHours = 24,
     this.autoUpdateRulesets = false,
+    this.autoCheckUpdates = false,
+    this.ignoredUpdateVersion,
     this.selectedGroupId = 'default',
     this.selectedNodeId,
     this.nodeSelectionMode = NodeSelectionMode.manual,
@@ -286,6 +288,8 @@ class AppSettings {
   final bool autoUpdateSubscriptions;
   final int autoUpdateIntervalHours;
   final bool autoUpdateRulesets;
+  final bool autoCheckUpdates;
+  final String? ignoredUpdateVersion;
   final String selectedGroupId;
   final String? selectedNodeId;
   final NodeSelectionMode nodeSelectionMode;
@@ -344,6 +348,9 @@ class AppSettings {
     bool? autoUpdateSubscriptions,
     int? autoUpdateIntervalHours,
     bool? autoUpdateRulesets,
+    bool? autoCheckUpdates,
+    String? ignoredUpdateVersion,
+    bool clearIgnoredUpdateVersion = false,
     String? selectedGroupId,
     String? selectedNodeId,
     bool clearSelectedNode = false,
@@ -404,6 +411,10 @@ class AppSettings {
       autoUpdateIntervalHours:
           autoUpdateIntervalHours ?? this.autoUpdateIntervalHours,
       autoUpdateRulesets: autoUpdateRulesets ?? this.autoUpdateRulesets,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      ignoredUpdateVersion: clearIgnoredUpdateVersion
+          ? null
+          : (ignoredUpdateVersion ?? this.ignoredUpdateVersion),
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
@@ -449,6 +460,8 @@ class AppSettings {
         'autoUpdateSubscriptions': autoUpdateSubscriptions,
         'autoUpdateIntervalHours': autoUpdateIntervalHours,
         'autoUpdateRulesets': autoUpdateRulesets,
+        'autoCheckUpdates': autoCheckUpdates,
+        'ignoredUpdateVersion': ignoredUpdateVersion,
         'selectedGroupId': selectedGroupId,
         'selectedNodeId': selectedNodeId,
         'nodeSelectionMode': nodeSelectionMode.name,
@@ -522,6 +535,8 @@ class AppSettings {
           ((json['autoUpdateIntervalHours'] as num?)?.toInt() ?? 24)
               .clamp(1, 720),
       autoUpdateRulesets: json['autoUpdateRulesets'] == true,
+      autoCheckUpdates: json['autoCheckUpdates'] == true,
+      ignoredUpdateVersion: json['ignoredUpdateVersion']?.toString(),
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
       selectedNodeId: json['selectedNodeId']?.toString(),
       nodeSelectionMode: json['nodeSelectionMode'] != null

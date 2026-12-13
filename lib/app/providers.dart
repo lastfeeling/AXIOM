@@ -27,6 +27,7 @@ import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
 import '../core/storage/app_repository.dart';
 import '../core/storage/ruleset_manager.dart';
+import '../core/update/app_update_service.dart';
 import '../core/utils/formatters.dart';
 import '../models/app_settings.dart';
 import '../models/proxy_node.dart';
@@ -86,6 +87,9 @@ class AppUiState {
     this.exitIp,
     this.isProbingExitIp = false,
     this.exitIpError,
+    this.availableUpdate,
+    this.isCheckingUpdate = false,
+    this.updatePromptSeq = 0,
   });
 
   final AppDataSnapshot data;
@@ -112,6 +116,9 @@ class AppUiState {
   final ExitIpInfo? exitIp;
   final bool isProbingExitIp;
   final String? exitIpError;
+  final AppUpdateInfo? availableUpdate;
+  final bool isCheckingUpdate;
+  final int updatePromptSeq;
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
@@ -394,6 +401,10 @@ class AppUiState {
     bool? isProbingExitIp,
     String? exitIpError,
     bool clearExitIpError = false,
+    AppUpdateInfo? availableUpdate,
+    bool clearAvailableUpdate = false,
+    bool? isCheckingUpdate,
+    int? updatePromptSeq,
   }) {
     final nextState = AppUiState(
       data: data ?? this.data,
@@ -430,6 +441,11 @@ class AppUiState {
       isProbingExitIp: isProbingExitIp ?? this.isProbingExitIp,
       exitIpError:
           clearExitIpError ? null : (exitIpError ?? this.exitIpError),
+      availableUpdate: clearAvailableUpdate
+          ? null
+          : (availableUpdate ?? this.availableUpdate),
+      isCheckingUpdate: isCheckingUpdate ?? this.isCheckingUpdate,
+      updatePromptSeq: updatePromptSeq ?? this.updatePromptSeq,
     );
     // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
     if (data == null && connectionState == null && proxyGroups == null) {
@@ -489,6 +505,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.exitIp,
         s.isProbingExitIp,
         s.exitIpError,
+        s.availableUpdate,
+        s.isCheckingUpdate,
+        s.updatePromptSeq,
       ),
     ),
   );
@@ -514,6 +533,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     exitIp: core.$19,
     isProbingExitIp: core.$20,
     exitIpError: core.$21,
+    availableUpdate: core.$22,
+    isCheckingUpdate: core.$23,
+    updatePromptSeq: core.$24,
   );
 });
 
@@ -539,11 +561,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _autoUpdateTimer;
   Timer? _startupAutoUpdateTimer;
   Timer? _connectedAutoUpdateTimer;
+  Timer? _startupAppUpdateTimer;
   Timer? _logFlushTimer;
   Timer? _liveReloadTimer;
   Timer? _exitIpDelayTimer;
   Timer? _smartPatrolTimer;
   Future<void>? _connectInFlight;
+  bool _appUpdateAutoCheckCompleted = false;
 
   final SmartFailoverTracker _smartFailover = SmartFailoverTracker();
   final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
@@ -619,6 +643,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _detachTelemetryStreams();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
+    if (Platform.isWindows &&
+        state.connectionState == VpnConnectionState.connected) {
+      // Clear stale speed line from tray tooltip while telemetry stream is paused.
+      _lastTrayTooltip = '';
+      _syncWindowsTray();
+    }
     unawaited(_repository?.flush());
   }
 
@@ -757,6 +787,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
     }
     _startAutoUpdateScheduler();
+    _scheduleStartupAppUpdateCheck();
 
     if (initialDeepLink != null && initialDeepLink.isNotEmpty) {
       unawaited(handleIncomingDeepLink(initialDeepLink));
@@ -787,8 +818,112 @@ class AppStateNotifier extends Notifier<AppUiState> {
       () {
         unawaited(_checkAutoUpdateSubscriptions());
         unawaited(_checkAutoUpdateRulesets());
+        if (Platform.isAndroid &&
+            state.data.settings.autoCheckUpdates &&
+            !_appUpdateAutoCheckCompleted) {
+          unawaited(checkForAppUpdate(manual: false));
+        }
       },
     );
+  }
+
+  void _scheduleStartupAppUpdateCheck() {
+    _startupAppUpdateTimer?.cancel();
+    if (!Platform.isAndroid || !state.data.settings.autoCheckUpdates) return;
+    _startupAppUpdateTimer = Timer(
+      const Duration(seconds: 5),
+      () => unawaited(checkForAppUpdate(manual: false)),
+    );
+  }
+
+  Future<void> setAutoCheckUpdates(bool enabled) async {
+    await updateSettings(
+      state.data.settings.copyWith(autoCheckUpdates: enabled),
+    );
+    if (enabled && Platform.isAndroid) {
+      _appUpdateAutoCheckCompleted = false;
+      unawaited(checkForAppUpdate(manual: false));
+    }
+  }
+
+  /// Checks GitHub Releases for a newer AXIOM version.
+  /// When [manual] is false, skips prompting if already checked or version was ignored.
+  Future<({AppUpdateInfo? update, String? statusMessage, bool isError})>
+      checkForAppUpdate({bool manual = false}) async {
+    if (state.isCheckingUpdate) {
+      return (update: null, statusMessage: null, isError: false);
+    }
+    state = state.copyWith(isCheckingUpdate: true);
+    try {
+      final isConnected = state.connectionState == VpnConnectionState.connected;
+      final proxyPort = isConnected ? state.data.settings.mixedPort : null;
+      final abi = Platform.isAndroid
+          ? await SingBoxCoreAdapter.getAndroidPrimaryAbi()
+          : 'arm64-v8a';
+      final info = await AppUpdateService.checkForUpdate(
+        localProxyPort: proxyPort,
+        deviceAbi: abi,
+      );
+      _appUpdateAutoCheckCompleted = true;
+      if (info == null) {
+        state = state.copyWith(
+          isCheckingUpdate: false,
+          clearAvailableUpdate: true,
+        );
+        return (
+          update: null,
+          statusMessage: manual
+              ? trArgs('Already on latest version (v{ver})', {
+                  'ver': kAxiomVersion,
+                })
+              : null,
+          isError: false,
+        );
+      }
+
+      final ignored = state.data.settings.ignoredUpdateVersion?.trim();
+      final isIgnored = ignored != null &&
+          ignored.isNotEmpty &&
+          AppUpdateService.normalizeVersion(ignored) == info.version;
+      if (!manual && isIgnored) {
+        state = state.copyWith(
+          isCheckingUpdate: false,
+          availableUpdate: info,
+        );
+        return (update: info, statusMessage: null, isError: false);
+      }
+
+      state = state.copyWith(
+        isCheckingUpdate: false,
+        availableUpdate: info,
+        updatePromptSeq: state.updatePromptSeq + 1,
+      );
+      return (update: info, statusMessage: null, isError: false);
+    } catch (e) {
+      state = state.copyWith(isCheckingUpdate: false);
+      return (
+        update: null,
+        statusMessage: manual ? tr('Failed to check updates') : null,
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> ignoreUpdateVersion(String version) async {
+    final normalized = AppUpdateService.normalizeVersion(version);
+    await _persist(
+      state.data.copyWith(
+        settings: state.data.settings.copyWith(
+          ignoredUpdateVersion: normalized,
+        ),
+      ),
+      immediate: true,
+    );
+    state = state.copyWith(clearAvailableUpdate: true);
+  }
+
+  void dismissUpdatePrompt() {
+    // Keeps availableUpdate visible in Settings while closing the modal without ignoring.
   }
 
   Future<void> _checkAutoUpdateRulesets() async {
@@ -1801,6 +1936,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       return;
     }
 
+    final wasAutoMode =
+        state.effectiveNodeSelectionMode == NodeSelectionMode.auto;
+
     // Resolve concrete node when leaving `auto` (urltest) mode
     ProxyNode? concrete = state.activeNode;
     if (state.data.settings.selectedNodeId == kAutoFastestNodeId &&
@@ -1831,7 +1969,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     if (state.connectionState == VpnConnectionState.connected &&
         concrete != null) {
-      if (_runningGroupId != group.id || _clashApi == null) {
+      if (wasAutoMode || _runningGroupId != group.id || _clashApi == null) {
+        // Leaving `auto` reloads core without the background `urltest` outbound.
         await connect();
       } else {
         try {
@@ -1889,6 +2028,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> selectNode(String nodeId) async {
     final target = state.data.nodes.where((n) => n.id == nodeId).firstOrNull;
     if (target == null) return;
+    final wasAutoMode =
+        state.effectiveNodeSelectionMode == NodeSelectionMode.auto;
     // Clicking a concrete node while in `auto` switches to `manual`; in `smart`, keeps `smart` protecting the chosen node.
     final nextMode =
         state.effectiveNodeSelectionMode == NodeSelectionMode.smart
@@ -1908,7 +2049,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     // Hot-switch node via Clash API if same group in Node Mode; otherwise reload core smoothly!
     if (state.connectionState == VpnConnectionState.connected) {
-      if (state.activeGroup.isFullProfile ||
+      if (wasAutoMode ||
+          state.activeGroup.isFullProfile ||
           _runningGroupId != target.groupId ||
           _clashApi == null) {
         await connect();
@@ -4362,8 +4504,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
         settings.hotkeyModifiers != prevSettings.hotkeyModifiers ||
         settings.hotkeyVk != prevSettings.hotkeyVk ||
         settings.hotkeyLabel != prevSettings.hotkeyLabel;
-    final bindingChanged = settings.mixedPort != prevSettings.mixedPort ||
-        settings.allowLan != prevSettings.allowLan;
+    final coreConfigChanged = settings.mixedPort != prevSettings.mixedPort ||
+        settings.clashApiPort != prevSettings.clashApiPort ||
+        settings.allowLan != prevSettings.allowLan ||
+        settings.tunStack != prevSettings.tunStack ||
+        settings.tunMtu != prevSettings.tunMtu ||
+        settings.strictRoute != prevSettings.strictRoute ||
+        settings.logLevel != prevSettings.logLevel;
+    final takeoverChanged = settings.takeoverMode != prevSettings.takeoverMode;
     final themeChanged = languageChanged ||
         settings.primaryColorValue != prevSettings.primaryColorValue ||
         settings.colorStyle != prevSettings.colorStyle ||
@@ -4373,12 +4521,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
             prevSettings.effectiveLiquidGlassMode ||
         settings.floatingNavBar != prevSettings.floatingNavBar ||
         hotkeyChanged;
+    final immediatePersist = themeChanged ||
+        coreConfigChanged ||
+        takeoverChanged ||
+        closeTrayChanged ||
+        settings.autoCheckUpdates != prevSettings.autoCheckUpdates ||
+        settings.ignoredUpdateVersion != prevSettings.ignoredUpdateVersion;
     final wasConnected = state.connectionState == VpnConnectionState.connected;
 
     AppI18n.setLanguage(settings.language);
     await _persist(
       state.data.copyWith(settings: settings),
-      immediate: themeChanged,
+      immediate: immediatePersist,
     );
     if (languageChanged) {
       _lastTrayTooltip = '';
@@ -4412,7 +4566,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       await _coreAdapter?.dispose();
       _coreAdapter = _createCoreAdapter(settings.activeCore);
       _attachCoreStreams();
-    } else if (bindingChanged && wasConnected) {
+    } else if (coreConfigChanged && wasConnected) {
       await disconnect();
       await connect();
     }
@@ -4432,8 +4586,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final isAdmin =
           state.windowsIsAdmin || await WindowsDesktopBridge.isRunningAsAdmin();
       if (!isAdmin) {
-        // Persist TUN mode first so the elevated process boots directly into TUN mode.
+        // Persist TUN mode immediately & flush before UAC elevation so the elevated
+        // process always boots directly into TUN mode instead of stale systemProxy.
         await updateSettings(state.data.settings.copyWith(takeoverMode: mode));
+        await _repository?.flush();
         _appendLog(
           CoreLogEntry(
             timestamp: DateTime.now(),
@@ -4482,6 +4638,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<bool> relaunchWindowsAsAdmin() async {
+    await _repository?.flush();
     return WindowsDesktopBridge.relaunchAsAdmin(
       args: state.connectionState.isActive
           ? '--elevated-relaunch --auto-connect'
@@ -4632,6 +4789,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _autoUpdateTimer?.cancel();
     _startupAutoUpdateTimer?.cancel();
     _connectedAutoUpdateTimer?.cancel();
+    _startupAppUpdateTimer?.cancel();
     _logFlushTimer?.cancel();
     _liveReloadTimer?.cancel();
     _stopSmartPatrolTimer();

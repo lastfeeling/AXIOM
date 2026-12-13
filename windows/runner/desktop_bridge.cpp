@@ -1,6 +1,7 @@
 #include "desktop_bridge.h"
 
 #include <commdlg.h>
+#include <cwchar>
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
@@ -172,6 +173,40 @@ const int32_t* GetIntArg(const flutter::EncodableMap& map, const char* key) {
 void RefreshWinInet() {
   InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0);
   InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0);
+}
+
+BOOL WINAPI AxiomCtrlBreakGuard(DWORD ctrl_type) {
+  if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT) {
+    return TRUE;
+  }
+  return FALSE;
+}
+
+bool TryGracefulTerminateChild(DWORD pid,
+                               HANDLE process_handle,
+                               DWORD wait_ms) {
+  if (pid == 0 || process_handle == nullptr) return false;
+  if (WaitForSingleObject(process_handle, 0) == WAIT_OBJECT_0) {
+    return true;
+  }
+  const bool had_console = (GetConsoleWindow() != nullptr);
+  if (had_console) {
+    FreeConsole();
+  }
+  bool signaled = false;
+  if (AttachConsole(pid)) {
+    SetConsoleCtrlHandler(AxiomCtrlBreakGuard, TRUE);
+    signaled = (GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) != FALSE);
+    if (signaled) {
+      Sleep(15);
+    }
+    FreeConsole();
+    SetConsoleCtrlHandler(AxiomCtrlBreakGuard, FALSE);
+  }
+  if (!signaled) {
+    return false;
+  }
+  return WaitForSingleObject(process_handle, wait_ms) == WAIT_OBJECT_0;
 }
 
 }  // namespace
@@ -354,8 +389,11 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* e = GetBoolArg(*args, "enabled")) enabled = *e;
             if (const auto* d = GetIntArg(*args, "darkMode")) dark_mode = *d;
           }
+          acrylic_enabled_ = enabled;
+          dark_mode_override_ = dark_mode;
           if (hwnd_ != nullptr) {
-            ApplyWindowBackdropNative(hwnd_, enabled, dark_mode);
+            ApplyWindowBackdropNative(hwnd_, acrylic_enabled_,
+                                      dark_mode_override_);
           }
           result->Success(flutter::EncodableValue(true));
           return;
@@ -829,6 +867,21 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
     case 0x02E0: {  // WM_DPICHANGED: reload DPI-matched status icons
       LoadStatusIcons();
       ApplyVisualStatus(true);
+      return false;
+    }
+
+    case WM_DWMCOLORIZATIONCOLORCHANGED: {
+      ApplyWindowBackdropNative(hwnd, acrylic_enabled_, dark_mode_override_);
+      *out_result = 0;
+      return true;
+    }
+
+    case WM_SETTINGCHANGE: {
+      if (lparam != 0 &&
+          _wcsicmp(reinterpret_cast<const wchar_t*>(lparam),
+                   L"ImmersiveColorSet") == 0) {
+        ApplyWindowBackdropNative(hwnd, acrylic_enabled_, dark_mode_override_);
+      }
       return false;
     }
 
@@ -1532,8 +1585,8 @@ bool DesktopBridge::StartHiddenProcess(const std::wstring& exe_path,
   PROCESS_INFORMATION pi{};
   BOOL created = CreateProcessW(
       exe_path.c_str(), mutable_cmd.data(), nullptr, nullptr, TRUE,
-      CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr,
-      work_dir.empty() ? nullptr : work_dir.c_str(), &si, &pi);
+      CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+      nullptr, work_dir.empty() ? nullptr : work_dir.c_str(), &si, &pi);
 
   CloseHandle(write_pipe);
 
@@ -1605,8 +1658,11 @@ void DesktopBridge::StopHiddenProcess(bool is_ephemeral) {
   }
 
   if (local.process_handle != nullptr) {
-    TerminateProcess(local.process_handle, 0);
-    WaitForSingleObject(local.process_handle, 300);
+    const DWORD grace_ms = is_ephemeral ? 500 : 1800;
+    if (!TryGracefulTerminateChild(local.pid, local.process_handle, grace_ms)) {
+      TerminateProcess(local.process_handle, 0);
+      WaitForSingleObject(local.process_handle, 300);
+    }
     CloseHandle(local.process_handle);
   }
   if (local.job_handle != nullptr) {

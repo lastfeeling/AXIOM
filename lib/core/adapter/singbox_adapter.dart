@@ -566,6 +566,55 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
     }
   }
 
+  static Future<String> getAndroidPrimaryAbi() async {
+    if (!Platform.isAndroid) return 'arm64-v8a';
+    try {
+      final abi =
+          await _methodChannel.invokeMethod<String>('getDevicePrimaryAbi');
+      if (abi != null && abi.trim().isNotEmpty) return abi.trim();
+    } catch (_) {}
+    return 'arm64-v8a';
+  }
+
+  static Future<({bool ok, bool needsPermission, String? message})>
+      installAndroidApk({
+    required String filePath,
+    String? expectedSha256,
+  }) async {
+    if (!Platform.isAndroid) {
+      return (ok: false, needsPermission: false, message: tr('Not running on Android'));
+    }
+    try {
+      final res = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'installApk',
+        {
+          'filePath': filePath,
+          'expectedSha256': ?expectedSha256,
+        },
+      );
+      return (
+        ok: res?['ok'] == true,
+        needsPermission: res?['needsPermission'] == true,
+        message: res?['message']?.toString(),
+      );
+    } catch (e) {
+      return (ok: false, needsPermission: false, message: e.toString());
+    }
+  }
+
+  static Future<bool> openAndroidExternalUrl(String url) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'openExternalUrl',
+            {'url': url},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<void> dispose() async {
     await _androidEventSub?.cancel();

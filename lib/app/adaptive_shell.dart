@@ -14,6 +14,7 @@ import '../features/settings/settings_screen.dart';
 import '../features/subscriptions/subscriptions_screen.dart';
 import '../models/app_settings.dart';
 import '../models/telemetry.dart';
+import '../ui/app_update_sheet.dart';
 import '../ui/axiom_launch_actuator.dart';
 import '../ui/desktop_chrome.dart';
 import '../ui/liquid_glass/droplet_nav_bar.dart';
@@ -175,6 +176,18 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
       },
     );
 
+    ref.listen<int>(
+      appStateProvider.select((s) => s.updatePromptSeq),
+      (prev, next) {
+        if (next > (prev ?? 0)) {
+          final update = ref.read(appStateProvider).availableUpdate;
+          if (update != null && mounted) {
+            showAppUpdateModal(context, update);
+          }
+        }
+      },
+    );
+
     if (!uiState.initialized) {
       return LiquidGlassBackdrop(
         enabled: liquidGlass,
@@ -234,6 +247,91 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
             final isBusy = connState == VpnConnectionState.connecting ||
                 connState == VpnConnectionState.disconnecting;
 
+            final desktopScaffold = Scaffold(
+              backgroundColor: liquidGlass ? Colors.transparent : dk.railBg,
+              body: ColoredBox(
+                color: liquidGlass
+                    ? dk.railBg.withValues(alpha: dk.isDark ? 0.86 : 0.88)
+                    : dk.railBg,
+                child: Row(
+                  children: [
+                    _DesktopSidebar(
+                      destinations: desktopDestinations,
+                      selectedIndex: safeDesktopIndex,
+                      onSelected: (i) {
+                        if (i == safeDesktopIndex) {
+                          _desktopNavKeys[i]
+                              .currentState
+                              ?.popUntil((route) => route.isFirst);
+                        } else {
+                          setState(() => _activeTab = _desktopTabs[i]);
+                        }
+                      },
+                      ui: uiState,
+                    ),
+                    Expanded(
+                      child: Container(
+                        margin: const EdgeInsets.fromLTRB(0, 10, 10, 10),
+                        decoration: BoxDecoration(
+                          color: dk.sheetBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: dk.border, width: 1),
+                          boxShadow: dk.isDark
+                              ? const []
+                              : [
+                                  BoxShadow(
+                                    color: Colors.black
+                                        .withValues(alpha: 0.035),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: IndexedStack(
+                          index: safeDesktopIndex,
+                          children: [
+                            _buildDesktopTabNavigator(
+                              0,
+                              () => const DashboardScreen(),
+                            ),
+                            _buildDesktopTabNavigator(
+                              1,
+                              () => const SubscriptionsScreen(embedded: true),
+                            ),
+                            _buildDesktopTabNavigator(
+                              2,
+                              () => const RoutingDnsScreen(),
+                            ),
+                            _buildDesktopTabNavigator(
+                              3,
+                              () => ValueListenableBuilder<bool>(
+                                valueListenable: _desktopMonitorActive,
+                                builder: (_, active, _) =>
+                                    ConnectionsLogsScreen(
+                                  embedded: true,
+                                  isActive: active,
+                                ),
+                              ),
+                            ),
+                            _buildDesktopTabNavigator(
+                              4,
+                              () => const SettingsScreen(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+
+            // On Windows, native Win32 RegisterHotKey owns the user's configured
+            // global shortcut; avoid hardcoded Ctrl+Shift+A double-triggers.
+            if (Platform.isWindows) {
+              return desktopScaffold;
+            }
             return CallbackShortcuts(
               bindings: {
                 const SingleActivator(
@@ -246,85 +344,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                   }
                 },
               },
-              child: Scaffold(
-                backgroundColor: liquidGlass ? Colors.transparent : dk.railBg,
-                body: ColoredBox(
-                  color: liquidGlass
-                      ? dk.railBg.withValues(alpha: dk.isDark ? 0.86 : 0.88)
-                      : dk.railBg,
-                  child: Row(
-                    children: [
-                      _DesktopSidebar(
-                        destinations: desktopDestinations,
-                        selectedIndex: safeDesktopIndex,
-                        onSelected: (i) {
-                          if (i == safeDesktopIndex) {
-                            _desktopNavKeys[i]
-                                .currentState
-                                ?.popUntil((route) => route.isFirst);
-                          } else {
-                            setState(() => _activeTab = _desktopTabs[i]);
-                          }
-                        },
-                        ui: uiState,
-                      ),
-                      Expanded(
-                        child: Container(
-                          margin: const EdgeInsets.fromLTRB(0, 10, 10, 10),
-                          decoration: BoxDecoration(
-                            color: dk.sheetBg,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: dk.border, width: 1),
-                            boxShadow: dk.isDark
-                                ? const []
-                                : [
-                                    BoxShadow(
-                                      color: Colors.black
-                                          .withValues(alpha: 0.035),
-                                      blurRadius: 12,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: IndexedStack(
-                            index: safeDesktopIndex,
-                            children: [
-                              _buildDesktopTabNavigator(
-                                0,
-                                () => const DashboardScreen(),
-                              ),
-                              _buildDesktopTabNavigator(
-                                1,
-                                () => const SubscriptionsScreen(embedded: true),
-                              ),
-                              _buildDesktopTabNavigator(
-                                2,
-                                () => const RoutingDnsScreen(),
-                              ),
-                              _buildDesktopTabNavigator(
-                                3,
-                                () => ValueListenableBuilder<bool>(
-                                  valueListenable: _desktopMonitorActive,
-                                  builder: (_, active, _) =>
-                                      ConnectionsLogsScreen(
-                                    embedded: true,
-                                    isActive: active,
-                                  ),
-                                ),
-                              ),
-                              _buildDesktopTabNavigator(
-                                4,
-                                () => const SettingsScreen(),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              child: desktopScaffold,
             );
           }
 

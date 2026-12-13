@@ -111,6 +111,8 @@ class DesktopBridge {
   bool auto_connect_requested_ = false;
   std::string initial_deep_link_;
   bool close_to_tray_ = true;
+  bool acrylic_enabled_ = true;
+  int dark_mode_override_ = -1;
   bool is_connected_ = false;
   ProxyVisualState visual_state_ = ProxyVisualState::kDisconnected;
   ProxyVisualState applied_visual_state_ = ProxyVisualState::kDisconnected;
