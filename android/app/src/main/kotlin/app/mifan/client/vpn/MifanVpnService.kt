@@ -80,6 +80,11 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         const val EXTRA_PER_APP_PACKAGES = "perAppPackages"
         const val EXTRA_SPEED_TEXT = "speedText"
         const val EXTRA_TOTAL_TEXT = "totalText"
+        const val EXTRA_CLASH_PORT = "clashApiPort"
+        const val EXTRA_CLASH_SECRET = "clashSecret"
+        const val EXTRA_MIXED_PORT = "mixedPort"
+        const val EXTRA_PROBE_PORT = "probePort"
+        const val EXTRA_GROUP_ID = "groupId"
 
         @Volatile
         var currentState: String = "disconnected"
@@ -169,6 +174,15 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private var perAppMode: String = "off"
     private var perAppPackages: List<String> = emptyList()
+    private var activeClashPort: Int = 9090
+    private var activeClashSecret: String = ""
+    private var activeMixedPort: Int = 10808
+    private var activeProbePort: Int = 0
+    private var activeGroupId: String = ""
+
+    private val recentFailureLogs = ArrayDeque<Triple<Long, String, String>>(128)
+    @Volatile
+    private var lastLogPersistMs: Long = 0L
 
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -260,6 +274,19 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 if (!newName.isNullOrBlank() && newName != activeNodeName) {
                     activeNodeName = newName
                     currentNodeName = newName
+                    if (currentState == "connected") {
+                        AxiomVpnIpc.publishStateFromVpnProcess(
+                            context = this,
+                            state = currentState,
+                            message = null,
+                            nodeName = activeNodeName,
+                            clashApiPort = activeClashPort,
+                            clashSecret = activeClashSecret,
+                            mixedPort = activeMixedPort,
+                            probePort = activeProbePort,
+                            groupId = activeGroupId
+                        )
+                    }
                     AxiomTileService.requestUpdate(this)
                     if (currentState == "connected" && isScreenInteractive()) {
                         updateNotificationIfChanged(
@@ -272,6 +299,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
 
             ACTION_UPDATE_L10N -> {
+                AxiomNativeL10n.reload(this)
                 ensureNotificationChannel()
                 AxiomTileService.requestUpdate(this)
                 if (currentState == "connected") {
@@ -312,15 +340,22 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
 
             ACTION_START, SERVICE_INTERFACE, null -> {
-                var configJson = intent?.getStringExtra(EXTRA_CONFIG_JSON)
+                AxiomNativeL10n.reload(this)
+                var configJson = AxiomVpnIpc.consumeStagedLaunchConfig(this)
+                    ?: intent?.getStringExtra(EXTRA_CONFIG_JSON)
                 if (!configJson.isNullOrBlank()) {
                     activeNodeName = intent?.getStringExtra(EXTRA_NODE_NAME) ?: "AXIOM"
                     perAppMode = intent?.getStringExtra(EXTRA_PER_APP_MODE) ?: "off"
                     perAppPackages =
                         intent?.getStringArrayListExtra(EXTRA_PER_APP_PACKAGES) ?: emptyList()
+                    activeClashPort = intent?.getIntExtra(EXTRA_CLASH_PORT, 9090) ?: 9090
+                    activeClashSecret = intent?.getStringExtra(EXTRA_CLASH_SECRET) ?: ""
+                    activeMixedPort = intent?.getIntExtra(EXTRA_MIXED_PORT, 10808) ?: 10808
+                    activeProbePort = intent?.getIntExtra(EXTRA_PROBE_PORT, 0) ?: 0
+                    activeGroupId = intent?.getStringExtra(EXTRA_GROUP_ID) ?: ""
                     saveSessionSnapshot(configJson)
                 } else {
-                    // System restart (START_STICKY) or Always-On VPN start: restore last saved session
+                    // System restart (START_STICKY) or Quick Settings tile start: restore last saved session
                     val restored = loadSessionSnapshot()
                     if (restored != null) {
                         configJson = restored.first
@@ -385,7 +420,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun saveSessionSnapshot(configJson: String) {
         runCatching {
             val file = File(filesDir, LAST_SESSION_FILE)
-            val header = "$activeNodeName\n$perAppMode\n${perAppPackages.joinToString(",")}\n"
+            val meta = "$activeClashPort|$activeClashSecret|$activeMixedPort|$activeProbePort|$activeGroupId"
+            val header = "$activeNodeName\n$perAppMode\n${perAppPackages.joinToString(",")}\n$meta\n"
             file.writeText(header + configJson)
         }
     }
@@ -394,11 +430,28 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         return runCatching {
             val file = File(filesDir, LAST_SESSION_FILE)
             if (!file.exists()) return null
-            val lines = file.readText().split("\n", limit = 4)
-            if (lines.size < 4 || lines[3].isBlank()) return null
+            val text = file.readText()
+            val lines = text.split("\n", limit = 5)
+            if (lines.size < 4) return null
             perAppMode = lines[1].ifBlank { "off" }
             perAppPackages = if (lines[2].isBlank()) emptyList() else lines[2].split(",")
-            Pair(lines[3], lines[0].ifBlank { "AXIOM" })
+            // Backward-compatible with older 4-line snapshots
+            val cfgBody: String
+            if (lines.size == 5 && !lines[3].trimStart().startsWith("{")) {
+                val metaParts = lines[3].split("|", limit = 5)
+                if (metaParts.size >= 5) {
+                    activeClashPort = metaParts[0].toIntOrNull() ?: 9090
+                    activeClashSecret = metaParts[1]
+                    activeMixedPort = metaParts[2].toIntOrNull() ?: 10808
+                    activeProbePort = metaParts[3].toIntOrNull() ?: 0
+                    activeGroupId = metaParts[4]
+                }
+                cfgBody = lines[4]
+            } else {
+                cfgBody = text.split("\n", limit = 4).getOrNull(3) ?: ""
+            }
+            if (cfgBody.isBlank()) return null
+            Pair(cfgBody, lines[0].ifBlank { "AXIOM" })
         }.getOrNull()
     }
 
@@ -406,6 +459,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         disconnectStatusClient()
         stopCoreObjectsOnly()
         uidPackagesCache.clear()
+        synchronized(recentFailureLogs) { recentFailureLogs.clear() }
+        AxiomVpnIpc.clearRecentVpnLogs(this)
         emitState("connecting", "Starting sing-box VPN tunnel...")
 
         try {
@@ -475,7 +530,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private fun connectStatusClientIfInteractive() {
-        if (currentState != "connected" || !isScreenInteractive() || !areNotificationsPermitted()) {
+        if (currentState != "connected" || !isScreenInteractive()) {
             return
         }
         val epoch = statusEpoch.incrementAndGet()
@@ -491,6 +546,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 try {
                     val opts = CommandClientOptions().apply {
                         addCommand(Libbox.CommandStatus)
+                        addCommand(Libbox.CommandLog)
                         // 1.5s interval in Go nanoseconds: crisp live feedback with 33% fewer IPC wakes than 1s
                         statusInterval = 1_500_000_000L
                     }
@@ -528,7 +584,37 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         override fun setDefaultLogLevel(level: Int) {}
         override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
         override fun updateClashMode(newMode: String?) {}
-        override fun writeLogs(messageList: LogIterator?) {}
+        override fun writeLogs(messageList: LogIterator?) {
+            if (messageList == null || statusEpoch.get() != epoch) return
+            var appended = false
+            val now = System.currentTimeMillis()
+            synchronized(recentFailureLogs) {
+                while (messageList.hasNext()) {
+                    val entry = runCatching { messageList.next() }.getOrNull() ?: continue
+                    val msg = entry.message?.trim() ?: continue
+                    if (msg.isEmpty()) continue
+                    val lvlInt = entry.level
+                    val isWarnOrErr = lvlInt <= 3 ||
+                        msg.contains("ERROR", ignoreCase = true) ||
+                        msg.contains("WARN", ignoreCase = true) ||
+                        msg.contains("unreachable", ignoreCase = true) ||
+                        msg.contains("timeout", ignoreCase = true) ||
+                        msg.contains("reject", ignoreCase = true) ||
+                        msg.contains("failed", ignoreCase = true)
+                    if (!isWarnOrErr) continue
+                    val lvlStr = if (lvlInt <= 2 || msg.contains("ERROR", ignoreCase = true)) "error" else "warn"
+                    recentFailureLogs.addLast(Triple(now, lvlStr, msg))
+                    while (recentFailureLogs.size > 120) {
+                        recentFailureLogs.removeFirst()
+                    }
+                    appended = true
+                }
+                if (appended && now - lastLogPersistMs >= 1500L) {
+                    lastLogPersistMs = now
+                    AxiomVpnIpc.saveRecentVpnLogs(this@MifanVpnService, recentFailureLogs.toList())
+                }
+            }
+        }
         override fun writeGroups(message: OutboundGroupIterator?) {}
         override fun writeOutbounds(message: OutboundGroupItemIterator?) {}
         override fun writeConnectionEvents(events: ConnectionEvents?) {}
@@ -859,6 +945,17 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun emitState(state: String, message: String?) {
         currentState = state
         statusListener?.invoke(state, message)
+        AxiomVpnIpc.publishStateFromVpnProcess(
+            context = this,
+            state = state,
+            message = message,
+            nodeName = activeNodeName,
+            clashApiPort = activeClashPort,
+            clashSecret = activeClashSecret,
+            mixedPort = activeMixedPort,
+            probePort = activeProbePort,
+            groupId = activeGroupId
+        )
         AxiomTileService.requestUpdate(this)
     }
 

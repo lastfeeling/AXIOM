@@ -170,6 +170,33 @@ class ClashApiClient {
     }
   }
 
+  /// Fetches a single snapshot of active connections from `GET /connections`.
+  Future<List<ActiveConnection>> fetchConnectionsSnapshot() async {
+    try {
+      final req = await _httpClient
+          .getUrl(Uri.parse('$_baseHttp/connections'))
+          .timeout(const Duration(seconds: 3));
+      _headers.forEach(req.headers.set);
+      final res = await req.close().timeout(const Duration(seconds: 3));
+      if (res.statusCode != 200) {
+        await res.drain<void>();
+        return const [];
+      }
+      final body =
+          await utf8.decodeStream(res).timeout(const Duration(seconds: 3));
+      final map = jsonDecode(body);
+      if (map is! Map || map['connections'] is! List) return const [];
+      final rawList = map['connections'] as List;
+      return [
+        for (final item in rawList)
+          if (item is Map)
+            ActiveConnection.fromClashJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Closes a single active connection by ID.
   Future<void> closeConnection(String id) async {
     final req = await _httpClient.deleteUrl(

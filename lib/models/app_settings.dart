@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/clash_api/service_unlock_prober.dart';
 import '../core/l10n/app_i18n.dart';
 
 export '../core/l10n/app_i18n.dart' show AppLanguage;
@@ -253,6 +254,7 @@ class AppSettings {
     this.dashboardNodesCollapsed = false,
     this.nodeListLayout = NodeListLayout.standard,
     this.logLevel = 'info',
+    this.unlockCheckServices = kDefaultUnlockServices,
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
   final AppLanguage language;
@@ -296,6 +298,7 @@ class AppSettings {
   final bool dashboardNodesCollapsed;
   final NodeListLayout nodeListLayout;
   final String logLevel;
+  final List<String> unlockCheckServices;
 
   /// Effective Liquid Glass mode (honors legacy bool constructor override if passed).
   LiquidGlassMode get effectiveLiquidGlassMode {
@@ -358,6 +361,7 @@ class AppSettings {
     bool? dashboardNodesCollapsed,
     NodeListLayout? nodeListLayout,
     String? logLevel,
+    List<String>? unlockCheckServices,
   }) {
     final LiquidGlassMode nextGlassMode;
     if (liquidGlassMode != null) {
@@ -423,6 +427,7 @@ class AppSettings {
           dashboardNodesCollapsed ?? this.dashboardNodesCollapsed,
       nodeListLayout: nodeListLayout ?? this.nodeListLayout,
       logLevel: logLevel ?? this.logLevel,
+      unlockCheckServices: unlockCheckServices ?? this.unlockCheckServices,
     );
   }
 
@@ -468,6 +473,7 @@ class AppSettings {
         'dashboardNodesCollapsed': dashboardNodesCollapsed,
         'nodeListLayout': nodeListLayout.name,
         'logLevel': logLevel,
+        'unlockCheckServices': unlockCheckServices,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -548,6 +554,12 @@ class AppSettings {
       nodeListLayout:
           NodeListLayout.fromString(json['nodeListLayout']?.toString()),
       logLevel: json['logLevel']?.toString() ?? 'info',
+      unlockCheckServices: json['unlockCheckServices'] is List
+          ? (json['unlockCheckServices'] as List)
+              .map((e) => e.toString().trim())
+              .where((s) => UnlockServiceId.tryFromName(s) != null)
+              .toList(growable: false)
+          : kDefaultUnlockServices,
     );
   }
 }

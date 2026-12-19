@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../core/clash_api/service_unlock_prober.dart';
 import '../../models/routing_config.dart';
 
 /// Clean Material vector icon for each [RuleCategoryGroup] (zero emojis).
@@ -66,6 +67,62 @@ class ServiceBrandIcon extends StatelessWidget {
     double size = 26,
   }) {
     final spec = _matchRuleSpec(type, payload, target);
+    return ServiceBrandIcon._spec(key: key, spec: spec, size: size);
+  }
+
+  /// Resolves the genuine official brand icon for an [UnlockServiceId] probe target.
+  factory ServiceBrandIcon.forUnlockService({
+    Key? key,
+    required UnlockServiceId service,
+    double size = 24,
+  }) {
+    final spec = switch (service) {
+      UnlockServiceId.chatgpt => const _BrandSpec(
+          slug: 'openai',
+          brandColor: Color(0xFF10A37F),
+        ),
+      UnlockServiceId.claude => const _BrandSpec(
+          slug: 'claude',
+          brandColor: Color(0xFFD97757),
+        ),
+      UnlockServiceId.gemini => const _BrandSpec(
+          slug: 'googlegemini',
+          brandColor: Color(0xFF4285F4),
+          multicolor: true,
+        ),
+      UnlockServiceId.grok => const _BrandSpec(
+          slug: 'x',
+          brandColor: Color(0xFF18181B),
+          darkBrandColor: Color(0xFFF4F4F5),
+        ),
+      UnlockServiceId.perplexity => const _BrandSpec(
+          slug: 'perplexity',
+          brandColor: Color(0xFF14B8A6),
+        ),
+      UnlockServiceId.netflix => const _BrandSpec(
+          slug: 'netflix',
+          brandColor: Color(0xFFE50914),
+        ),
+      UnlockServiceId.youtube => const _BrandSpec(
+          slug: 'youtube',
+          brandColor: Color(0xFFFF0000),
+        ),
+      UnlockServiceId.tiktok => const _BrandSpec(
+          slug: 'tiktok',
+          brandColor: Color(0xFF18181B),
+          darkBrandColor: Color(0xFFF4F4F5),
+          tiktokDualTone: true,
+        ),
+      UnlockServiceId.maxHbo => const _BrandSpec(
+          slug: 'hbo',
+          brandColor: Color(0xFF5822B4),
+          darkBrandColor: Color(0xFFA78BFA),
+        ),
+      UnlockServiceId.spotify => const _BrandSpec(
+          slug: 'spotify',
+          brandColor: Color(0xFF1DB954),
+        ),
+    };
     return ServiceBrandIcon._spec(key: key, spec: spec, size: size);
   }
 

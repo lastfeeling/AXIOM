@@ -574,6 +574,17 @@ class NodeDisplayCleaner {
     return buckets;
   }
 
+  /// Infers a 2-letter ISO country code from an arbitrary node name or outbound tag.
+  static String inferCountryCode(String rawName) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) return '';
+    return _detectCountryCode(
+      trimmed,
+      trimmed,
+      _extractUnicodeFlagCountryCode(trimmed),
+    );
+  }
+
   static String? _extractUnicodeFlagCountryCode(String text) {
     final runes = text.runes.toList();
     for (var i = 0; i + 1 < runes.length; i++) {

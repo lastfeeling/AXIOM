@@ -29,10 +29,10 @@ Pre-built signed binaries are published on **[GitHub Releases](https://github.co
 
 | Platform | Package | Architecture | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | [`AXIOM-v1.0.16-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
-| **Windows 10 / 11** | [`AXIOM-v1.0.16-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
-| **Android 10+** | [`AXIOM-v1.0.16-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
-| **Android 10+** | [`AXIOM-v1.0.16-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
+| **Windows 10 / 11** | [`AXIOM-v1.0.17-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
+| **Windows 10 / 11** | [`AXIOM-v1.0.17-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
+| **Android 10+** | [`AXIOM-v1.0.17-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
+| **Android 10+** | [`AXIOM-v1.0.17-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
 
 Verify package integrity against `SHA256SUMS.txt` attached to each release.
 
@@ -49,8 +49,9 @@ Verify package integrity against `SHA256SUMS.txt` attached to each release.
 - **Windows x64 C++17 Bridge (`windows/runner/desktop_bridge.cpp`)**:
   - Supervises hidden `sing-box` child processes with coalesced stdout ring-buffer forwarding so log bursts never saturate the Win32 message queue.
   - Crash-safe WinINet system proxy guard backed by registry `RunOnce` recovery, ensuring system proxy settings are cleanly restored even after power loss or forced termination.
-  - DWM Mica/Acrylic backdrop integration, DPI-aware system tray state machine, global toggle hotkey (`Ctrl+Alt+A`), and on-demand UAC elevation when switching into `TUN` virtual adapter mode.
-- **Android VpnService &amp; `libbox` FFI (`MifanVpnService.kt`)**:
+  - DWM Mica/Acrylic backdrop integration, DPI-aware system tray state machine, global toggle hotkey (`Ctrl+Alt+A`), on-demand UAC elevation for `TUN` adapter mode, native Win32 32-bit RGBA `.exe` process icon extraction, and automatic telemetry suspension on screen lock, display sleep, or system suspend (`WM_WTSSESSION_CHANGE` / `WM_POWERBROADCAST`).
+- **Android Isolated `:vpn` Process &amp; `libbox` FFI (`MifanVpnService.kt`)**:
+  - Runs `MifanVpnService` inside a dedicated `:vpn` OS process (`AxiomVpnIpc.kt`) so dismissing the Flutter UI frees ~190 MB of UI memory without interrupting the active tunnel, seamlessly re-attaching live `ClashApiClient` telemetry when reopened.
   - Implements `sing-box` `PlatformInterface` and `CommandServerHandler` directly over Go `libbox`, including Android 13+ `IpPrefix` route exclusion and cached per-UID package ownership resolution.
   - **Screen-Off Zero-Wakeup Gate**: Listens to `ACTION_SCREEN_OFF` / `ACTION_USER_PRESENT` and disconnects `libbox.CommandClient` status tickers while the display is off, dropping idle background IPC wakeups to zero.
   - **Disconnected Ephemeral Probing**: Spawns an isolated, TUN-free user-space `CommandServer` over loopback HTTP so concurrent `HTTP 204` latency checks work even while the VPN tunnel is disconnected.
@@ -59,6 +60,7 @@ Verify package integrity against `SHA256SUMS.txt` attached to each release.
 - **Multi-Protocol Support**: `VLESS` (XTLS-Vision &amp; REALITY), `VMess`, `Trojan`, `Shadowsocks` (AEAD &amp; 2022 Blake3), `Hysteria2` (Salamander QUIC), `TUIC v5`, `AnyTLS`, `WireGuard`, `SOCKS5`, and `HTTP/HTTPS`.
 - **Cycle-Checked Outbound Chains**: `ChainProxyValidator` enforces Directed Acyclic Graph (DAG) invariants across multi-hop `detour` topologies (`Client -> Entry Relay -> Exit Node -> Target`) and injects standalone chains into both Node Mode and Full Clash YAML profiles.
 - **Granular Policy Engine**: 32 built-in service routing categories backed by compiled `.srs` binary rule-sets (including dedicated per-service exit binding for AI developer endpoints such as **xAI / Grok**, OpenAI, Anthropic, Gemini, and Cursor), custom domain/CIDR/port/process/package rules, QUIC blocking, and split-horizon DoH / FakeIP DNS.
+- **Split-Route-Aware Service Unlock &amp; Traffic Analytics**: Symmetric Bento Exit IP &amp; customizable AI / streaming Service Unlock Quick Check (`ChatGPT`, `Claude`, `Gemini`, `Grok`, `Perplexity`, `Netflix`, `YouTube`, `TikTok`, `Max`, `Spotify`) routed through the live `mixedPort` policy engine, paired with failed connection diagnostics, one-tap quick routing rules, and persistent 30-day traffic rankings across Apps, Domains, and Nodes.
 - **Atomic State Persistence**: Configuration snapshots are written via temporary files with automatic `.bak` journaled fallback to prevent state corruption on abrupt shutdowns.
 
 ---

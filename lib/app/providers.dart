@@ -14,6 +14,8 @@ import '../core/adapter/windows_desktop_bridge.dart';
 import '../core/clash_api/chain_diagnostics.dart';
 import '../core/clash_api/clash_api_client.dart';
 import '../core/clash_api/exit_ip_prober.dart';
+import '../core/clash_api/failed_connection_parser.dart';
+import '../core/clash_api/service_unlock_prober.dart';
 import '../core/clash_api/smart_node_switcher.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
@@ -27,6 +29,7 @@ import '../core/parser/profile_structure_parser.dart';
 import '../core/parser/subscription_parser.dart';
 import '../core/storage/app_repository.dart';
 import '../core/storage/ruleset_manager.dart';
+import '../core/storage/traffic_stats_tracker.dart';
 import '../core/update/app_update_service.dart';
 import '../core/utils/formatters.dart';
 import '../models/app_settings.dart';
@@ -69,6 +72,8 @@ class AppUiState {
     this.traffic = const TrafficSnapshot(),
     this.logs = const [],
     this.connections = const [],
+    this.failedConnections = const [],
+    this.trafficStatsRevision = 0,
     this.proxyGroups = const [],
     this.isTestingLatency = false,
     this.testingNodeIds = const {},
@@ -87,6 +92,8 @@ class AppUiState {
     this.exitIp,
     this.isProbingExitIp = false,
     this.exitIpError,
+    this.unlockResults = const {},
+    this.isProbingUnlocks = false,
     this.availableUpdate,
     this.isCheckingUpdate = false,
     this.updatePromptSeq = 0,
@@ -98,6 +105,8 @@ class AppUiState {
   final TrafficSnapshot traffic;
   final List<CoreLogEntry> logs;
   final List<ActiveConnection> connections;
+  final List<FailedConnectionRecord> failedConnections;
+  final int trafficStatsRevision;
   final List<ProxyGroupStatus> proxyGroups;
   final bool isTestingLatency;
   final Set<String> testingNodeIds;
@@ -116,6 +125,8 @@ class AppUiState {
   final ExitIpInfo? exitIp;
   final bool isProbingExitIp;
   final String? exitIpError;
+  final Map<UnlockServiceId, ServiceUnlockResult> unlockResults;
+  final bool isProbingUnlocks;
   final AppUpdateInfo? availableUpdate;
   final bool isCheckingUpdate;
   final int updatePromptSeq;
@@ -377,6 +388,8 @@ class AppUiState {
     TrafficSnapshot? traffic,
     List<CoreLogEntry>? logs,
     List<ActiveConnection>? connections,
+    List<FailedConnectionRecord>? failedConnections,
+    int? trafficStatsRevision,
     List<ProxyGroupStatus>? proxyGroups,
     bool? isTestingLatency,
     Set<String>? testingNodeIds,
@@ -401,6 +414,9 @@ class AppUiState {
     bool? isProbingExitIp,
     String? exitIpError,
     bool clearExitIpError = false,
+    Map<UnlockServiceId, ServiceUnlockResult>? unlockResults,
+    bool clearUnlockResults = false,
+    bool? isProbingUnlocks,
     AppUpdateInfo? availableUpdate,
     bool clearAvailableUpdate = false,
     bool? isCheckingUpdate,
@@ -413,6 +429,8 @@ class AppUiState {
       traffic: traffic ?? this.traffic,
       logs: logs ?? this.logs,
       connections: connections ?? this.connections,
+      failedConnections: failedConnections ?? this.failedConnections,
+      trafficStatsRevision: trafficStatsRevision ?? this.trafficStatsRevision,
       proxyGroups: proxyGroups ?? this.proxyGroups,
       isTestingLatency: isTestingLatency ?? this.isTestingLatency,
       testingNodeIds: testingNodeIds ?? this.testingNodeIds,
@@ -441,6 +459,10 @@ class AppUiState {
       isProbingExitIp: isProbingExitIp ?? this.isProbingExitIp,
       exitIpError:
           clearExitIpError ? null : (exitIpError ?? this.exitIpError),
+      unlockResults: clearUnlockResults
+          ? const {}
+          : (unlockResults ?? this.unlockResults),
+      isProbingUnlocks: isProbingUnlocks ?? this.isProbingUnlocks,
       availableUpdate: clearAvailableUpdate
           ? null
           : (availableUpdate ?? this.availableUpdate),
@@ -505,6 +527,8 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.exitIp,
         s.isProbingExitIp,
         s.exitIpError,
+        s.unlockResults,
+        s.isProbingUnlocks,
         s.availableUpdate,
         s.isCheckingUpdate,
         s.updatePromptSeq,
@@ -533,9 +557,11 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     exitIp: core.$19,
     isProbingExitIp: core.$20,
     exitIpError: core.$21,
-    availableUpdate: core.$22,
-    isCheckingUpdate: core.$23,
-    updatePromptSeq: core.$24,
+    unlockResults: core.$22,
+    isProbingUnlocks: core.$23,
+    availableUpdate: core.$24,
+    isCheckingUpdate: core.$25,
+    updatePromptSeq: core.$26,
   );
 });
 
@@ -563,27 +589,41 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _connectedAutoUpdateTimer;
   Timer? _startupAppUpdateTimer;
   Timer? _logFlushTimer;
+  Timer? _failedFlushTimer;
   Timer? _liveReloadTimer;
   Timer? _exitIpDelayTimer;
+  Timer? _unlockDelayTimer;
+  Timer? _usageSampleTimer;
   Timer? _smartPatrolTimer;
   Future<void>? _connectInFlight;
   bool _appUpdateAutoCheckCompleted = false;
 
+  TrafficStatsTracker? _trafficStats;
   final SmartFailoverTracker _smartFailover = SmartFailoverTracker();
   final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
+  final List<FailedConnectionRecord> _failedRingBuffer =
+      <FailedConnectionRecord>[];
+  final Set<String> _ingestedNativeLogKeys = <String>{};
   final Map<String, ({int failures, DateTime lastFailAt})> _autoUpdateBackoff =
       {};
 
   int _telemetryGen = 0;
   int _exitIpProbeGen = 0;
+  int _unlockProbeGen = 0;
   int _monitorScreenWatchers = 0;
-  bool _isAppForeground = true;
+  bool _isWindowForeground = true;
+  bool _isOsSessionAwake = true;
+  bool _effectiveForeground = true;
+  bool _pendingUsageDeltaSample = false;
+  bool _usageSampleInFlight = false;
   bool _smartPatrolInFlight = false;
   DateTime _lastTraySyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastTrayTooltip = '';
   String _lastTrayStatus = '';
   String? _runningGroupId;
   int? _activeProbePort;
+
+  bool get _isAppForeground => _effectiveForeground;
 
   static Future<int> _allocateFreeLoopbackPort({
     Set<int> avoidPorts = const {},
@@ -613,6 +653,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       onPause: _handleBackgroundPaused,
       onDetach: () {
         unawaited(_repository?.flush());
+        unawaited(_trafficStats?.flush());
       },
     );
     final preloaded = ref.read(preloadedBootstrapProvider);
@@ -627,22 +668,43 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   void _handleForegroundResumed() {
-    if (_isAppForeground) return;
-    _isAppForeground = true;
-    if (state.connectionState == VpnConnectionState.connected) {
-      unawaited(_attachTelemetryStreams());
-      _syncSmartPatrolTimer();
-    }
+    _isWindowForeground = true;
+    _syncEffectiveForegroundState();
   }
 
   void _handleBackgroundPaused() {
-    if (!_isAppForeground) return;
-    _isAppForeground = false;
-    // Pause all Dart telemetry WebSockets & patrol timers when backgrounded / screen-off / hidden to tray!
-    // Android notifications run natively via libbox CommandClient (gated by SCREEN_OFF).
+    _isWindowForeground = false;
+    _syncEffectiveForegroundState();
+  }
+
+  void _handleOsSessionPowerState({required bool awake}) {
+    if (_isOsSessionAwake == awake) return;
+    _isOsSessionAwake = awake;
+    _syncEffectiveForegroundState();
+  }
+
+  void _syncEffectiveForegroundState() {
+    final nextForeground = _isWindowForeground && _isOsSessionAwake;
+    if (_effectiveForeground == nextForeground) return;
+    _effectiveForeground = nextForeground;
+
+    if (nextForeground) {
+      if (state.connectionState == VpnConnectionState.connected) {
+        if (Platform.isAndroid) {
+          unawaited(_pullAndroidRecentVpnLogs());
+        }
+        unawaited(_attachTelemetryStreams());
+        _syncSmartPatrolTimer();
+      }
+      return;
+    }
+
+    // Pause all Dart telemetry WebSockets, usage samplers & patrol timers when
+    // backgrounded, minimized, screen-locked, or system-suspended!
     _detachTelemetryStreams();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
+    _cancelUnlockProbe();
     if (Platform.isWindows &&
         state.connectionState == VpnConnectionState.connected) {
       // Clear stale speed line from tray tooltip while telemetry stream is paused.
@@ -650,12 +712,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _syncWindowsTray();
     }
     unawaited(_repository?.flush());
+    unawaited(_trafficStats?.flush());
   }
 
   /// Called when `ConnectionsLogsScreen` mounts so `/connections` & `/logs` streams run strictly on-demand.
   void enterMonitorScreen() {
     _monitorScreenWatchers++;
     _flushLogsNow();
+    _flushFailedConnectionsNow();
+    if (Platform.isAndroid &&
+        state.connectionState == VpnConnectionState.connected) {
+      unawaited(_pullAndroidRecentVpnLogs());
+    }
     if (_monitorScreenWatchers == 1 &&
         _isAppForeground &&
         state.connectionState == VpnConnectionState.connected) {
@@ -694,6 +762,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
     _rulesetPaths = await RulesetManager.ensureExtracted();
     final rsStatus = await RulesetManager.loadStatus();
+
+    _trafficStats = TrafficStatsTracker(storageDir: _repository?.storageDir);
+    await _trafficStats!.load();
 
     _coreAdapter = _createCoreAdapter(loaded.settings.activeCore);
     _attachCoreStreams();
@@ -776,6 +847,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       data: finalData,
       initialized: true,
       connectionState: initialVpnState,
+      trafficStatsRevision: _trafficStats?.revision ?? 0,
       rulesetStatus: rsStatus,
       androidLibboxAvailable: libboxOk,
       windowsIsAdmin: winAdmin,
@@ -785,6 +857,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _syncWindowsTray();
     if (Platform.isAndroid) {
       unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
+      if (initialVpnState == VpnConnectionState.connected) {
+        unawaited(_reattachRunningAndroidVpnSession());
+      }
     }
     _startAutoUpdateScheduler();
     _scheduleStartupAppUpdateCheck();
@@ -1055,6 +1130,14 @@ class AppStateNotifier extends Notifier<AppUiState> {
           await importLocalProfileFromPath(ev.payload);
         case 'requestExit':
           await exitWindowsAppCleanly();
+        case 'powerPause':
+          _handleOsSessionPowerState(awake: false);
+        case 'powerResume':
+          _handleOsSessionPowerState(awake: true);
+        case 'windowMinimized':
+          _handleBackgroundPaused();
+        case 'windowRestored':
+          _handleForegroundResumed();
       }
     });
   }
@@ -1135,6 +1218,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
         _detachTelemetryStreams();
         _stopSmartPatrolTimer();
         _cancelExitIpProbe();
+        _cancelUnlockProbe();
+        _trafficStats?.resetSessionTracking();
+        unawaited(_trafficStats?.flush());
         state = state.copyWith(
           traffic: const TrafficSnapshot(),
           connections: const [],
@@ -1142,6 +1228,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
           clearExitIp: true,
           isProbingExitIp: false,
           clearExitIpError: true,
+          clearUnlockResults: true,
+          isProbingUnlocks: false,
         );
       }
       _syncWindowsTray();
@@ -1150,11 +1238,57 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _bootstrapLogSub = adapter.bootstrapLogStream.listen(_appendLog);
   }
 
+  Future<void> _reattachRunningAndroidVpnSession() async {
+    final session = await SingBoxCoreAdapter.getAndroidActiveVpnSession();
+    if (session == null ||
+        session.state != 'connected' ||
+        session.clashApiPort <= 0) {
+      return;
+    }
+    _clashApi?.close();
+    _clashApi = ClashApiClient(
+      port: session.clashApiPort,
+      secret: session.clashSecret,
+    );
+    _runningGroupId = session.groupId.isNotEmpty
+        ? session.groupId
+        : state.activeGroup.id;
+    _activeProbePort = session.probePort > 0 ? session.probePort : null;
+    await _pullAndroidRecentVpnLogs();
+    if (_isAppForeground &&
+        state.connectionState == VpnConnectionState.connected) {
+      unawaited(_attachTelemetryStreams());
+      _syncSmartPatrolTimer();
+    }
+  }
+
+  Future<void> _pullAndroidRecentVpnLogs() async {
+    if (!Platform.isAndroid) return;
+    final entries = await SingBoxCoreAdapter.getAndroidRecentVpnLogs();
+    if (entries.isEmpty) return;
+    for (final e in entries) {
+      final key = '${e.timestamp.millisecondsSinceEpoch}|${e.message}';
+      if (_ingestedNativeLogKeys.add(key)) {
+        if (_ingestedNativeLogKeys.length > 600) {
+          _ingestedNativeLogKeys.remove(_ingestedNativeLogKeys.first);
+        }
+        _appendLog(e);
+      }
+    }
+  }
+
   void _appendLog(CoreLogEntry entry) {
     _logRingBuffer.addLast(entry);
     while (_logRingBuffer.length > 500) {
       _logRingBuffer.removeFirst();
     }
+
+    // Extract failed/rejected connection events regardless of whether Monitor tab is currently open
+    final failed = FailedConnectionParser.tryParse(entry);
+    if (failed != null) {
+      _recordFailedConnection(failed);
+    }
+
     // Only publish log list to UI state when the monitor screen is actually open (throttled to 4 Hz)
     if (_monitorScreenWatchers <= 0) return;
     _logFlushTimer ??= Timer(const Duration(milliseconds: 250), () {
@@ -1163,6 +1297,54 @@ class AppStateNotifier extends Notifier<AppUiState> {
         _flushLogsNow();
       }
     });
+  }
+
+  void _recordFailedConnection(FailedConnectionRecord record) {
+    if (_failedRingBuffer.isNotEmpty) {
+      final last = _failedRingBuffer.last;
+      if (last.dedupeKey == record.dedupeKey &&
+          record.timestamp.difference(last.timestamp).inSeconds.abs() <= 15) {
+        _failedRingBuffer[_failedRingBuffer.length - 1] = last.copyWith(
+          timestamp: record.timestamp,
+          repeatCount: last.repeatCount + 1,
+          rawDetail: record.rawDetail,
+        );
+        _scheduleFailedConnectionsFlush();
+        return;
+      }
+    }
+    _failedRingBuffer.add(record);
+    while (_failedRingBuffer.length > 150) {
+      _failedRingBuffer.removeAt(0);
+    }
+    _scheduleFailedConnectionsFlush();
+  }
+
+  void _scheduleFailedConnectionsFlush() {
+    if (_monitorScreenWatchers <= 0) return;
+    _failedFlushTimer ??= Timer(const Duration(milliseconds: 250), () {
+      _failedFlushTimer = null;
+      if (_monitorScreenWatchers > 0) {
+        _flushFailedConnectionsNow();
+      }
+    });
+  }
+
+  void _flushFailedConnectionsNow() {
+    _failedFlushTimer?.cancel();
+    _failedFlushTimer = null;
+    state = state.copyWith(
+      failedConnections: List<FailedConnectionRecord>.unmodifiable(
+        _failedRingBuffer,
+      ),
+    );
+  }
+
+  void clearFailedConnections() {
+    _failedRingBuffer.clear();
+    _failedFlushTimer?.cancel();
+    _failedFlushTimer = null;
+    state = state.copyWith(failedConnections: const []);
   }
 
   void _flushLogsNow() {
@@ -1326,6 +1508,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
           clashApiPort: compiled.clashApiPort,
           clashSecret: compiled.clashSecret,
           mixedPort: compiled.mixedPort,
+          probePort: compiled.probePort,
+          groupId: group.id,
           takeoverMode: settings.takeoverMode,
           perAppConfig: routing.perAppConfig,
           nodeDisplayName: displayName,
@@ -1339,12 +1523,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
       _runningGroupId = group.id;
       _activeProbePort = compiled.probePort > 0 ? compiled.probePort : null;
+      _trafficStats?.resetSessionTracking();
       _smartFailover.reset();
       _smartFailover.markSwitched();
       state = state.copyWith(
         clearExitIp: true,
         isProbingExitIp: false,
         clearExitIpError: true,
+        clearUnlockResults: true,
+        isProbingUnlocks: false,
       );
       _syncWindowsTray();
       unawaited(_attachTelemetryStreams());
@@ -1387,11 +1574,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> disconnect() async {
+    final prevApi = _clashApi;
+    if (prevApi != null && _trafficStats != null) {
+      try {
+        final finalConns = await prevApi
+            .fetchConnectionsSnapshot()
+            .timeout(const Duration(milliseconds: 500));
+        _ingestUsageConnections(finalConns);
+      } catch (_) {}
+    }
     _runningGroupId = null;
     _activeProbePort = null;
     _detachTelemetryStreams();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
+    _cancelUnlockProbe();
+    _trafficStats?.resetSessionTracking();
+    unawaited(_trafficStats?.flush());
     _clashApi?.close();
     _clashApi = null;
     await _coreAdapter?.stop();
@@ -1403,6 +1602,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       clearExitIp: true,
       isProbingExitIp: false,
       clearExitIpError: true,
+      clearUnlockResults: true,
+      isProbingUnlocks: false,
     );
     _lastTrayTooltip = '';
     _lastTrayStatus = '';
@@ -1453,15 +1654,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     if (gen != _telemetryGen || !_isAppForeground) return;
 
-    // Trigger racing Exit IP probe ~1s after tunnel is up (skip if already populated on foreground resume)
+    // Trigger racing Exit IP & Service Unlock probes ~1s after tunnel is up
     if (state.exitIp == null && !state.isProbingExitIp) {
       scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+    } else if (state.unlockResults.isEmpty &&
+        !state.isProbingUnlocks &&
+        state.data.settings.unlockCheckServices.isNotEmpty) {
+      scheduleUnlockCheckRefresh(delay: const Duration(milliseconds: 900));
     }
     _syncSmartPatrolTimer();
+    _startUsageSampleTimer();
 
     _trafficSub = api.watchTraffic().listen(
       (pair) {
         if (!_isAppForeground) return;
+        if (pair.$1 > 0 || pair.$2 > 0) {
+          _pendingUsageDeltaSample = true;
+        }
         final prev = state.traffic;
         final nextTotalUp = prev.totalUpBytes + pair.$1;
         final nextTotalDown = prev.totalDownBytes + pair.$2;
@@ -1516,6 +1725,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _connSub ??= api.watchConnections(intervalMs: 2000).listen(
       (snap) {
         if (!_isAppForeground || _monitorScreenWatchers <= 0) return;
+        _pendingUsageDeltaSample = false;
+        _ingestUsageConnections(snap.connections);
         state = state.copyWith(
           connections: snap.connections,
           traffic: state.traffic.copyWith(
@@ -1536,6 +1747,77 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _coreLogSub = null;
     _connSub?.cancel();
     _connSub = null;
+    _usageSampleTimer?.cancel();
+    _usageSampleTimer = null;
+    _pendingUsageDeltaSample = false;
+  }
+
+  void _startUsageSampleTimer() {
+    _usageSampleTimer?.cancel();
+    _pendingUsageDeltaSample = true;
+    _usageSampleTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_pollUsageConnectionsIfActive()),
+    );
+  }
+
+  Future<void> _pollUsageConnectionsIfActive() async {
+    if (_usageSampleInFlight ||
+        !_pendingUsageDeltaSample ||
+        !_isAppForeground ||
+        _monitorScreenWatchers > 0 ||
+        state.connectionState != VpnConnectionState.connected) {
+      return;
+    }
+    final api = _clashApi;
+    if (api == null) return;
+    _usageSampleInFlight = true;
+    _pendingUsageDeltaSample = false;
+    try {
+      final list = await api.fetchConnectionsSnapshot();
+      if (_isAppForeground &&
+          state.connectionState == VpnConnectionState.connected) {
+        _ingestUsageConnections(list);
+      }
+    } finally {
+      _usageSampleInFlight = false;
+    }
+  }
+
+  void _ingestUsageConnections(List<ActiveConnection> connections) {
+    final tracker = _trafficStats;
+    if (tracker == null || connections.isEmpty) return;
+    final nodesByTag = <String, String>{
+      for (final n in state.data.nodes)
+        n.tag: NodeDisplayCleaner.clean(n).fullCleanTitle,
+    };
+    final changed = tracker.ingestConnectionsSnapshot(
+      connections,
+      resolveNodeLabel: (conn) {
+        if (conn.chains.isNotEmpty) {
+          final leaf = conn.chains.first.trim();
+          if (leaf.isNotEmpty) {
+            return nodesByTag[leaf] ?? leaf;
+          }
+        }
+        return state.activeDisplayNodeName;
+      },
+    );
+    if (changed) {
+      state = state.copyWith(trafficStatsRevision: tracker.revision);
+    }
+  }
+
+  TrafficPeriodReport getTrafficUsageReport(TrafficStatsPeriod period) {
+    return _trafficStats?.buildReport(period) ??
+        TrafficPeriodReport(period: period);
+  }
+
+  Future<void> clearTrafficUsageStats() async {
+    final tracker = _trafficStats;
+    if (tracker == null) return;
+    await tracker.clearAll();
+    state = state.copyWith(trafficStatsRevision: tracker.revision);
   }
 
   // ==================== Exit IP, Smart Failover & Chain Diagnostics ====================
@@ -1546,12 +1828,26 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _exitIpProbeGen++;
   }
 
+  void _cancelUnlockProbe() {
+    _unlockDelayTimer?.cancel();
+    _unlockDelayTimer = null;
+    _unlockProbeGen++;
+  }
+
   /// Schedules a multi-source racing Exit IP probe through the active local mixed proxy.
   /// Passing [delay] = ~900ms lets the new route/node settle before probing.
   void scheduleExitIpRefresh({
     Duration delay = const Duration(milliseconds: 900),
+    bool includeUnlocks = true,
   }) {
     _cancelExitIpProbe();
+    if (includeUnlocks) {
+      scheduleUnlockCheckRefresh(
+        delay: delay <= Duration.zero
+            ? Duration.zero
+            : delay + const Duration(milliseconds: 150),
+      );
+    }
     if (state.connectionState != VpnConnectionState.connected ||
         !_isAppForeground) {
       return;
@@ -1602,7 +1898,147 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   /// User-triggered immediate Exit IP refresh on Dashboard tap.
   Future<void> refreshExitIp() async {
-    scheduleExitIpRefresh(delay: Duration.zero);
+    scheduleExitIpRefresh(delay: Duration.zero, includeUnlocks: false);
+  }
+
+  /// User-triggered immediate Exit IP + Service Unlock refresh.
+  Future<void> refreshExitAndUnlocks() async {
+    scheduleExitIpRefresh(delay: Duration.zero, includeUnlocks: true);
+  }
+
+  /// Schedules split-route-aware AI & streaming unlock checks via `mixedPort`.
+  void scheduleUnlockCheckRefresh({
+    Duration delay = const Duration(milliseconds: 1050),
+  }) {
+    _cancelUnlockProbe();
+    final services = UnlockServiceId.resolveSelected(
+      state.data.settings.unlockCheckServices,
+    );
+    if (services.isEmpty) {
+      state = state.copyWith(
+        clearUnlockResults: true,
+        isProbingUnlocks: false,
+      );
+      return;
+    }
+    if (state.connectionState != VpnConnectionState.connected ||
+        !_isAppForeground) {
+      return;
+    }
+
+    final gen = ++_unlockProbeGen;
+    state = state.copyWith(
+      clearUnlockResults: true,
+      isProbingUnlocks: true,
+    );
+
+    Future<void> runUnlocks() async {
+      if (gen != _unlockProbeGen ||
+          state.connectionState != VpnConnectionState.connected ||
+          !_isAppForeground) {
+        return;
+      }
+      final mixedPort = state.data.settings.mixedPort;
+      await ServiceUnlockProber.probeServices(
+        services: services,
+        proxyPort: mixedPort,
+        onEachResult: (res) {
+          if (gen != _unlockProbeGen ||
+              state.connectionState != VpnConnectionState.connected) {
+            return;
+          }
+          final selectedSet =
+              state.data.settings.unlockCheckServices.toSet();
+          if (!selectedSet.contains(res.service.name)) return;
+          state = state.copyWith(
+            unlockResults: {
+              ...state.unlockResults,
+              res.service: res,
+            },
+          );
+        },
+      );
+      if (gen == _unlockProbeGen) {
+        state = state.copyWith(isProbingUnlocks: false);
+      }
+    }
+
+    if (delay <= Duration.zero) {
+      unawaited(runUnlocks());
+    } else {
+      _unlockDelayTimer = Timer(delay, () {
+        _unlockDelayTimer = null;
+        unawaited(runUnlocks());
+      });
+    }
+  }
+
+  Future<void> setUnlockCheckServices(List<String> serviceKeys) async {
+    final normalized = [
+      for (final s in UnlockServiceId.resolveSelected(serviceKeys)) s.name,
+    ];
+    final prevSet = state.data.settings.unlockCheckServices.toSet();
+    final nextSet = normalized.toSet();
+    await _persist(
+      state.data.copyWith(
+        settings: state.data.settings.copyWith(
+          unlockCheckServices: normalized,
+        ),
+      ),
+      immediate: true,
+    );
+
+    final filteredResults = <UnlockServiceId, ServiceUnlockResult>{
+      for (final e in state.unlockResults.entries)
+        if (nextSet.contains(e.key.name)) e.key: e.value,
+    };
+    state = state.copyWith(
+      unlockResults: filteredResults,
+      isProbingUnlocks: normalized.isEmpty ? false : state.isProbingUnlocks,
+    );
+
+    // Incrementally probe only newly added services when already connected
+    if (state.connectionState == VpnConnectionState.connected &&
+        _isAppForeground) {
+      final added = [
+        for (final s in UnlockServiceId.resolveSelected(normalized))
+          if (!prevSet.contains(s.name)) s,
+      ];
+      if (added.isNotEmpty) {
+        final gen = _unlockProbeGen;
+        final mixedPort = state.data.settings.mixedPort;
+        for (final svc in added) {
+          unawaited(
+            ServiceUnlockProber.probeSingle(
+              service: svc,
+              proxyPort: mixedPort,
+            ).then((res) {
+              if (gen != _unlockProbeGen ||
+                  state.connectionState != VpnConnectionState.connected ||
+                  !state.data.settings.unlockCheckServices.contains(svc.name)) {
+                return;
+              }
+              state = state.copyWith(
+                unlockResults: {
+                  ...state.unlockResults,
+                  svc: res,
+                },
+              );
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> toggleUnlockCheckService(UnlockServiceId service) async {
+    final current = [...state.data.settings.unlockCheckServices];
+    if (current.contains(service.name)) {
+      current.remove(service.name);
+    } else {
+      current.add(service.name);
+    }
+    await setUnlockCheckServices(current);
   }
 
   Future<void> toggleDashboardNodesCollapsed() async {
@@ -4791,9 +5227,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _connectedAutoUpdateTimer?.cancel();
     _startupAppUpdateTimer?.cancel();
     _logFlushTimer?.cancel();
+    _failedFlushTimer?.cancel();
     _liveReloadTimer?.cancel();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
+    _cancelUnlockProbe();
     _detachTelemetryStreams();
     _clashApi?.close();
     _stateSub?.cancel();
@@ -4801,6 +5239,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _desktopEventSub?.cancel();
     _androidDeepLinkSub?.cancel();
     unawaited(_repository?.flush());
+    unawaited(_trafficStats?.flush());
     _coreAdapter?.dispose();
   }
 }

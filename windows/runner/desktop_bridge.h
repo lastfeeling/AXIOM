@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -94,6 +95,8 @@ class DesktopBridge {
   bool ImportBackupFileNative(std::string* out_utf8_content);
   bool PickProfileFileNative(std::string* out_name,
                              std::string* out_utf8_content);
+  static std::vector<uint8_t> ExtractProcessIconPngNative(
+      const std::wstring& raw_path);
 
   // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
   bool StartHiddenProcess(const std::wstring& exe_path,
@@ -122,6 +125,8 @@ class DesktopBridge {
   bool allow_lan_ = false;
   bool tray_added_ = false;
   bool hotkey_registered_ = false;
+  bool wts_registered_ = false;
+  HPOWERNOTIFY display_power_notify_ = nullptr;
   std::wstring hotkey_label_;
   NOTIFYICONDATAW nid_{};
   std::wstring last_tooltip_ = L"AXIOM \u00B7 Disconnected";

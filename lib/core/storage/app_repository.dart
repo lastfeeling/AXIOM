@@ -111,6 +111,7 @@ class AppRepository {
   AppRepository({required Directory storageDir}) : _storageDir = storageDir;
 
   final Directory _storageDir;
+  Directory get storageDir => _storageDir;
 
   Future<void> _writeChain = Future<void>.value();
   Timer? _debounceTimer;

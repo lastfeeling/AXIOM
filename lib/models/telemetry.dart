@@ -96,6 +96,22 @@ class ActiveConnection {
   String get displayTarget =>
       host.isNotEmpty ? '$host:$destinationPort' : '$destinationIp:$destinationPort';
 
+  /// Cleans platform process strings from `sing-box` Clash API, stripping Android's
+  /// duplicated trailing package suffix (e.g. `com.tencent.wetype (com.tencent.wetype)`
+  /// -> `com.tencent.wetype`) while preserving Windows paths such as `Program Files (x86)`.
+  static String normalizeProcessOrApp(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (!trimmed.contains('/') && !trimmed.contains('\\') && trimmed.endsWith(')')) {
+      final openIdx = trimmed.indexOf(' (');
+      if (openIdx > 0) {
+        final head = trimmed.substring(0, openIdx).trim();
+        if (head.isNotEmpty) return head;
+      }
+    }
+    return trimmed;
+  }
+
   factory ActiveConnection.fromClashJson(Map<String, dynamic> json) {
     final meta = json['metadata'] is Map
         ? Map<String, dynamic>.from(json['metadata'] as Map)
@@ -108,9 +124,10 @@ class ActiveConnection {
     final rulePayload = json['rulePayload']?.toString() ?? '';
     final combinedRule = rulePayload.isNotEmpty ? '$ruleStr($rulePayload)' : ruleStr;
 
-    final process = meta['processPath']?.toString().isNotEmpty == true
+    final rawProcess = meta['processPath']?.toString().isNotEmpty == true
         ? meta['processPath'].toString()
         : (meta['process']?.toString() ?? '');
+    final process = normalizeProcessOrApp(rawProcess);
 
     return ActiveConnection(
       id: json['id']?.toString() ?? '',
@@ -164,6 +181,82 @@ class InstalledAppInfo {
       iconBytes: map['iconBytes'] is Uint8List
           ? map['iconBytes'] as Uint8List
           : null,
+    );
+  }
+}
+
+enum FailedReasonCode {
+  unreachable,
+  timeout,
+  rejected,
+  dns,
+  refused,
+  tls,
+  reset,
+  dialFailed;
+
+  String get shortLabel => switch (this) {
+        FailedReasonCode.unreachable => tr('Unreachable'),
+        FailedReasonCode.timeout => tr('Timeout'),
+        FailedReasonCode.rejected => tr('Rejected'),
+        FailedReasonCode.dns => tr('DNS Failed'),
+        FailedReasonCode.refused => tr('Refused'),
+        FailedReasonCode.tls => tr('TLS Error'),
+        FailedReasonCode.reset => tr('Reset'),
+        FailedReasonCode.dialFailed => tr('Dial Failed'),
+      };
+}
+
+class FailedConnectionRecord {
+  const FailedConnectionRecord({
+    required this.id,
+    required this.host,
+    required this.destinationIp,
+    required this.destinationPort,
+    required this.network,
+    required this.outbound,
+    required this.reasonCode,
+    required this.rawDetail,
+    required this.timestamp,
+    this.repeatCount = 1,
+  });
+
+  final String id;
+  final String host;
+  final String destinationIp;
+  final String destinationPort;
+  final String network;
+  final String outbound;
+  final FailedReasonCode reasonCode;
+  final String rawDetail;
+  final DateTime timestamp;
+  final int repeatCount;
+
+  String get displayTarget => host.isNotEmpty
+      ? '$host:$destinationPort'
+      : (destinationIp.contains(':')
+          ? '[$destinationIp]:$destinationPort'
+          : '$destinationIp:$destinationPort');
+
+  String get dedupeKey =>
+      '${host.toLowerCase()}|$destinationIp|$destinationPort|$network|${reasonCode.name}';
+
+  FailedConnectionRecord copyWith({
+    DateTime? timestamp,
+    int? repeatCount,
+    String? rawDetail,
+  }) {
+    return FailedConnectionRecord(
+      id: id,
+      host: host,
+      destinationIp: destinationIp,
+      destinationPort: destinationPort,
+      network: network,
+      outbound: outbound,
+      reasonCode: reasonCode,
+      rawDetail: rawDetail ?? this.rawDetail,
+      timestamp: timestamp ?? this.timestamp,
+      repeatCount: repeatCount ?? this.repeatCount,
     );
   }
 }

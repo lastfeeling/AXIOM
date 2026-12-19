@@ -321,4 +321,20 @@ class WindowsDesktopBridge {
       exit(0);
     }
   }
+
+  /// Extracts a 32x32 32-bit RGBA PNG icon for a Windows `.exe` path or process name.
+  /// Returns `null` when unavailable or running in headless tests.
+  static Future<Uint8List?> getProcessIcon(String processOrPath) async {
+    if (!Platform.isWindows || !_nativeAvailable) return null;
+    final trimmed = processOrPath.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final bytes = await _channel.invokeMethod<Uint8List>('getProcessIcon', {
+        'path': trimmed,
+      });
+      return (bytes != null && bytes.isNotEmpty) ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
 }

@@ -8,6 +8,8 @@ class CoreStartRequest {
     required this.clashApiPort,
     required this.clashSecret,
     required this.mixedPort,
+    this.probePort = 0,
+    this.groupId = '',
     required this.takeoverMode,
     required this.perAppConfig,
     required this.nodeDisplayName,
@@ -17,6 +19,8 @@ class CoreStartRequest {
   final int clashApiPort;
   final String clashSecret;
   final int mixedPort;
+  final int probePort;
+  final String groupId;
   final InboundTakeoverMode takeoverMode;
   final PerAppConfig perAppConfig;
   final String nodeDisplayName;

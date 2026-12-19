@@ -6,7 +6,9 @@
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <wininet.h>
+#include <wtsapi32.h>
 
 #include "resource.h"
 
@@ -42,6 +44,163 @@ constexpr UINT kCmdTrayModeSystemProxy = 40003;
 constexpr UINT kCmdTrayModeTun = 40004;
 constexpr UINT kCmdTrayModeProxyOnly = 40005;
 constexpr UINT kCmdTrayExit = 40006;
+
+// GUID_CONSOLE_DISPLAY_STATE: {6FE69556-704A-47A0-8F24-C28D936FDA47}
+const GUID kGuidConsoleDisplayState = {
+    0x6fe69556,
+    0x704a,
+    0x47a0,
+    {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
+
+uint32_t ComputePngCrc32(const uint8_t* data, size_t len) {
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < len; ++i) {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = ((crc & 1u) != 0u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+    }
+  }
+  return ~crc;
+}
+
+void AppendBigEndian32(std::vector<uint8_t>* out, uint32_t val) {
+  out->push_back(static_cast<uint8_t>((val >> 24) & 0xFF));
+  out->push_back(static_cast<uint8_t>((val >> 16) & 0xFF));
+  out->push_back(static_cast<uint8_t>((val >> 8) & 0xFF));
+  out->push_back(static_cast<uint8_t>(val & 0xFF));
+}
+
+void AppendPngChunk(std::vector<uint8_t>* out,
+                    const char type[4],
+                    const uint8_t* payload,
+                    size_t payload_len) {
+  AppendBigEndian32(out, static_cast<uint32_t>(payload_len));
+  const size_t type_offset = out->size();
+  out->push_back(static_cast<uint8_t>(type[0]));
+  out->push_back(static_cast<uint8_t>(type[1]));
+  out->push_back(static_cast<uint8_t>(type[2]));
+  out->push_back(static_cast<uint8_t>(type[3]));
+  if (payload_len > 0 && payload != nullptr) {
+    out->insert(out->end(), payload, payload + payload_len);
+  }
+  const uint32_t crc =
+      ComputePngCrc32(out->data() + type_offset, 4 + payload_len);
+  AppendBigEndian32(out, crc);
+}
+
+std::vector<uint8_t> EncodeRgba32Png(const uint8_t* rgba,
+                                     int width,
+                                     int height) {
+  if (rgba == nullptr || width <= 0 || height <= 0) return {};
+  const size_t raw_len =
+      static_cast<size_t>(height) * (1 + static_cast<size_t>(width) * 4);
+  if (raw_len > 65535) return {};
+
+  std::vector<uint8_t> raw;
+  raw.reserve(raw_len);
+  for (int y = 0; y < height; ++y) {
+    raw.push_back(0);  // PNG filter type 0 (None)
+    const uint8_t* row = rgba + static_cast<size_t>(y) * width * 4;
+    raw.insert(raw.end(), row, row + width * 4);
+  }
+
+  uint32_t s1 = 1;
+  uint32_t s2 = 0;
+  for (uint8_t b : raw) {
+    s1 = (s1 + b) % 65521u;
+    s2 = (s2 + s1) % 65521u;
+  }
+  const uint32_t adler = (s2 << 16) | s1;
+
+  std::vector<uint8_t> zstream;
+  zstream.reserve(raw.size() + 11);
+  zstream.push_back(0x78);  // zlib header (deflate, 32K window)
+  zstream.push_back(0x01);  // FCHECK
+  zstream.push_back(0x01);  // final stored block (BFINAL=1, BTYPE=00)
+  const uint16_t len16 = static_cast<uint16_t>(raw.size());
+  const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+  zstream.push_back(static_cast<uint8_t>(len16 & 0xFF));
+  zstream.push_back(static_cast<uint8_t>((len16 >> 8) & 0xFF));
+  zstream.push_back(static_cast<uint8_t>(nlen16 & 0xFF));
+  zstream.push_back(static_cast<uint8_t>((nlen16 >> 8) & 0xFF));
+  zstream.insert(zstream.end(), raw.begin(), raw.end());
+  AppendBigEndian32(&zstream, adler);
+
+  std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  png.reserve(zstream.size() + 64);
+
+  uint8_t ihdr[13] = {0};
+  ihdr[0] = static_cast<uint8_t>((width >> 24) & 0xFF);
+  ihdr[1] = static_cast<uint8_t>((width >> 16) & 0xFF);
+  ihdr[2] = static_cast<uint8_t>((width >> 8) & 0xFF);
+  ihdr[3] = static_cast<uint8_t>(width & 0xFF);
+  ihdr[4] = static_cast<uint8_t>((height >> 24) & 0xFF);
+  ihdr[5] = static_cast<uint8_t>((height >> 16) & 0xFF);
+  ihdr[6] = static_cast<uint8_t>((height >> 8) & 0xFF);
+  ihdr[7] = static_cast<uint8_t>(height & 0xFF);
+  ihdr[8] = 8;  // bit depth
+  ihdr[9] = 6;  // RGBA color type
+  AppendPngChunk(&png, "IHDR", ihdr, sizeof(ihdr));
+  AppendPngChunk(&png, "IDAT", zstream.data(), zstream.size());
+  AppendPngChunk(&png, "IEND", nullptr, 0);
+  return png;
+}
+
+std::wstring ResolveExecutablePathIfBare(const std::wstring& input) {
+  if (input.empty()) return input;
+  const DWORD attrs = GetFileAttributesW(input.c_str());
+  if (attrs != INVALID_FILE_ATTRIBUTES &&
+      (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    return input;
+  }
+
+  std::wstring base = input;
+  const size_t slash = base.find_last_of(L"\\/");
+  if (slash != std::wstring::npos) {
+    base = base.substr(slash + 1);
+  }
+  if (base.empty()) return input;
+
+  wchar_t search_buf[MAX_PATH] = {0};
+  if (SearchPathW(nullptr, base.c_str(), L".exe", MAX_PATH, search_buf,
+                  nullptr) > 0) {
+    return std::wstring(search_buf);
+  }
+
+  std::wstring target_exe = base;
+  if (target_exe.size() < 4 ||
+      _wcsicmp(target_exe.c_str() + target_exe.size() - 4, L".exe") != 0) {
+    target_exe += L".exe";
+  }
+
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+      do {
+        if (_wcsicmp(pe.szExeFile, target_exe.c_str()) == 0 ||
+            _wcsicmp(pe.szExeFile, base.c_str()) == 0) {
+          HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                    pe.th32ProcessID);
+          if (proc != nullptr) {
+            wchar_t full_path[MAX_PATH * 2] = {0};
+            DWORD cap = MAX_PATH * 2;
+            const BOOL ok =
+                QueryFullProcessImageNameW(proc, 0, full_path, &cap);
+            CloseHandle(proc);
+            if (ok && cap > 0) {
+              CloseHandle(snap);
+              return std::wstring(full_path, cap);
+            }
+          }
+        }
+      } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+  }
+  return input;
+}
 
 HANDLE g_single_instance_mutex = nullptr;
 
@@ -250,6 +409,11 @@ DesktopBridge::DesktopBridge(HWND hwnd,
       ChangeWindowMessageFilterEx(hwnd_, wm_taskbar_created_, MSGFLT_ALLOW,
                                   nullptr);
     }
+    if (WTSRegisterSessionNotification(hwnd_, NOTIFY_FOR_THIS_SESSION)) {
+      wts_registered_ = true;
+    }
+    display_power_notify_ = RegisterPowerSettingNotification(
+        hwnd_, &kGuidConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
   }
   RegisterUrlProtocolsNative();
   RegisterMethodChannel();
@@ -272,6 +436,14 @@ void DesktopBridge::ShutdownCleanup() {
   if (hotkey_registered_ && hwnd_ != nullptr) {
     UnregisterHotKey(hwnd_, kHotkeyToggleProxyId);
     hotkey_registered_ = false;
+  }
+  if (wts_registered_ && hwnd_ != nullptr && IsWindow(hwnd_)) {
+    WTSUnRegisterSessionNotification(hwnd_);
+    wts_registered_ = false;
+  }
+  if (display_power_notify_ != nullptr) {
+    UnregisterPowerSettingNotification(display_power_notify_);
+    display_power_notify_ = nullptr;
   }
   RemoveTrayIcon();
   DestroyStatusIcons();
@@ -604,6 +776,25 @@ void DesktopBridge::RegisterMethodChannel() {
           return;
         }
 
+        if (method == "getProcessIcon") {
+          std::string raw_path;
+          if (args != nullptr) {
+            if (const auto* p = GetStringArg(*args, "path")) raw_path = *p;
+          }
+          if (raw_path.empty()) {
+            result->Success(flutter::EncodableValue());
+            return;
+          }
+          std::vector<uint8_t> png =
+              ExtractProcessIconPngNative(WideFromUtf8(raw_path));
+          if (!png.empty()) {
+            result->Success(flutter::EncodableValue(png));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
+          return;
+        }
+
         if (method == "exitApp") {
           close_to_tray_ = false;
           result->Success(flutter::EncodableValue(true));
@@ -881,6 +1072,50 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
           _wcsicmp(reinterpret_cast<const wchar_t*>(lparam),
                    L"ImmersiveColorSet") == 0) {
         ApplyWindowBackdropNative(hwnd, acrylic_enabled_, dark_mode_override_);
+      }
+      return false;
+    }
+
+    case WM_WTSSESSION_CHANGE: {
+      if (wparam == WTS_SESSION_LOCK || wparam == WTS_CONSOLE_DISCONNECT ||
+          wparam == WTS_REMOTE_DISCONNECT) {
+        NotifyDartEvent("powerPause", "session_lock");
+      } else if (wparam == WTS_SESSION_UNLOCK ||
+                 wparam == WTS_CONSOLE_CONNECT ||
+                 wparam == WTS_REMOTE_CONNECT) {
+        NotifyDartEvent("powerResume", "session_unlock");
+      }
+      return false;
+    }
+
+    case WM_POWERBROADCAST: {
+      if (wparam == PBT_APMSUSPEND) {
+        NotifyDartEvent("powerPause", "system_suspend");
+      } else if (wparam == PBT_APMRESUMEAUTOMATIC ||
+                 wparam == PBT_APMRESUMESUSPEND) {
+        NotifyDartEvent("powerResume", "system_resume");
+      } else if (wparam == PBT_POWERSETTINGCHANGE && lparam != 0) {
+        const auto* pbs =
+            reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
+        if (IsEqualGUID(pbs->PowerSetting, kGuidConsoleDisplayState) &&
+            pbs->DataLength >= sizeof(DWORD)) {
+          const DWORD display_state =
+              *reinterpret_cast<const DWORD*>(pbs->Data);
+          if (display_state == 0) {
+            NotifyDartEvent("powerPause", "display_off");
+          } else if (display_state == 1) {
+            NotifyDartEvent("powerResume", "display_on");
+          }
+        }
+      }
+      return false;
+    }
+
+    case WM_SIZE: {
+      if (wparam == SIZE_MINIMIZED) {
+        NotifyDartEvent("windowMinimized", "");
+      } else if (wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
+        NotifyDartEvent("windowRestored", "");
       }
       return false;
     }
@@ -1668,4 +1903,131 @@ void DesktopBridge::StopHiddenProcess(bool is_ephemeral) {
   if (local.job_handle != nullptr) {
     CloseHandle(local.job_handle);
   }
+}
+
+std::vector<uint8_t> DesktopBridge::ExtractProcessIconPngNative(
+    const std::wstring& raw_path) {
+  if (raw_path.empty()) return {};
+  const std::wstring resolved = ResolveExecutablePathIfBare(raw_path);
+  const DWORD attrs = GetFileAttributesW(resolved.c_str());
+  const bool exists = (attrs != INVALID_FILE_ATTRIBUTES &&
+                       (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
+
+  SHFILEINFOW sfi{};
+  UINT flags = SHGFI_ICON | SHGFI_LARGEICON;
+  if (!exists) {
+    flags |= SHGFI_USEFILEATTRIBUTES;
+  }
+  const DWORD_PTR sh_res = SHGetFileInfoW(
+      resolved.c_str(), FILE_ATTRIBUTE_NORMAL, &sfi, sizeof(sfi), flags);
+  if (sh_res == 0 || sfi.hIcon == nullptr) {
+    return {};
+  }
+
+  constexpr int kSize = 32;
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = kSize;
+  bmi.bmiHeader.biHeight = -kSize;  // Top-down scanlines
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+
+  HDC screen_dc = GetDC(nullptr);
+  HDC mem_dc = CreateCompatibleDC(screen_dc);
+  void* dib_bits = nullptr;
+  HBITMAP dib =
+      CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &dib_bits, nullptr, 0);
+  if (screen_dc != nullptr) {
+    ReleaseDC(nullptr, screen_dc);
+  }
+
+  if (mem_dc == nullptr || dib == nullptr || dib_bits == nullptr) {
+    if (dib != nullptr) DeleteObject(dib);
+    if (mem_dc != nullptr) DeleteDC(mem_dc);
+    DestroyIcon(sfi.hIcon);
+    return {};
+  }
+
+  ZeroMemory(dib_bits, static_cast<size_t>(kSize * kSize * 4));
+  HGDIOBJ old_bmp = SelectObject(mem_dc, dib);
+  DrawIconEx(mem_dc, 0, 0, sfi.hIcon, kSize, kSize, 0, nullptr, DI_NORMAL);
+
+  const auto* bgra = static_cast<const uint8_t*>(dib_bits);
+  bool has_alpha = false;
+  for (int i = 0; i < kSize * kSize; ++i) {
+    if (bgra[i * 4 + 3] != 0) {
+      has_alpha = true;
+      break;
+    }
+  }
+
+  // Fallback mask extraction for legacy 24-bit/paletted Win32 icons without alpha
+  std::vector<uint8_t> mask_opaque(static_cast<size_t>(kSize * kSize), 255);
+  if (!has_alpha) {
+    ICONINFO ii{};
+    if (GetIconInfo(sfi.hIcon, &ii)) {
+      if (ii.hbmMask != nullptr) {
+        HDC mask_dc = CreateCompatibleDC(mem_dc);
+        HBITMAP mask_dib = nullptr;
+        void* mask_bits = nullptr;
+        if (mask_dc != nullptr) {
+          mask_dib = CreateDIBSection(mask_dc, &bmi, DIB_RGB_COLORS, &mask_bits,
+                                      nullptr, 0);
+          if (mask_dib != nullptr && mask_bits != nullptr) {
+            HGDIOBJ old_m = SelectObject(mask_dc, mask_dib);
+            DrawIconEx(mask_dc, 0, 0, sfi.hIcon, kSize, kSize, 0, nullptr,
+                       DI_MASK);
+            const auto* m_px = static_cast<const uint8_t*>(mask_bits);
+            for (int i = 0; i < kSize * kSize; ++i) {
+              // In DI_MASK, white (255) = transparent background, black (0) = opaque
+              mask_opaque[static_cast<size_t>(i)] =
+                  (m_px[i * 4] > 128 && m_px[i * 4 + 1] > 128 &&
+                   m_px[i * 4 + 2] > 128)
+                      ? 0
+                      : 255;
+            }
+            SelectObject(mask_dc, old_m);
+          }
+          if (mask_dib != nullptr) DeleteObject(mask_dib);
+          DeleteDC(mask_dc);
+        }
+        DeleteObject(ii.hbmMask);
+      }
+      if (ii.hbmColor != nullptr) {
+        DeleteObject(ii.hbmColor);
+      }
+    }
+  }
+
+  std::vector<uint8_t> rgba(static_cast<size_t>(kSize * kSize * 4), 0);
+  for (int i = 0; i < kSize * kSize; ++i) {
+    const uint8_t b = bgra[i * 4 + 0];
+    const uint8_t g = bgra[i * 4 + 1];
+    const uint8_t r = bgra[i * 4 + 2];
+    const uint8_t a = has_alpha ? bgra[i * 4 + 3]
+                                : mask_opaque[static_cast<size_t>(i)];
+    if (a == 0) continue;
+    if (has_alpha && a < 255) {
+      // Un-premultiply Win32 ARGB pixels to straight RGBA for PNG
+      const int ur = (static_cast<int>(r) * 255 + (a / 2)) / a;
+      const int ug = (static_cast<int>(g) * 255 + (a / 2)) / a;
+      const int ub = (static_cast<int>(b) * 255 + (a / 2)) / a;
+      rgba[i * 4 + 0] = static_cast<uint8_t>(ur > 255 ? 255 : ur);
+      rgba[i * 4 + 1] = static_cast<uint8_t>(ug > 255 ? 255 : ug);
+      rgba[i * 4 + 2] = static_cast<uint8_t>(ub > 255 ? 255 : ub);
+    } else {
+      rgba[i * 4 + 0] = r;
+      rgba[i * 4 + 1] = g;
+      rgba[i * 4 + 2] = b;
+    }
+    rgba[i * 4 + 3] = a;
+  }
+
+  SelectObject(mem_dc, old_bmp);
+  DeleteObject(dib);
+  DeleteDC(mem_dc);
+  DestroyIcon(sfi.hIcon);
+
+  return EncodeRgba32Png(rgba.data(), kSize, kSize);
 }

@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
-import '../../core/clash_api/exit_ip_prober.dart';
+import '../../core/clash_api/service_unlock_prober.dart';
 import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/node_display_cleaner.dart';
 import '../../core/utils/formatters.dart';
@@ -18,7 +18,9 @@ import '../../models/telemetry.dart';
 import '../../ui/axiom_launch_actuator.dart';
 import '../../ui/desktop_chrome.dart';
 import '../../ui/icons/country_flag_icon.dart';
+import '../../ui/icons/service_brand_icons.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../../ui/service_unlock_sheet.dart';
 
 /// Resolves the localized display name for the default built-in group.
 String displayGroupName(SubscriptionGroup group) {
@@ -91,11 +93,6 @@ class HeroConnectionCard extends ConsumerWidget {
         ? (activeNode?.latencyMs ?? activeNode?.tcpPingMs)
         : null;
 
-    final showExitIpRow = isConnected ||
-        ui.exitIp != null ||
-        ui.isProbingExitIp ||
-        ui.exitIpError != null;
-
     final isWide = MediaQuery.sizeOf(context).width >= 720;
     final isMonochrome =
         ui.data.settings.colorStyle == ThemeColorStyle.monochrome;
@@ -117,45 +114,61 @@ class HeroConnectionCard extends ConsumerWidget {
       );
     }
 
-    return _ExpressiveHeroCard(
-      liquidGlass: liquidGlass,
-      isConnected: isConnected,
-      isBusy: isBusy,
-      isMonochrome: isMonochrome,
-      statusText: ui.connectionState.displayName,
-      isFullProfile: group.isFullProfile,
-      isSmartMode: !group.isFullProfile &&
-          selectionMode == NodeSelectionMode.smart,
-      isChainedActive: isChainedActive,
-      takeoverLabel: (!Platform.isAndroid && !Platform.isIOS)
-          ? ui.data.settings.takeoverMode.shortLabel
-          : null,
-      onCycleTakeoverMode: () {
-        const modes = [
-          InboundTakeoverMode.systemProxy,
-          InboundTakeoverMode.tun,
-          InboundTakeoverMode.proxyOnly,
-        ];
-        final nextMode = modes[(modes.indexOf(ui.data.settings.takeoverMode) +
-                1) %
-            modes.length];
-        notifier.setTakeoverModeAndReconnectIfNeeded(nextMode);
-      },
-      activeTitle: activeTitle,
-      activeSubtitle: activeSubtitle,
-      activeDelay: activeDelay,
-      showExitIpRow: showExitIpRow,
-      exitIp: ui.exitIp,
-      isProbingExitIp: ui.isProbingExitIp,
-      exitIpError: ui.exitIpError,
-      onToggleConnect: () {
-        HapticFeedback.mediumImpact();
-        notifier.toggleConnect();
-      },
-      onRefreshExitIp: () {
-        HapticFeedback.selectionClick();
-        notifier.refreshExitIp();
-      },
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ExpressiveHeroCard(
+          liquidGlass: liquidGlass,
+          isConnected: isConnected,
+          isBusy: isBusy,
+          isMonochrome: isMonochrome,
+          statusText: ui.connectionState.displayName,
+          isFullProfile: group.isFullProfile,
+          isSmartMode: !group.isFullProfile &&
+              selectionMode == NodeSelectionMode.smart,
+          isChainedActive: isChainedActive,
+          takeoverLabel: (!Platform.isAndroid && !Platform.isIOS)
+              ? ui.data.settings.takeoverMode.shortLabel
+              : null,
+          onCycleTakeoverMode: () {
+            const modes = [
+              InboundTakeoverMode.systemProxy,
+              InboundTakeoverMode.tun,
+              InboundTakeoverMode.proxyOnly,
+            ];
+            final nextMode = modes[
+                (modes.indexOf(ui.data.settings.takeoverMode) + 1) %
+                    modes.length];
+            notifier.setTakeoverModeAndReconnectIfNeeded(nextMode);
+          },
+          activeTitle: activeTitle,
+          activeSubtitle: activeSubtitle,
+          activeDelay: activeDelay,
+          onToggleConnect: () {
+            HapticFeedback.mediumImpact();
+            notifier.toggleConnect();
+          },
+        ),
+        const SizedBox(height: 8),
+        _HeroBentoTwinStrip(
+          ui: ui,
+          liquidGlass: liquidGlass,
+          isDesktop: false,
+          onRefreshExitIp: () {
+            HapticFeedback.selectionClick();
+            if (isConnected) {
+              notifier.refreshExitIp();
+            }
+          },
+          onOpenUnlockSheet: (startInEditMode) {
+            HapticFeedback.selectionClick();
+            showServiceUnlockSheet(
+              context: context,
+              startInEditMode: startInEditMode,
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -179,7 +192,6 @@ class HeroConnectionCard extends ConsumerWidget {
       InboundTakeoverMode.systemProxy => tr('System Proxy'),
       InboundTakeoverMode.proxyOnly => tr('Proxy Port Only'),
     };
-    final exitInfo = ui.exitIp;
 
     Widget buildMetrics({required bool compact}) {
       return Row(
@@ -206,91 +218,6 @@ class HeroConnectionCard extends ConsumerWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-          ),
-          _DesktopMetricColumn(
-            label: tr('Exit IP'),
-            width: 144,
-            child: isConnected
-                ? InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: notifier.refreshExitIp,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 1),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (ui.isProbingExitIp && exitInfo == null) ...[
-                            SizedBox(
-                              width: 11,
-                              height: 11,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.7,
-                                color: scheme.primary,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                tr('Checking...'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: dk.ink2,
-                                ),
-                              ),
-                            ),
-                          ] else if (exitInfo != null) ...[
-                            if (exitInfo.normalizedCountryCode.isNotEmpty) ...[
-                              CountryFlagIcon(
-                                countryCode: exitInfo.normalizedCountryCode,
-                                width: 17,
-                                height: 12,
-                                borderRadius: 2.5,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            Flexible(
-                              child: Text(
-                                exitInfo.ip,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: dk.ink,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ] else
-                            Text(
-                              ui.exitIpError != null ? tr('Retry') : tr('Check'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: dk.ink3,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  )
-                : Text(
-                    tr('Offline'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: dk.ink3,
-                    ),
-                  ),
           ),
           _DesktopMetricColumn(
             label: tr('Traffic'),
@@ -435,68 +362,97 @@ class HeroConnectionCard extends ConsumerWidget {
           onToggle: notifier.toggleConnect,
         );
 
-        return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                isConnected
-                    ? scheme.primary.withValues(alpha: dk.isDark ? 0.08 : 0.05)
-                    : dk.subtleBg,
-                dk.sheetBg,
-              ],
-            ),
-            border: Border(
-              bottom: BorderSide(color: dk.border, width: 1),
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: AxiomDeckIgnitionSweep(
-                  isConnected: isConnected,
-                  color: scheme.primary,
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    isConnected
+                        ? scheme.primary
+                            .withValues(alpha: dk.isDark ? 0.08 : 0.05)
+                        : dk.subtleBg,
+                    dk.sheetBg,
+                  ],
+                ),
+                border: Border(
+                  bottom: BorderSide(color: dk.border, width: 1),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 18,
-                ),
-                child: narrowDeck
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: AxiomDeckIgnitionSweep(
+                      isConnected: isConnected,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 18,
+                    ),
+                    child: narrowDeck
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(child: primaryBlock),
+                                  const SizedBox(width: 16),
+                                  actuator,
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: buildMetrics(compact: true),
+                              ),
+                            ],
+                          )
+                        : Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Expanded(child: primaryBlock),
-                              const SizedBox(width: 16),
+                              const SizedBox(width: 18),
+                              buildMetrics(compact: false),
+                              const SizedBox(width: 20),
                               actuator,
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: buildMetrics(compact: true),
-                          ),
-                        ],
-                      )
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(child: primaryBlock),
-                          const SizedBox(width: 18),
-                          buildMetrics(compact: false),
-                          const SizedBox(width: 20),
-                          actuator,
-                        ],
-                      ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: 10,
+              ),
+              decoration: BoxDecoration(
+                color: dk.subtleBg,
+                border: Border(
+                  bottom: BorderSide(color: dk.border, width: 1),
+                ),
+              ),
+              child: _HeroBentoTwinStrip(
+                ui: ui,
+                liquidGlass: false,
+                isDesktop: true,
+                onRefreshExitIp: isConnected ? notifier.refreshExitIp : null,
+                onOpenUnlockSheet: (startInEditMode) => showServiceUnlockSheet(
+                  context: context,
+                  startInEditMode: startInEditMode,
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -570,12 +526,7 @@ class _ExpressiveHeroCard extends StatelessWidget {
     required this.activeTitle,
     required this.activeSubtitle,
     required this.activeDelay,
-    required this.showExitIpRow,
-    required this.exitIp,
-    required this.isProbingExitIp,
-    required this.exitIpError,
     required this.onToggleConnect,
-    required this.onRefreshExitIp,
   });
 
   final bool liquidGlass;
@@ -591,12 +542,7 @@ class _ExpressiveHeroCard extends StatelessWidget {
   final String activeTitle;
   final String activeSubtitle;
   final int? activeDelay;
-  final bool showExitIpRow;
-  final ExitIpInfo? exitIp;
-  final bool isProbingExitIp;
-  final String? exitIpError;
   final VoidCallback onToggleConnect;
-  final VoidCallback onRefreshExitIp;
 
   @override
   Widget build(BuildContext context) {
@@ -869,35 +815,6 @@ class _ExpressiveHeroCard extends StatelessWidget {
                     ),
                   ],
                 ),
-
-                // 4. Smoothly expanding Exit IP strip
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: showExitIpRow
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(height: 10),
-                            Divider(
-                              height: 0.6,
-                              thickness: 0.6,
-                              color: scheme.onSurface.withValues(alpha: 0.08),
-                            ),
-                            const SizedBox(height: 9),
-                            _ExitIpStrip(
-                              exitIp: exitIp,
-                              isProbing: isProbingExitIp,
-                              error: exitIpError,
-                              activeDelayMs: null,
-                              canRefresh: isConnected,
-                              onRefresh: onRefreshExitIp,
-                            ),
-                          ],
-                        )
-                      : const SizedBox(width: double.infinity, height: 0),
-                ),
               ],
             ),
           ),
@@ -965,180 +882,803 @@ class _HeroMiniBadge extends StatelessWidget {
   }
 }
 
-/// Clickable multi-source racing Exit IP strip with `[Flag + ISO Code]` pill.
-class _ExitIpStrip extends StatelessWidget {
-  const _ExitIpStrip({
-    required this.exitIp,
-    required this.isProbing,
-    required this.error,
-    required this.activeDelayMs,
-    required this.canRefresh,
-    required this.onRefresh,
+/// Symmetric 1:1 Bento Twin Sub-Tiles (`Exit IP` | `Service Unlock`) paired
+/// below an undivided Hero Connection Card / Desktop Command Deck.
+class _HeroBentoTwinStrip extends StatelessWidget {
+  const _HeroBentoTwinStrip({
+    required this.ui,
+    required this.liquidGlass,
+    required this.isDesktop,
+    required this.onRefreshExitIp,
+    required this.onOpenUnlockSheet,
   });
 
-  final ExitIpInfo? exitIp;
-  final bool isProbing;
-  final String? error;
-  final int? activeDelayMs;
-  final bool canRefresh;
-  final VoidCallback? onRefresh;
+  final AppUiState ui;
+  final bool liquidGlass;
+  final bool isDesktop;
+  final VoidCallback? onRefreshExitIp;
+  final ValueChanged<bool> onOpenUnlockSheet;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final info = exitIp;
+    final isConnected = ui.connectionState == VpnConnectionState.connected;
+    final selectedServices =
+        UnlockServiceId.resolveSelected(ui.data.settings.unlockCheckServices);
 
-    Widget content;
-    if (isProbing && info == null) {
-      content = Row(
-        children: [
-          SizedBox(
-            width: 13,
-            height: 13,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.8,
-              color: scheme.primary,
+    return Row(
+      children: [
+        Expanded(
+          child: _buildExitTile(
+            context: context,
+            scheme: scheme,
+            isConnected: isConnected,
+          ),
+        ),
+        SizedBox(width: isDesktop ? 10 : 8),
+        Expanded(
+          child: _buildUnlockTile(
+            context: context,
+            scheme: scheme,
+            isConnected: isConnected,
+            selectedServices: selectedServices,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _wrapTile({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required VoidCallback? onTap,
+    VoidCallback? onLongPress,
+    required Widget child,
+  }) {
+    final radius = isDesktop ? 14.0 : 18.0;
+    if (isDesktop) {
+      final dk = AxiomDesktopColors.of(context);
+      return Material(
+        color: dk.sheetBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(color: dk.border, width: 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          hoverColor: dk.hoverBg,
+          child: SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: child,
             ),
           ),
-          const SizedBox(width: 8),
-          Text(
-            tr('Check Exit IP'),
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          const Spacer(),
-          if (activeDelayMs != null && activeDelayMs! > 0)
-            _LatencyPill(delayMs: activeDelayMs!),
-        ],
+        ),
       );
-    } else if (info != null) {
-      final code = info.normalizedCountryCode;
-      content = Row(
-        children: [
-          if (code.isNotEmpty) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.11),
-                borderRadius: BorderRadius.circular(8),
+    }
+
+    return LiquidGlassCard(
+      liquidGlass: liquidGlass,
+      borderRadius: radius,
+      padding: EdgeInsets.zero,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: onLongPress,
+        child: SizedBox(
+          height: 62,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExitTile({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required bool isConnected,
+  }) {
+    final info = ui.exitIp;
+    final code = info?.normalizedCountryCode ?? '';
+    final probing = ui.isProbingExitIp;
+    final err = ui.exitIpError;
+
+    void copyIpIfAvailable() {
+      if (info == null || info.ip.isEmpty) return;
+      HapticFeedback.mediumImpact();
+      Clipboard.setData(ClipboardData(text: info.ip));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('Copied to clipboard'))),
+      );
+    }
+
+    if (isDesktop) {
+      final dk = AxiomDesktopColors.of(context);
+      return _wrapTile(
+        context: context,
+        scheme: scheme,
+        onTap: isConnected ? onRefreshExitIp : null,
+        onLongPress: copyIpIfAvailable,
+        child: Row(
+          children: [
+            if (isConnected && code.isNotEmpty) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CountryFlagIcon(
+                      countryCode: code,
+                      width: 16,
+                      height: 11,
+                      borderRadius: 2.2,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      code,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CountryFlagIcon(
-                    countryCode: code,
-                    width: 17,
-                    height: 12,
-                    borderRadius: 2.5,
-                  ),
-                  const SizedBox(width: 5),
                   Text(
-                    code,
+                    tr('Exit IP'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: scheme.primary,
-                      letterSpacing: 0.3,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: dk.ink3,
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      !isConnected
+                          ? tr('Offline')
+                          : (probing && info == null
+                              ? tr('Checking...')
+                              : (info?.ip ??
+                                  (err != null ? tr('Retry') : tr('Check')))),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            isConnected ? FontWeight.w700 : FontWeight.w500,
+                        color: !isConnected
+                            ? dk.ink3
+                            : (err != null && info == null
+                                ? scheme.error
+                                : dk.ink),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 9),
-          ] else ...[
-            Icon(Icons.public_rounded, size: 15, color: scheme.primary),
-            const SizedBox(width: 6),
-          ],
-          Expanded(
-            child: Text(
-              info.ip,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: scheme.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-          if (activeDelayMs != null && activeDelayMs! > 0) ...[
-            const SizedBox(width: 8),
-            _LatencyPill(delayMs: activeDelayMs!),
-          ],
-          if (canRefresh) ...[
-            const SizedBox(width: 8),
-            isProbing
-                ? SizedBox(
-                    width: 13,
-                    height: 13,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.7,
-                      color: scheme.primary,
+            if (isConnected)
+              probing
+                  ? SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.7,
+                        color: scheme.primary,
+                      ),
+                    )
+                  : Icon(
+                      Icons.refresh_rounded,
+                      size: 15.5,
+                      color: dk.ink3,
                     ),
-                  )
-                : Icon(
-                    Icons.refresh_rounded,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
           ],
-        ],
-      );
-    } else {
-      content = Row(
-        children: [
-          Icon(
-            Icons.public_off_rounded,
-            size: 15,
-            color: error != null ? scheme.error : scheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              error != null
-                  ? tr('Exit IP check failed · Tap to retry')
-                  : tr('Check Exit IP'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                color: error != null ? scheme.error : scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (activeDelayMs != null && activeDelayMs! > 0) ...[
-            const SizedBox(width: 8),
-            _LatencyPill(delayMs: activeDelayMs!),
-          ],
-          if (canRefresh) ...[
-            const SizedBox(width: 8),
-            Icon(
-              Icons.refresh_rounded,
-              size: 16,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
-        ],
+        ),
       );
     }
 
-    if (onRefresh == null) return content;
+    // Mobile Bento Left Tile
+    return _wrapTile(
+      context: context,
+      scheme: scheme,
+      onTap: isConnected ? onRefreshExitIp : null,
+      onLongPress: copyIpIfAvailable,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Exit IP'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (isConnected && code.isNotEmpty) ...[
+                CountryFlagIcon(
+                  countryCode: code,
+                  width: 15,
+                  height: 10.5,
+                  borderRadius: 2.2,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  code,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      !isConnected
+                          ? tr('Offline')
+                          : (probing && info == null
+                              ? tr('Checking...')
+                              : (info?.ip ??
+                                  (err != null ? tr('Retry') : tr('Check')))),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight:
+                            isConnected ? FontWeight.w700 : FontWeight.w500,
+                        letterSpacing: -0.2,
+                        color: !isConnected
+                            ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
+                            : (err != null && info == null
+                                ? scheme.error
+                                : scheme.onSurface),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (isConnected) ...[
+                const SizedBox(width: 4),
+                probing
+                    ? SizedBox(
+                        width: 12.5,
+                        height: 12.5,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.7,
+                          color: scheme.primary,
+                        ),
+                      )
+                    : Icon(
+                        Icons.refresh_rounded,
+                        size: 14.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: canRefresh ? onRefresh : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-          child: content,
+  Widget _buildUnlockTile({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required bool isConnected,
+    required List<UnlockServiceId> selectedServices,
+  }) {
+    final n = selectedServices.length;
+    final results = ui.unlockResults;
+    final probing = ui.isProbingUnlocks;
+
+    int passCount = 0;
+    bool allUnlocked = n > 0;
+    final regions = <String>[];
+    for (final svc in selectedServices) {
+      final r = results[svc];
+      if (r != null && r.status.isAvailable) {
+        passCount++;
+        final reg = r.normalizedRegion;
+        if (reg.isNotEmpty && !regions.contains(reg)) {
+          regions.add(reg);
+        }
+      }
+      if (r == null || r.status != UnlockStatus.unlocked) {
+        allUnlocked = false;
+      }
+    }
+
+    // Surface restricted / partial services first so issues are never hidden inside `+N`.
+    final sortedForStack = [...selectedServices]..sort((a, b) {
+        int rank(UnlockServiceId s) {
+          final st = results[s]?.status;
+          if (st == UnlockStatus.restricted || st == UnlockStatus.failed) {
+            return 0;
+          }
+          if (st == UnlockStatus.partial) return 1;
+          return 2;
+        }
+
+        return rank(a).compareTo(rank(b));
+      });
+
+    final hasAnyResult = selectedServices.any(results.containsKey);
+    final regionSummary = !isConnected
+        ? ''
+        : (probing && !hasAnyResult
+            ? tr('Checking...')
+            : (regions.isNotEmpty
+                ? regions.take(2).join(' · ')
+                : (hasAnyResult ? tr('Restricted') : '')));
+
+    final Color countColor;
+    if (!isConnected || (!hasAnyResult && probing)) {
+      countColor = scheme.onSurfaceVariant;
+    } else if (allUnlocked) {
+      countColor = const Color(0xFF10B981);
+    } else if (passCount == 0 && hasAnyResult) {
+      countColor = scheme.error;
+    } else {
+      countColor = const Color(0xFFF59E0B);
+    }
+
+    if (isDesktop) {
+      final dk = AxiomDesktopColors.of(context);
+      return _wrapTile(
+        context: context,
+        scheme: scheme,
+        onTap: () => onOpenUnlockSheet(n == 0),
+        child: LayoutBuilder(
+          builder: (context, tileConstraints) {
+            final showExpandedCapsules = isConnected &&
+                n <= 3 &&
+                hasAnyResult &&
+                tileConstraints.maxWidth >= 430;
+            final showCapsuleNames = tileConstraints.maxWidth >= 520;
+            return Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr('Service Unlock'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: dk.ink3,
+                        ),
+                      ),
+                      const SizedBox(height: 1.5),
+                      if (n == 0)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.add_rounded,
+                              size: 14,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                tr('Add Service'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          !isConnected
+                              ? trArgs('{count} selected', {'count': n})
+                              : (probing && !hasAnyResult
+                                  ? tr('Checking...')
+                                  : (regionSummary.isNotEmpty
+                                      ? '$passCount/$n · $regionSummary'
+                                      : '$passCount/$n')),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isConnected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: !isConnected ? dk.ink3 : countColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (n > 0) ...[
+                  const SizedBox(width: 10),
+                  if (showExpandedCapsules)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (int i = 0; i < selectedServices.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 5),
+                          _DirectServiceCapsule(
+                            service: selectedServices[i],
+                            result: results[selectedServices[i]],
+                            probing: probing,
+                            showShortName: showCapsuleNames,
+                          ),
+                        ],
+                      ],
+                    )
+                  else
+                    _OverlappingBrandStack(
+                      services: sortedForStack,
+                      results: results,
+                      showDots: isConnected && hasAnyResult,
+                      maxVisible: 5,
+                      badgeSize: 22,
+                      ringColor: dk.sheetBg,
+                    ),
+                ],
+              ],
+            );
+          },
         ),
+      );
+    }
+
+    // Mobile Bento Right Tile
+    return _wrapTile(
+      context: context,
+      scheme: scheme,
+      onTap: () => onOpenUnlockSheet(n == 0),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Service Unlock'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (n > 0)
+                Text(
+                  !isConnected
+                      ? '$n'
+                      : (probing && !hasAnyResult
+                          ? '···'
+                          : '$passCount/$n'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: countColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+            ],
+          ),
+          if (n == 0)
+            Row(
+              children: [
+                Icon(Icons.add_rounded, size: 15, color: scheme.primary),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Text(
+                    tr('Add Service'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else if (isConnected && n <= 2 && hasAnyResult)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              child: Row(
+                children: [
+                  for (int i = 0; i < selectedServices.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    _DirectServiceCapsule(
+                      service: selectedServices[i],
+                      result: results[selectedServices[i]],
+                      probing: probing,
+                      showShortName: false,
+                    ),
+                  ],
+                ],
+              ),
+            )
+          else
+            Row(
+              children: [
+                _OverlappingBrandStack(
+                  services: sortedForStack,
+                  results: results,
+                  showDots: isConnected && hasAnyResult,
+                  maxVisible: 4,
+                  badgeSize: 20.5,
+                  ringColor: MifanSurfaceLevel.card.colorOf(scheme),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        regionSummary,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DirectServiceCapsule extends StatelessWidget {
+  const _DirectServiceCapsule({
+    required this.service,
+    required this.result,
+    required this.probing,
+    required this.showShortName,
+  });
+
+  final UnlockServiceId service;
+  final ServiceUnlockResult? result;
+  final bool probing;
+  final bool showShortName;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final st = result?.status;
+    final tag =
+        result != null ? result!.badgeText : (probing ? '···' : '—');
+    final tagColor =
+        st != null ? unlockStatusColor(st, scheme) : scheme.onSurfaceVariant;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: MifanSurfaceLevel.block.colorOf(scheme),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ServiceBrandIcon.forUnlockService(service: service, size: 15),
+          if (showShortName) ...[
+            const SizedBox(width: 4),
+            Text(
+              service.shortName,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(width: 3.5),
+          Text(
+            tag,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: tagColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverlappingBrandStack extends StatelessWidget {
+  const _OverlappingBrandStack({
+    required this.services,
+    required this.results,
+    required this.showDots,
+    required this.maxVisible,
+    required this.badgeSize,
+    required this.ringColor,
+  });
+
+  final List<UnlockServiceId> services;
+  final Map<UnlockServiceId, ServiceUnlockResult> results;
+  final bool showDots;
+  final int maxVisible;
+  final double badgeSize;
+  final Color ringColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final visibleCount =
+        services.length <= maxVisible ? services.length : (maxVisible - 1);
+    final extra = services.length - visibleCount;
+    final totalSlots = visibleCount + (extra > 0 ? 1 : 0);
+    final step = badgeSize - 4.0;
+    final width = totalSlots <= 0 ? 0.0 : badgeSize + (totalSlots - 1) * step;
+
+    return SizedBox(
+      width: width,
+      height: badgeSize + 2,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (int i = 0; i < visibleCount; i++)
+            Positioned(
+              left: i * step,
+              top: 1,
+              child: _BrandBadgeWithDot(
+                service: services[i],
+                status: showDots ? results[services[i]]?.status : null,
+                size: badgeSize,
+                ringColor: ringColor,
+              ),
+            ),
+          if (extra > 0)
+            Positioned(
+              left: visibleCount * step,
+              top: 1,
+              child: Container(
+                width: badgeSize,
+                height: badgeSize,
+                decoration: BoxDecoration(
+                  color: MifanSurfaceLevel.block.colorOf(scheme),
+                  borderRadius: BorderRadius.circular(badgeSize * 0.28),
+                  border: Border.all(color: ringColor, width: 1.4),
+                ),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '+$extra',
+                    maxLines: 1,
+                    softWrap: false,
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BrandBadgeWithDot extends StatelessWidget {
+  const _BrandBadgeWithDot({
+    required this.service,
+    required this.status,
+    required this.size,
+    required this.ringColor,
+  });
+
+  final UnlockServiceId service;
+  final UnlockStatus? status;
+  final double size;
+  final Color ringColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(size * 0.28 + 1),
+              border: Border.all(color: ringColor, width: 1.3),
+            ),
+            child: ServiceBrandIcon.forUnlockService(
+              service: service,
+              size: size - 2.6,
+            ),
+          ),
+          if (status != null && status != UnlockStatus.probing)
+            Positioned(
+              right: -1,
+              bottom: -1,
+              child: Container(
+                width: 6.5,
+                height: 6.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: unlockStatusColor(status!, scheme),
+                  border: Border.all(color: ringColor, width: 1.2),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

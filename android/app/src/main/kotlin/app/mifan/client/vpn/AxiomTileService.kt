@@ -10,14 +10,16 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
 import app.mifan.client.MainActivity
+import org.json.JSONObject
 
 /**
- * Persisted localized labels synced from Flutter (`AppI18n`) so native Android
- * notifications and Quick Settings tiles render in the active app language even
- * when toggled while the Flutter UI is closed.
+ * Persisted localized labels synced from Flutter (`AppI18n`) via atomic JSON file
+ * so both the main process (`AxiomTileService`) and the isolated `:vpn` process
+ * (`MifanVpnService`) render notifications and Quick Settings tiles in the active
+ * app language without `SharedPreferences` multi-process cache staleness.
  */
 object AxiomNativeL10n {
-    private const val PREFS_NAME = "axiom_native_l10n"
+    private const val LEGACY_PREFS_NAME = "axiom_native_l10n"
 
     data class Labels(
         val vpnActive: String = "VPN Active",
@@ -37,25 +39,52 @@ object AxiomNativeL10n {
 
     fun get(context: Context): Labels {
         cached?.let { return it }
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val loaded = Labels(
-            vpnActive = prefs.getString("vpnActive", null)?.takeIf { it.isNotBlank() } ?: "VPN Active",
-            disconnect = prefs.getString("disconnect", null)?.takeIf { it.isNotBlank() } ?: "Disconnect",
-            connecting = prefs.getString("connecting", null)?.takeIf { it.isNotBlank() }
-                ?: "Establishing encrypted tunnel...",
-            totalPrefix = prefs.getString("totalPrefix", null)?.takeIf { it.isNotBlank() } ?: "Total",
-            channelName = prefs.getString("channelName", null)?.takeIf { it.isNotBlank() }
-                ?: "AXIOM Tunnel Status",
-            channelDesc = prefs.getString("channelDesc", null)?.takeIf { it.isNotBlank() }
-                ?: "Displays active proxy node and live throughput",
-            tileLabel = prefs.getString("tileLabel", null)?.takeIf { it.isNotBlank() } ?: "AXIOM",
-            tileDisconnected = prefs.getString("tileDisconnected", null)?.takeIf { it.isNotBlank() }
-                ?: "Disconnected",
-            tileConnecting = prefs.getString("tileConnecting", null)?.takeIf { it.isNotBlank() }
-                ?: "Connecting...",
-            tileConnected = prefs.getString("tileConnected", null)?.takeIf { it.isNotBlank() }
-                ?: "Connected",
-        )
+        return reload(context)
+    }
+
+    fun reload(context: Context): Labels {
+        val json = AxiomVpnIpc.readL10nJson(context)
+        val loaded = if (json != null) {
+            Labels(
+                vpnActive = json.optString("vpnActive").takeIf { it.isNotBlank() } ?: "VPN Active",
+                disconnect = json.optString("disconnect").takeIf { it.isNotBlank() } ?: "Disconnect",
+                connecting = json.optString("connecting").takeIf { it.isNotBlank() }
+                    ?: "Establishing encrypted tunnel...",
+                totalPrefix = json.optString("totalPrefix").takeIf { it.isNotBlank() } ?: "Total",
+                channelName = json.optString("channelName").takeIf { it.isNotBlank() }
+                    ?: "AXIOM Tunnel Status",
+                channelDesc = json.optString("channelDesc").takeIf { it.isNotBlank() }
+                    ?: "Displays active proxy node and live throughput",
+                tileLabel = json.optString("tileLabel").takeIf { it.isNotBlank() } ?: "AXIOM",
+                tileDisconnected = json.optString("tileDisconnected").takeIf { it.isNotBlank() }
+                    ?: "Disconnected",
+                tileConnecting = json.optString("tileConnecting").takeIf { it.isNotBlank() }
+                    ?: "Connecting...",
+                tileConnected = json.optString("tileConnected").takeIf { it.isNotBlank() }
+                    ?: "Connected",
+            )
+        } else {
+            val prefs = context.applicationContext
+                .getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            Labels(
+                vpnActive = prefs.getString("vpnActive", null)?.takeIf { it.isNotBlank() } ?: "VPN Active",
+                disconnect = prefs.getString("disconnect", null)?.takeIf { it.isNotBlank() } ?: "Disconnect",
+                connecting = prefs.getString("connecting", null)?.takeIf { it.isNotBlank() }
+                    ?: "Establishing encrypted tunnel...",
+                totalPrefix = prefs.getString("totalPrefix", null)?.takeIf { it.isNotBlank() } ?: "Total",
+                channelName = prefs.getString("channelName", null)?.takeIf { it.isNotBlank() }
+                    ?: "AXIOM Tunnel Status",
+                channelDesc = prefs.getString("channelDesc", null)?.takeIf { it.isNotBlank() }
+                    ?: "Displays active proxy node and live throughput",
+                tileLabel = prefs.getString("tileLabel", null)?.takeIf { it.isNotBlank() } ?: "AXIOM",
+                tileDisconnected = prefs.getString("tileDisconnected", null)?.takeIf { it.isNotBlank() }
+                    ?: "Disconnected",
+                tileConnecting = prefs.getString("tileConnecting", null)?.takeIf { it.isNotBlank() }
+                    ?: "Connecting...",
+                tileConnected = prefs.getString("tileConnected", null)?.takeIf { it.isNotBlank() }
+                    ?: "Connected",
+            )
+        }
         cached = loaded
         return loaded
     }
@@ -78,19 +107,19 @@ object AxiomNativeL10n {
             tileConnected = pick("tileConnected", prev.tileConnected),
         )
         cached = next
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString("vpnActive", next.vpnActive)
-            .putString("disconnect", next.disconnect)
-            .putString("connecting", next.connecting)
-            .putString("totalPrefix", next.totalPrefix)
-            .putString("channelName", next.channelName)
-            .putString("channelDesc", next.channelDesc)
-            .putString("tileLabel", next.tileLabel)
-            .putString("tileDisconnected", next.tileDisconnected)
-            .putString("tileConnecting", next.tileConnecting)
-            .putString("tileConnected", next.tileConnected)
-            .apply()
+        val obj = JSONObject().apply {
+            put("vpnActive", next.vpnActive)
+            put("disconnect", next.disconnect)
+            put("connecting", next.connecting)
+            put("totalPrefix", next.totalPrefix)
+            put("channelName", next.channelName)
+            put("channelDesc", next.channelDesc)
+            put("tileLabel", next.tileLabel)
+            put("tileDisconnected", next.tileDisconnected)
+            put("tileConnecting", next.tileConnecting)
+            put("tileConnected", next.tileConnected)
+        }
+        AxiomVpnIpc.writeL10nJson(context, obj.toString())
     }
 }
 
@@ -113,20 +142,22 @@ class AxiomTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        AxiomNativeL10n.reload(this)
         syncTileState()
     }
 
     override fun onClick() {
         super.onClick()
-        val state = MifanVpnService.currentState
-        if (state == "connected" || state == "connecting") {
+        val labels = AxiomNativeL10n.reload(this)
+        val session = AxiomVpnIpc.readVerifiedSession(this)
+        if (session.state == "connected" || session.state == "connecting") {
             val stopIntent = Intent(this, MifanVpnService::class.java).apply {
                 action = MifanVpnService.ACTION_STOP
             }
             runCatching { startService(stopIntent) }
             updateTileAppearance(
                 tileState = Tile.STATE_INACTIVE,
-                subtitle = AxiomNativeL10n.get(this).tileDisconnected
+                subtitle = labels.tileDisconnected
             )
             return
         }
@@ -140,7 +171,7 @@ class AxiomTileService : TileService() {
             runCatching { ContextCompat.startForegroundService(this, startIntent) }
             updateTileAppearance(
                 tileState = Tile.STATE_ACTIVE,
-                subtitle = AxiomNativeL10n.get(this).tileConnecting
+                subtitle = labels.tileConnecting
             )
             return
         }
@@ -151,9 +182,10 @@ class AxiomTileService : TileService() {
 
     private fun syncTileState() {
         val labels = AxiomNativeL10n.get(this)
-        when (MifanVpnService.currentState) {
+        val session = AxiomVpnIpc.readVerifiedSession(this)
+        when (session.state) {
             "connected" -> {
-                val node = MifanVpnService.currentNodeName.takeIf { it.isNotBlank() && it != "AXIOM" }
+                val node = session.nodeName.takeIf { it.isNotBlank() && it != "AXIOM" }
                 updateTileAppearance(
                     tileState = Tile.STATE_ACTIVE,
                     subtitle = node ?: labels.tileConnected

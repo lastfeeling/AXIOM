@@ -2,7 +2,10 @@ package app.mifan.client
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -26,6 +29,7 @@ import app.mifan.client.vpn.AxiomNativeL10n
 import app.mifan.client.vpn.AxiomNetworkMonitor
 import app.mifan.client.vpn.AxiomPlatformHelper
 import app.mifan.client.vpn.AxiomTileService
+import app.mifan.client.vpn.AxiomVpnIpc
 import app.mifan.client.vpn.MifanVpnService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -86,6 +90,40 @@ class MainActivity : FlutterActivity() {
 
     @Volatile
     private var ephemeralTestServer: CommandServer? = null
+
+    @Volatile
+    private var vpnStateReceiverRegistered = false
+
+    private val vpnStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AxiomVpnIpc.ACTION_VPN_STATE_CHANGED) return
+            val state = intent.getStringExtra(AxiomVpnIpc.EXTRA_STATE) ?: return
+            val message = intent.getStringExtra(AxiomVpnIpc.EXTRA_MESSAGE) ?: ""
+            mainHandler.post {
+                eventSink?.success(
+                    mapOf("state" to state, "message" to message)
+                )
+            }
+        }
+    }
+
+    private fun registerVpnStateReceiver() {
+        if (vpnStateReceiverRegistered) return
+        val filter = IntentFilter(AxiomVpnIpc.ACTION_VPN_STATE_CHANGED)
+        ContextCompat.registerReceiver(
+            this,
+            vpnStateReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        vpnStateReceiverRegistered = true
+    }
+
+    private fun unregisterVpnStateReceiver() {
+        if (!vpnStateReceiverRegistered) return
+        vpnStateReceiverRegistered = false
+        runCatching { unregisterReceiver(vpnStateReceiver) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,13 +187,64 @@ class MainActivity : FlutterActivity() {
                         startService(intent)
                         result.success(null)
                     }
-                    "getVpnState" -> result.success(MifanVpnService.currentState)
+                    "getVpnState" -> {
+                        result.success(AxiomVpnIpc.readVerifiedSession(this).state)
+                    }
+                    "getVpnSession" -> {
+                        result.success(AxiomVpnIpc.readVerifiedSession(this).toChannelMap())
+                    }
+                    "getRecentVpnLogs" -> {
+                        ioExecutor.execute {
+                            val logs = AxiomVpnIpc.readRecentVpnLogs(applicationContext)
+                            mainHandler.post { result.success(logs) }
+                        }
+                    }
+                    "getAppIcon" -> {
+                        val pkg = call.argument<String>("packageName")?.trim() ?: ""
+                        if (pkg.isEmpty()) {
+                            result.success(null)
+                        } else {
+                            ioExecutor.execute {
+                                val bytes = try {
+                                    drawableToPngBytes(packageManager.getApplicationIcon(pkg))
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                mainHandler.post { result.success(bytes) }
+                            }
+                        }
+                    }
+                    "getAppInfo" -> {
+                        val pkg = call.argument<String>("packageName")?.trim() ?: ""
+                        if (pkg.isEmpty()) {
+                            result.success(null)
+                        } else {
+                            ioExecutor.execute {
+                                val info = try {
+                                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                                    val label = runCatching {
+                                        packageManager.getApplicationLabel(ai)?.toString()?.trim()
+                                    }.getOrNull()
+                                    val bytes = runCatching {
+                                        drawableToPngBytes(packageManager.getApplicationIcon(ai))
+                                    }.getOrNull()
+                                    hashMapOf<String, Any?>(
+                                        "label" to (if (!label.isNullOrEmpty()) label else pkg),
+                                        "iconBytes" to bytes,
+                                    )
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                mainHandler.post { result.success(info) }
+                            }
+                        }
+                    }
                     "isLibboxAvailable" -> result.success(MifanVpnService.isLibboxAvailable())
                     "updateNotificationTraffic" -> {
                         val speed = call.argument<String>("speedText") ?: ""
                         val total = call.argument<String>("totalText") ?: ""
                         val nodeName = call.argument<String>("nodeDisplayName")
-                        if (MifanVpnService.currentState == "connected") {
+                        if (AxiomVpnIpc.readVerifiedSession(this).state == "connected") {
                             val intent = Intent(this, MifanVpnService::class.java).apply {
                                 action = MifanVpnService.ACTION_UPDATE_TRAFFIC
                                 putExtra(MifanVpnService.EXTRA_SPEED_TEXT, speed)
@@ -164,18 +253,18 @@ class MainActivity : FlutterActivity() {
                                     putExtra(MifanVpnService.EXTRA_NODE_NAME, nodeName)
                                 }
                             }
-                            startService(intent)
+                            runCatching { startService(intent) }
                         }
                         result.success(null)
                     }
                     "updateActiveNodeName" -> {
                         val nodeName = call.argument<String>("nodeDisplayName") ?: ""
-                        if (MifanVpnService.currentState == "connected" && nodeName.isNotBlank()) {
+                        if (AxiomVpnIpc.readVerifiedSession(this).state == "connected" && nodeName.isNotBlank()) {
                             val intent = Intent(this, MifanVpnService::class.java).apply {
                                 action = MifanVpnService.ACTION_UPDATE_NODE
                                 putExtra(MifanVpnService.EXTRA_NODE_NAME, nodeName)
                             }
-                            startService(intent)
+                            runCatching { startService(intent) }
                         }
                         result.success(null)
                     }
@@ -184,7 +273,7 @@ class MainActivity : FlutterActivity() {
                         val labels = (call.arguments as? Map<String, Any?>) ?: emptyMap()
                         AxiomNativeL10n.save(applicationContext, labels)
                         AxiomTileService.requestUpdate(applicationContext)
-                        if (MifanVpnService.currentState == "connected") {
+                        if (AxiomVpnIpc.readVerifiedSession(this).state == "connected") {
                             val intent = Intent(this, MifanVpnService::class.java).apply {
                                 action = MifanVpnService.ACTION_UPDATE_L10N
                             }
@@ -272,17 +361,11 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
-                    MifanVpnService.statusListener = { state, message ->
-                        mainHandler.post {
-                            eventSink?.success(
-                                mapOf("state" to state, "message" to (message ?: ""))
-                            )
-                        }
-                    }
+                    registerVpnStateReceiver()
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    MifanVpnService.statusListener = null
+                    unregisterVpnStateReceiver()
                     eventSink = null
                 }
             })
@@ -642,19 +725,29 @@ class MainActivity : FlutterActivity() {
         }
 
         stopEphemeralServerOnly()
+        AxiomVpnIpc.stageLaunchConfig(this, configJson)
 
         @Suppress("UNCHECKED_CAST")
         val packages = ArrayList((args["perAppPackages"] as? List<String>) ?: emptyList())
+        val clashPort = (args["clashApiPort"] as? Number)?.toInt() ?: 9090
+        val clashSecret = args["clashSecret"] as? String ?: ""
+        val mixedPort = (args["mixedPort"] as? Number)?.toInt() ?: 10808
+        val probePort = (args["probePort"] as? Number)?.toInt() ?: 0
+        val groupId = args["groupId"] as? String ?: ""
 
         val intent = Intent(this, MifanVpnService::class.java).apply {
             action = MifanVpnService.ACTION_START
-            putExtra(MifanVpnService.EXTRA_CONFIG_JSON, configJson)
             putExtra(
                 MifanVpnService.EXTRA_NODE_NAME,
                 args["nodeDisplayName"] as? String ?: "AXIOM"
             )
             putExtra(MifanVpnService.EXTRA_PER_APP_MODE, args["perAppMode"] as? String ?: "off")
             putStringArrayListExtra(MifanVpnService.EXTRA_PER_APP_PACKAGES, packages)
+            putExtra(MifanVpnService.EXTRA_CLASH_PORT, clashPort)
+            putExtra(MifanVpnService.EXTRA_CLASH_SECRET, clashSecret)
+            putExtra(MifanVpnService.EXTRA_MIXED_PORT, mixedPort)
+            putExtra(MifanVpnService.EXTRA_PROBE_PORT, probePort)
+            putExtra(MifanVpnService.EXTRA_GROUP_ID, groupId)
         }
 
         ContextCompat.startForegroundService(this, intent)
@@ -790,6 +883,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        unregisterVpnStateReceiver()
         stopEphemeralServerOnly()
         MifanVpnService.statusListener = null
         ioExecutor.shutdownNow()

@@ -197,6 +197,8 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
           'clashApiPort': request.clashApiPort,
           'clashSecret': request.clashSecret,
           'mixedPort': request.mixedPort,
+          'probePort': request.probePort,
+          'groupId': request.groupId,
           'takeoverMode': request.takeoverMode.name,
           'perAppMode': request.perAppConfig.mode.name,
           'perAppPackages': request.perAppConfig.packages,
@@ -612,6 +614,111 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
           false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Extracts a compact PNG icon for an Android package name on demand.
+  static Future<Uint8List?> getAndroidAppIcon(String packageName) async {
+    if (!Platform.isAndroid) return null;
+    final pkg = packageName.trim();
+    if (pkg.isEmpty) return null;
+    try {
+      final bytes = await _methodChannel.invokeMethod<Uint8List>(
+        'getAppIcon',
+        {'packageName': pkg},
+      );
+      return (bytes != null && bytes.isNotEmpty) ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Resolves both localized app display label and compact PNG icon for an Android package.
+  static Future<({String? label, Uint8List? iconBytes})?> getAndroidAppInfo(
+    String packageName,
+  ) async {
+    if (!Platform.isAndroid) return null;
+    final pkg = packageName.trim();
+    if (pkg.isEmpty) return null;
+    try {
+      final raw = await _methodChannel.invokeMethod<dynamic>(
+        'getAppInfo',
+        {'packageName': pkg},
+      );
+      if (raw is! Map) return null;
+      final label = raw['label']?.toString().trim();
+      final bytes = raw['iconBytes'] is Uint8List
+          ? raw['iconBytes'] as Uint8List
+          : null;
+      return (
+        label: (label != null && label.isNotEmpty) ? label : null,
+        iconBytes: (bytes != null && bytes.isNotEmpty) ? bytes : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Queries verified cross-process `:vpn` runtime metadata so a newly recreated
+  /// `MainActivity` UI process can seamlessly re-attach `ClashApiClient` without
+  /// restarting the active VPN tunnel.
+  static Future<
+      ({
+        String state,
+        int clashApiPort,
+        String clashSecret,
+        int mixedPort,
+        int probePort,
+        String groupId,
+        String nodeName,
+      })?> getAndroidActiveVpnSession() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res =
+          await _methodChannel.invokeMethod<Map<Object?, Object?>>('getVpnSession');
+      if (res == null) return null;
+      return (
+        state: res['state']?.toString() ?? 'disconnected',
+        clashApiPort: (res['clashApiPort'] as num?)?.toInt() ?? 0,
+        clashSecret: res['clashSecret']?.toString() ?? '',
+        mixedPort: (res['mixedPort'] as num?)?.toInt() ?? 0,
+        probePort: (res['probePort'] as num?)?.toInt() ?? 0,
+        groupId: res['groupId']?.toString() ?? '',
+        nodeName: res['nodeName']?.toString() ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads recent `:vpn` warning/error/failure log lines captured while UI was closed.
+  static Future<List<CoreLogEntry>> getAndroidRecentVpnLogs() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>('getRecentVpnLogs');
+      if (raw == null || raw.isEmpty) return const [];
+      final out = <CoreLogEntry>[];
+      for (final item in raw) {
+        if (item is Map) {
+          final tsMs = (item['ts'] as num?)?.toInt();
+          final level = item['level']?.toString() ?? 'warn';
+          final msg = item['message']?.toString() ?? '';
+          if (msg.isNotEmpty) {
+            out.add(
+              CoreLogEntry(
+                timestamp: tsMs != null
+                    ? DateTime.fromMillisecondsSinceEpoch(tsMs)
+                    : DateTime.now(),
+                level: level,
+                message: msg,
+              ),
+            );
+          }
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
     }
   }
 
