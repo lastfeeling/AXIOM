@@ -837,6 +837,115 @@ class PerAppConfig {
   }
 }
 
+class CustomHostEntry {
+  const CustomHostEntry({
+    required this.id,
+    required this.domain,
+    required this.ip,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String domain;
+
+  /// Single IP or comma-separated IPs (e.g. `192.168.1.10` or `127.0.0.1, ::1`).
+  final String ip;
+  final bool enabled;
+
+  List<String> get ipList => ip
+      .split(RegExp(r'[,;\s]+'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  CustomHostEntry copyWith({
+    String? id,
+    String? domain,
+    String? ip,
+    bool? enabled,
+  }) {
+    return CustomHostEntry(
+      id: id ?? this.id,
+      domain: domain ?? this.domain,
+      ip: ip ?? this.ip,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'domain': domain,
+        'ip': ip,
+        'enabled': enabled,
+      };
+
+  factory CustomHostEntry.fromJson(Map<String, dynamic> json) {
+    return CustomHostEntry(
+      id: json['id']?.toString() ?? '',
+      domain: json['domain']?.toString().trim().toLowerCase() ?? '',
+      ip: json['ip']?.toString().trim() ?? '',
+      enabled: json['enabled'] != false,
+    );
+  }
+
+  /// Parses multi-line standard `/etc/hosts` lines (`1.2.3.4 a.com b.com`) or `domain=ip` lines.
+  static List<CustomHostEntry> parseBatchText(
+    String rawText, {
+    required String Function(int index) idGenerator,
+  }) {
+    final results = <CustomHostEntry>[];
+    int seq = 0;
+    for (final rawLine in rawText.split(RegExp(r'\r?\n'))) {
+      var line = rawLine.trim();
+      final hashIdx = line.indexOf('#');
+      if (hashIdx >= 0) {
+        line = line.substring(0, hashIdx).trim();
+      }
+      if (line.isEmpty) continue;
+
+      if (line.contains('=')) {
+        final idx = line.indexOf('=');
+        final dom = line.substring(0, idx).trim().toLowerCase();
+        final ipVal = line.substring(idx + 1).trim();
+        if (dom.isNotEmpty && ipVal.isNotEmpty) {
+          results.add(
+            CustomHostEntry(id: idGenerator(seq++), domain: dom, ip: ipVal),
+          );
+        }
+        continue;
+      }
+
+      final tokens = line
+          .split(RegExp(r'\s+'))
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (tokens.length < 2) continue;
+
+      final firstIsIp = RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(tokens[0]) ||
+          tokens[0].contains(':');
+      if (firstIsIp) {
+        final ipVal = tokens[0];
+        for (int i = 1; i < tokens.length; i++) {
+          final dom = tokens[i].toLowerCase();
+          if (dom.isNotEmpty) {
+            results.add(
+              CustomHostEntry(id: idGenerator(seq++), domain: dom, ip: ipVal),
+            );
+          }
+        }
+      } else {
+        final dom = tokens[0].toLowerCase();
+        final ipVal = tokens.sublist(1).join(', ');
+        results.add(
+          CustomHostEntry(id: idGenerator(seq++), domain: dom, ip: ipVal),
+        );
+      }
+    }
+    return results;
+  }
+}
+
 class RoutingAndDnsConfig {
   const RoutingAndDnsConfig({
     this.preset = RoutingPreset.bypassLanAndCn,
@@ -853,6 +962,7 @@ class RoutingAndDnsConfig {
     this.builtInPolicies = const [],
     this.customRules = const [],
     this.customRemoteRuleSets = const [],
+    this.customHosts = const [],
     this.perAppConfig = const PerAppConfig(),
     this.ipv6Enabled = false,
     this.sniffEnabled = true,
@@ -876,6 +986,7 @@ class RoutingAndDnsConfig {
   final List<BuiltInRulePolicy> builtInPolicies;
   final List<CustomRouteRule> customRules;
   final List<CustomRemoteRuleSet> customRemoteRuleSets;
+  final List<CustomHostEntry> customHosts;
   final PerAppConfig perAppConfig;
   final bool ipv6Enabled;
   final bool sniffEnabled;
@@ -921,6 +1032,7 @@ class RoutingAndDnsConfig {
     List<BuiltInRulePolicy>? builtInPolicies,
     List<CustomRouteRule>? customRules,
     List<CustomRemoteRuleSet>? customRemoteRuleSets,
+    List<CustomHostEntry>? customHosts,
     PerAppConfig? perAppConfig,
     bool? ipv6Enabled,
     bool? sniffEnabled,
@@ -945,6 +1057,7 @@ class RoutingAndDnsConfig {
       builtInPolicies: builtInPolicies ?? this.builtInPolicies,
       customRules: customRules ?? this.customRules,
       customRemoteRuleSets: customRemoteRuleSets ?? this.customRemoteRuleSets,
+      customHosts: customHosts ?? this.customHosts,
       perAppConfig: perAppConfig ?? this.perAppConfig,
       ipv6Enabled: ipv6Enabled ?? this.ipv6Enabled,
       sniffEnabled: sniffEnabled ?? this.sniffEnabled,
@@ -969,6 +1082,8 @@ class RoutingAndDnsConfig {
         'customRules': customRules.map((e) => e.toJson()).toList(),
         'customRemoteRuleSets':
             customRemoteRuleSets.map((e) => e.toJson()).toList(),
+        if (customHosts.isNotEmpty)
+          'customHosts': customHosts.map((e) => e.toJson()).toList(),
         'perAppConfig': perAppConfig.toJson(),
         'ipv6Enabled': ipv6Enabled,
         'sniffEnabled': sniffEnabled,
@@ -977,6 +1092,7 @@ class RoutingAndDnsConfig {
   factory RoutingAndDnsConfig.fromJson(Map<String, dynamic> json) {
     final rawRules = json['customRules'];
     final rawRemoteSets = json['customRemoteRuleSets'];
+    final rawHosts = json['customHosts'];
     final rawBuiltIns = json['builtInPolicies'];
     final parsedBuiltIns = <BuiltInRulePolicy>[];
     if (rawBuiltIns is List) {
@@ -1016,6 +1132,13 @@ class RoutingAndDnsConfig {
                 (e) =>
                     CustomRemoteRuleSet.fromJson(Map<String, dynamic>.from(e)),
               )
+              .toList()
+          : const [],
+      customHosts: rawHosts is List
+          ? rawHosts
+              .whereType<Map<dynamic, dynamic>>()
+              .map((e) => CustomHostEntry.fromJson(Map<String, dynamic>.from(e)))
+              .where((e) => e.domain.isNotEmpty && e.ip.isNotEmpty)
               .toList()
           : const [],
       perAppConfig: json['perAppConfig'] is Map

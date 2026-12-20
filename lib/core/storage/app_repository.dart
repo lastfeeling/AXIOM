@@ -307,7 +307,14 @@ class AppRepository {
   }
 
   String exportBackupJson(AppDataSnapshot snapshot) {
-    return const JsonEncoder.withIndent('  ').convert(snapshot.toJson());
+    final map = snapshot.toJson();
+    if (map['settings'] is Map) {
+      final sanitizedSettings =
+          Map<String, dynamic>.from(map['settings'] as Map)
+            ..remove('webdavPassword');
+      map['settings'] = sanitizedSettings;
+    }
+    return const JsonEncoder.withIndent('  ').convert(map);
   }
 
   AppDataSnapshot parseBackupJson(String jsonText) {

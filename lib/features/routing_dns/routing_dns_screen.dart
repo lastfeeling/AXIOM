@@ -18,6 +18,7 @@ import '../../ui/icons/service_brand_icons.dart';
 import '../chain_proxy/chain_proxy_screen.dart';
 import '../per_app_proxy/per_app_proxy_screen.dart';
 import '../settings/settings_subscreens.dart';
+import 'routing_diagnostics_sheets.dart';
 
 /// Minimalist, FlClash-unified mode-aware Routing screen.
 ///
@@ -148,6 +149,16 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                         )
                       : null,
                   onTap: () => pushPage(const ResourcesSettingsScreen()),
+                ),
+                SettingsNavRow(
+                  icon: Icons.fact_check_outlined,
+                  title: tr('Rule Tester'),
+                  onTap: () => showRuleTesterModal(context),
+                ),
+                SettingsNavRow(
+                  icon: Icons.radar_rounded,
+                  title: tr('NAT Check'),
+                  onTap: () => showStunNatCheckModal(context),
                 ),
               ],
             ),
@@ -1583,6 +1594,8 @@ class DnsAdvancedScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 18),
+              const StaticHostsSection(),
               const SizedBox(height: 18),
               SettingsSection(
                 title: tr('Advanced'),

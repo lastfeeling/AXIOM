@@ -18,6 +18,8 @@ class InitialDesktopState {
     this.autoConnect = false,
     this.nativeAvailable = false,
     this.initialDeepLink,
+    this.tunServiceInstalled = false,
+    this.tunServiceRunning = false,
   });
 
   final bool isAdmin;
@@ -25,6 +27,29 @@ class InitialDesktopState {
   final bool autoConnect;
   final bool nativeAvailable;
   final String? initialDeepLink;
+  final bool tunServiceInstalled;
+  final bool tunServiceRunning;
+}
+
+class WindowsUwpAppInfo {
+  const WindowsUwpAppInfo({
+    required this.sid,
+    required this.displayName,
+    required this.packageFamily,
+    required this.exempt,
+  });
+
+  final String sid;
+  final String displayName;
+  final String packageFamily;
+  final bool exempt;
+
+  WindowsUwpAppInfo copyWith({bool? exempt}) => WindowsUwpAppInfo(
+        sid: sid,
+        displayName: displayName,
+        packageFamily: packageFamily,
+        exempt: exempt ?? this.exempt,
+      );
 }
 
 /// Typed Dart bridge to `windows/runner/desktop_bridge.cpp` (`app.mifan.client/desktop_control`).
@@ -78,6 +103,8 @@ class WindowsDesktopBridge {
           nativeAvailable: true,
           initialDeepLink:
               (rawLink != null && rawLink.isNotEmpty) ? rawLink : null,
+          tunServiceInstalled: res['tunServiceInstalled'] == true,
+          tunServiceRunning: res['tunServiceRunning'] == true,
         );
       }
     } on MissingPluginException {
@@ -177,6 +204,10 @@ class WindowsDesktopBridge {
     String? status,
     int mixedPort = 10808,
     bool allowLan = false,
+    String routingPreset = 'bypassLanAndCn',
+    bool isFullProfile = false,
+    bool tunServiceRunning = false,
+    List<Map<String, dynamic>>? trayGroups,
   }) async {
     if (!Platform.isWindows || !_nativeAvailable) return;
     try {
@@ -184,9 +215,13 @@ class WindowsDesktopBridge {
         'connected': connected,
         'status': status ?? (connected ? 'connected' : 'disconnected'),
         'mode': mode,
+        'routingPreset': routingPreset,
+        'isFullProfile': isFullProfile,
+        'tunServiceRunning': tunServiceRunning,
         'tooltip': tooltip,
         'mixedPort': mixedPort,
         'allowLan': allowLan,
+        'trayGroups': ?trayGroups,
         'labelStatusConnected': '${tr('Status: Connected')}  ',
         'labelStatusConnecting': '${tr('Status: Connecting')}  ',
         'labelStatusDisconnected': '${tr('Status: Disconnected')}  ',
@@ -195,10 +230,18 @@ class WindowsDesktopBridge {
         'labelShow': tr('Show AXIOM'),
         'labelDisconnect': tr('Disconnect Proxy'),
         'labelConnect': tr('Connect Proxy'),
-        'labelModeSystemProxy': tr('Mode: System Proxy'),
-        'labelModeTun': tr('Mode: TUN Adapter'),
-        'labelModeTunAdmin': tr('Mode: TUN Adapter (Admin)'),
-        'labelModeProxyOnly': tr('Mode: Local Port Only'),
+        'labelMenuNodes':
+            isFullProfile ? tr('Policy Groups') : tr('Select Node'),
+        'labelMenuRouting': tr('Routing Mode'),
+        'labelMenuInbound': tr('Inbound Mode'),
+        'labelRoutingRule': tr('Rule'),
+        'labelRoutingSelective': tr('Selective'),
+        'labelRoutingGlobal': tr('Global'),
+        'labelRoutingDirect': tr('Direct'),
+        'labelModeSystemProxy': tr('System Proxy'),
+        'labelModeTun': tr('TUN Adapter'),
+        'labelModeTunAdmin': '${tr('TUN Adapter')} (UAC)',
+        'labelModeProxyOnly': tr('Port Only'),
         'labelQuit': tr('Disconnect & Quit'),
       });
     } catch (_) {}
@@ -208,6 +251,8 @@ class WindowsDesktopBridge {
     required String exePath,
     required String args,
     String? workingDir,
+    String? configPath,
+    bool useTunService = false,
     bool ephemeral = false,
   }) async {
     if (!Platform.isWindows || !_nativeAvailable) {
@@ -220,6 +265,8 @@ class WindowsDesktopBridge {
           'exePath': exePath,
           'args': args,
           'workingDir': workingDir ?? '',
+          'configPath': configPath ?? '',
+          'useTunService': useTunService,
           'ephemeral': ephemeral,
         },
       );
@@ -335,6 +382,90 @@ class WindowsDesktopBridge {
       return (bytes != null && bytes.isNotEmpty) ? bytes : null;
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<({bool installed, bool running})>
+      queryTunServiceStatus() async {
+    if (!Platform.isWindows || !_nativeAvailable) {
+      return (installed: false, running: false);
+    }
+    try {
+      final res = await _channel
+          .invokeMethod<Map<Object?, Object?>>('queryTunServiceStatus');
+      return (
+        installed: res?['installed'] == true,
+        running: res?['running'] == true,
+      );
+    } catch (_) {
+      return (installed: false, running: false);
+    }
+  }
+
+  static Future<({bool ok, bool installed, bool running})> setTunServiceEnabled(
+    bool enabled,
+  ) async {
+    if (!Platform.isWindows || !_nativeAvailable) {
+      return (ok: false, installed: false, running: false);
+    }
+    try {
+      final res = await _channel
+          .invokeMethod<Map<Object?, Object?>>('setTunServiceEnabled', {
+        'enabled': enabled,
+      });
+      return (
+        ok: res?['ok'] == true,
+        installed: res?['installed'] == true,
+        running: res?['running'] == true,
+      );
+    } catch (_) {
+      return (ok: false, installed: false, running: false);
+    }
+  }
+
+  static Future<List<WindowsUwpAppInfo>> listUwpLoopbackApps() async {
+    if (!Platform.isWindows || !_nativeAvailable) return const [];
+    try {
+      final res =
+          await _channel.invokeMethod<List<Object?>>('listUwpLoopbackApps');
+      if (res == null) return const [];
+      final out = <WindowsUwpAppInfo>[];
+      for (final raw in res) {
+        if (raw is! Map) continue;
+        final sid = raw['sid']?.toString().trim() ?? '';
+        final disp = raw['displayName']?.toString().trim() ?? '';
+        final fam = raw['packageFamily']?.toString().trim() ?? '';
+        if (sid.isEmpty || disp.isEmpty) continue;
+        out.add(
+          WindowsUwpAppInfo(
+            sid: sid,
+            displayName: disp,
+            packageFamily: fam,
+            exempt: raw['exempt'] == true,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<bool> setUwpLoopbackExempt({
+    required String sid,
+    required bool exempt,
+  }) async {
+    if (!Platform.isWindows || !_nativeAvailable || sid.trim().isEmpty) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>('setUwpLoopbackExempt', {
+            'sid': sid.trim(),
+            'exempt': exempt,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
     }
   }
 }

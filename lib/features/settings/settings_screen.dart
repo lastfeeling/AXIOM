@@ -194,7 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SettingsSection(
                 title: tr('Other'),
                 children: [
-                  if (Platform.isAndroid)
+                  if (Platform.isAndroid || Platform.isWindows)
                     SettingsSwitchRow(
                       icon: Icons.system_update_outlined,
                       title: tr('Auto Update'),
@@ -203,7 +203,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           .read(appStateProvider.notifier)
                           .setAutoCheckUpdates(v),
                     ),
-                  if (Platform.isAndroid)
+                  if (Platform.isAndroid || Platform.isWindows)
                     SettingsNavRow(
                       icon: Icons.update_rounded,
                       title: tr('Check Updates'),

@@ -255,6 +255,12 @@ class AppSettings {
     this.nodeListLayout = NodeListLayout.standard,
     this.logLevel = 'info',
     this.unlockCheckServices = kDefaultUnlockServices,
+    this.webdavUrl = '',
+    this.webdavUsername = '',
+    this.webdavPassword = '',
+    this.webdavRemotePath = 'AXIOM/axiom_sync.json',
+    this.webdavAutoSync = false,
+    this.webdavLastSyncAt,
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
   final AppLanguage language;
@@ -299,6 +305,14 @@ class AppSettings {
   final NodeListLayout nodeListLayout;
   final String logLevel;
   final List<String> unlockCheckServices;
+  final String webdavUrl;
+  final String webdavUsername;
+  final String webdavPassword;
+  final String webdavRemotePath;
+  final bool webdavAutoSync;
+  final DateTime? webdavLastSyncAt;
+
+  bool get hasWebDavConfigured => webdavUrl.trim().isNotEmpty;
 
   /// Effective Liquid Glass mode (honors legacy bool constructor override if passed).
   LiquidGlassMode get effectiveLiquidGlassMode {
@@ -362,6 +376,12 @@ class AppSettings {
     NodeListLayout? nodeListLayout,
     String? logLevel,
     List<String>? unlockCheckServices,
+    String? webdavUrl,
+    String? webdavUsername,
+    String? webdavPassword,
+    String? webdavRemotePath,
+    bool? webdavAutoSync,
+    DateTime? webdavLastSyncAt,
   }) {
     final LiquidGlassMode nextGlassMode;
     if (liquidGlassMode != null) {
@@ -428,6 +448,12 @@ class AppSettings {
       nodeListLayout: nodeListLayout ?? this.nodeListLayout,
       logLevel: logLevel ?? this.logLevel,
       unlockCheckServices: unlockCheckServices ?? this.unlockCheckServices,
+      webdavUrl: webdavUrl ?? this.webdavUrl,
+      webdavUsername: webdavUsername ?? this.webdavUsername,
+      webdavPassword: webdavPassword ?? this.webdavPassword,
+      webdavRemotePath: webdavRemotePath ?? this.webdavRemotePath,
+      webdavAutoSync: webdavAutoSync ?? this.webdavAutoSync,
+      webdavLastSyncAt: webdavLastSyncAt ?? this.webdavLastSyncAt,
     );
   }
 
@@ -474,6 +500,14 @@ class AppSettings {
         'nodeListLayout': nodeListLayout.name,
         'logLevel': logLevel,
         'unlockCheckServices': unlockCheckServices,
+        if (webdavUrl.isNotEmpty) 'webdavUrl': webdavUrl,
+        if (webdavUsername.isNotEmpty) 'webdavUsername': webdavUsername,
+        if (webdavPassword.isNotEmpty) 'webdavPassword': webdavPassword,
+        if (webdavRemotePath != 'AXIOM/axiom_sync.json')
+          'webdavRemotePath': webdavRemotePath,
+        if (webdavAutoSync) 'webdavAutoSync': true,
+        if (webdavLastSyncAt != null)
+          'webdavLastSyncAt': webdavLastSyncAt!.toIso8601String(),
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -560,6 +594,17 @@ class AppSettings {
               .where((s) => UnlockServiceId.tryFromName(s) != null)
               .toList(growable: false)
           : kDefaultUnlockServices,
+      webdavUrl: json['webdavUrl']?.toString() ?? '',
+      webdavUsername: json['webdavUsername']?.toString() ?? '',
+      webdavPassword: json['webdavPassword']?.toString() ?? '',
+      webdavRemotePath:
+          (json['webdavRemotePath']?.toString().trim().isNotEmpty == true)
+              ? json['webdavRemotePath'].toString().trim()
+              : 'AXIOM/axiom_sync.json',
+      webdavAutoSync: json['webdavAutoSync'] == true,
+      webdavLastSyncAt: json['webdavLastSyncAt'] != null
+          ? DateTime.tryParse(json['webdavLastSyncAt'].toString())
+          : null,
     );
   }
 }

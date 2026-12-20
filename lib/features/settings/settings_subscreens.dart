@@ -7,13 +7,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
+import '../../core/adapter/windows_desktop_bridge.dart';
 import '../../core/constants/app_version.dart';
 import '../../core/l10n/app_i18n.dart';
 import '../../core/storage/ruleset_manager.dart';
+import '../../core/storage/webdav_sync_service.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
+import '../../ui/compact_search_field.dart';
 
 // =============================================================================
 // FlClash-style Minimalist Grouped List Primitives
@@ -711,14 +714,298 @@ class BackupRestoreScreen extends ConsumerWidget {
 
   final bool embedded;
 
+  static String _webDavStatusLabel(AppSettings s) {
+    if (!s.hasWebDavConfigured) return tr('Not Set');
+    final uri = Uri.tryParse(s.webdavUrl.trim());
+    return uri?.host.isNotEmpty == true ? uri!.host : tr('Configured');
+  }
+
+  static String? _lastSyncLabel(DateTime? dt) {
+    if (dt == null) return null;
+    final diff = DateTime.now().difference(dt);
+    if (diff.isNegative || diff.inMinutes < 1) return tr('Just now');
+    if (diff.inHours < 1) return trArgs('{n}m ago', {'n': diff.inMinutes});
+    if (diff.inDays < 1) return trArgs('{n}h ago', {'n': diff.inHours});
+    return trArgs('{n}d ago', {'n': diff.inDays});
+  }
+
+  Future<void> _showWebDavConfigModal(
+    BuildContext context,
+    AppSettings settings,
+    AppStateNotifier notifier,
+  ) async {
+    final urlCtrl = TextEditingController(text: settings.webdavUrl);
+    final userCtrl = TextEditingController(text: settings.webdavUsername);
+    final passCtrl = TextEditingController(text: settings.webdavPassword);
+    final pathCtrl = TextEditingController(text: settings.webdavRemotePath);
+    bool obscure = true;
+    bool testing = false;
+    String? testStatus;
+    bool testOk = false;
+
+    await showAdaptiveModal<void>(
+      context: context,
+      desktopMaxWidth: 460,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final scheme = Theme.of(ctx).colorScheme;
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 18,
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    tr('WebDAV Server'),
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: urlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'URL',
+                      hintText: 'https://dav.jianguoyun.com/dav/',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: userCtrl,
+                    decoration: InputDecoration(
+                      labelText: tr('Username'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: tr('Password'),
+                      suffixIcon: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setLocal(() => obscure = !obscure),
+                        icon: Icon(
+                          obscure
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 19,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pathCtrl,
+                    decoration: InputDecoration(
+                      labelText: tr('Remote Path'),
+                      hintText: 'AXIOM/axiom_sync.json',
+                    ),
+                  ),
+                  if (testStatus != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      testStatus!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: testOk ? const Color(0xFF10B981) : scheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        onPressed: testing
+                            ? null
+                            : () async {
+                                setLocal(() {
+                                  testing = true;
+                                  testStatus = null;
+                                });
+                                try {
+                                  await notifier.testWebDavConnection(
+                                    WebDavConfig(
+                                      url: urlCtrl.text.trim(),
+                                      username: userCtrl.text.trim(),
+                                      password: passCtrl.text,
+                                      remotePath: pathCtrl.text.trim().isEmpty
+                                          ? 'AXIOM/axiom_sync.json'
+                                          : pathCtrl.text.trim(),
+                                    ),
+                                  );
+                                  setLocal(() {
+                                    testOk = true;
+                                    testStatus = tr('Connection successful');
+                                  });
+                                } catch (e) {
+                                  setLocal(() {
+                                    testOk = false;
+                                    testStatus = e
+                                        .toString()
+                                        .replaceFirst('HttpException: ', '')
+                                        .replaceFirst('FormatException: ', '');
+                                  });
+                                } finally {
+                                  setLocal(() => testing = false);
+                                }
+                              },
+                        child: Text(testing ? tr('Testing...') : tr('Test')),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(tr('Cancel')),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          final nextUrl = urlCtrl.text.trim();
+                          await notifier.updateSettings(
+                            settings.copyWith(
+                              webdavUrl: nextUrl,
+                              webdavUsername: userCtrl.text.trim(),
+                              webdavPassword: passCtrl.text,
+                              webdavRemotePath: pathCtrl.text.trim().isEmpty
+                                  ? 'AXIOM/axiom_sync.json'
+                                  : pathCtrl.text.trim(),
+                              webdavAutoSync:
+                                  nextUrl.isEmpty ? false : settings.webdavAutoSync,
+                            ),
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: Text(tr('Save')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(uiCoreStateProvider.select((s) => s.data.settings.language));
+    final ui = ref.watch(uiCoreStateProvider);
+    final settings = ui.data.settings;
+    final syncing = ui.isSyncingWebDav;
     final notifier = ref.read(appStateProvider.notifier);
     return _SubscreenShell(
       title: tr('Backup & Restore'),
       embedded: embedded,
       children: [
+        SettingsSection(
+          title: tr('Cloud Sync'),
+          children: [
+            SettingsNavRow(
+              icon: Icons.cloud_outlined,
+              title: tr('WebDAV Server'),
+              trailingValue: _webDavStatusLabel(settings),
+              onTap: () => _showWebDavConfigModal(context, settings, notifier),
+            ),
+            SettingsSwitchRow(
+              icon: Icons.sync_rounded,
+              title: tr('Auto Sync'),
+              value: settings.webdavAutoSync && settings.hasWebDavConfigured,
+              onChanged: (v) {
+                if (v && !settings.hasWebDavConfigured) {
+                  _showWebDavConfigModal(context, settings, notifier);
+                  return;
+                }
+                notifier.updateSettings(
+                  settings.copyWith(webdavAutoSync: v),
+                );
+              },
+            ),
+            SettingsNavRow(
+              icon: Icons.cloud_upload_outlined,
+              title: tr('Upload Backup'),
+              trailingValue: syncing ? null : _lastSyncLabel(settings.webdavLastSyncAt),
+              trailingWidget: syncing
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : null,
+              showChevron: false,
+              onTap: syncing
+                  ? null
+                  : () async {
+                      if (!settings.hasWebDavConfigured) {
+                        await _showWebDavConfigModal(context, settings, notifier);
+                        return;
+                      }
+                      try {
+                        await notifier.uploadBackupToWebDav();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(tr('Uploaded backup to WebDAV')),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                trArgs('Sync failed: {error}', {'error': e}),
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+            ),
+            SettingsNavRow(
+              icon: Icons.cloud_download_outlined,
+              title: tr('Restore Cloud'),
+              showChevron: false,
+              onTap: syncing
+                  ? null
+                  : () async {
+                      if (!settings.hasWebDavConfigured) {
+                        await _showWebDavConfigModal(context, settings, notifier);
+                        return;
+                      }
+                      try {
+                        await notifier.restoreBackupFromWebDav();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(tr('Restored backup from WebDAV')),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                trArgs('Restore failed: {error}', {'error': e}),
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
         SettingsSection(
           title: tr('Backup File'),
           children: [
@@ -1097,13 +1384,43 @@ class DesktopSettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: tr('Permissions & Process'),
           children: [
+            SettingsSwitchRow(
+              icon: Icons.verified_user_outlined,
+              title: tr('Service Mode'),
+              value: ui.windowsTunServiceRunning,
+              onChanged: (v) async {
+                final ok = await notifier.setWindowsTunServiceEnabled(v);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      ok
+                          ? (v
+                              ? tr('TUN Service installed and running')
+                              : tr('TUN Service uninstalled'))
+                          : tr('Service operation cancelled or failed'),
+                    ),
+                  ),
+                );
+              },
+            ),
+            SettingsNavRow(
+              icon: Icons.apps_outage_rounded,
+              title: tr('UWP Loopback'),
+              onTap: () => _showUwpLoopbackModal(context),
+            ),
             SettingsNavRow(
               icon: Icons.admin_panel_settings_outlined,
               title: tr('Privilege'),
-              trailingValue:
-                  ui.windowsIsAdmin ? tr('Admin') : tr('Run as Admin'),
-              showChevron: !ui.windowsIsAdmin,
-              onTap: ui.windowsIsAdmin ? null : notifier.relaunchWindowsAsAdmin,
+              trailingValue: ui.windowsIsAdmin
+                  ? tr('Admin')
+                  : (ui.windowsTunServiceRunning
+                      ? tr('Service')
+                      : tr('Run as Admin')),
+              showChevron: !ui.windowsIsAdmin && !ui.windowsTunServiceRunning,
+              onTap: (ui.windowsIsAdmin || ui.windowsTunServiceRunning)
+                  ? null
+                  : notifier.relaunchWindowsAsAdmin,
             ),
             SettingsNavRow(
               icon: Icons.logout_rounded,
@@ -1115,6 +1432,235 @@ class DesktopSettingsScreen extends ConsumerWidget {
           ],
         ),
       ],
+    );
+  }
+
+  Future<void> _showUwpLoopbackModal(BuildContext context) {
+    return showAdaptiveModal<void>(
+      context: context,
+      desktopMaxWidth: 520,
+      builder: (_) => const _UwpLoopbackSheet(),
+    );
+  }
+}
+
+class _UwpLoopbackSheet extends StatefulWidget {
+  const _UwpLoopbackSheet();
+
+  @override
+  State<_UwpLoopbackSheet> createState() => _UwpLoopbackSheetState();
+}
+
+class _UwpLoopbackSheetState extends State<_UwpLoopbackSheet> {
+  List<WindowsUwpAppInfo> _apps = const [];
+  bool _loading = true;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final list = await WindowsDesktopBridge.listUwpLoopbackApps();
+    if (mounted) {
+      setState(() {
+        _apps = list;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _toggleApp(WindowsUwpAppInfo app, bool next) async {
+    setState(() {
+      _apps = [
+        for (final item in _apps)
+          if (item.sid == app.sid) item.copyWith(exempt: next) else item,
+      ];
+    });
+    final ok = await WindowsDesktopBridge.setUwpLoopbackExempt(
+      sid: app.sid,
+      exempt: next,
+    );
+    if (!ok && mounted) {
+      setState(() {
+        _apps = [
+          for (final item in _apps)
+            if (item.sid == app.sid) item.copyWith(exempt: !next) else item,
+        ];
+      });
+    }
+  }
+
+  Future<void> _exemptFiltered(List<WindowsUwpAppInfo> targets) async {
+    final pending = targets.where((a) => !a.exempt).toList();
+    if (pending.isEmpty) return;
+    setState(() => _loading = true);
+    for (final app in pending) {
+      await WindowsDesktopBridge.setUwpLoopbackExempt(
+        sid: app.sid,
+        exempt: true,
+      );
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? _apps
+        : _apps
+            .where(
+              (a) =>
+                  a.displayName.toLowerCase().contains(q) ||
+                  a.packageFamily.toLowerCase().contains(q),
+            )
+            .toList();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('UWP Loopback'),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (!_loading && filtered.any((a) => !a.exempt))
+                TextButton(
+                  onPressed: () => _exemptFiltered(filtered),
+                  child: Text(tr('Exempt All')),
+                ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          CompactSearchField(
+            hintText: tr('Search apps'),
+            value: _query,
+            onChanged: (v) => setState(() => _query = v),
+            onClear: () => setState(() => _query = ''),
+          ),
+          const SizedBox(height: 10),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 380),
+            child: _loading
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 36),
+                    child: Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                    ),
+                  )
+                : filtered.isEmpty
+                    ? Material(
+                        color: MifanSurfaceLevel.block.colorOf(scheme),
+                        borderRadius: BorderRadius.circular(16),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 16,
+                          ),
+                          child: Text(
+                            tr('No UWP containers found'),
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
+                    : Material(
+                        color: MifanSurfaceLevel.block.colorOf(scheme),
+                        borderRadius: BorderRadius.circular(18),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 0.6,
+                            thickness: 0.6,
+                            indent: 16,
+                            endIndent: 16,
+                            color: scheme.onSurface.withValues(alpha: 0.08),
+                          ),
+                          itemBuilder: (_, idx) {
+                            final app = filtered[idx];
+                            return ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 50),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  6,
+                                  10,
+                                  6,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            app.displayName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          Text(
+                                            app.packageFamily,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Transform.scale(
+                                      scale: 0.82,
+                                      child: Switch(
+                                        value: app.exempt,
+                                        onChanged: (v) => _toggleApp(app, v),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1130,10 +1676,22 @@ class AboutScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(uiCoreStateProvider.select((s) => s.data.settings.language));
+    final ui = ref.watch(uiCoreStateProvider);
+    final settings = ui.data.settings;
+    final notifier = ref.read(appStateProvider.notifier);
     final scheme = Theme.of(context).colorScheme;
     final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
     final blockBg = MifanSurfaceLevel.block.colorOf(scheme);
+
+    Future<void> checkNow() async {
+      final res = await notifier.checkForAppUpdate(manual: true);
+      if (!context.mounted) return;
+      if (res.statusMessage != null && res.statusMessage!.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.statusMessage!)),
+        );
+      }
+    }
 
     return _SubscreenShell(
       title: tr('About'),
@@ -1192,6 +1750,35 @@ class AboutScreen extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 28),
+        if (Platform.isWindows || Platform.isAndroid) ...[
+          SettingsSection(
+            title: tr('Updates'),
+            children: [
+              SettingsSwitchRow(
+                icon: Icons.system_update_outlined,
+                title: tr('Auto Update'),
+                value: settings.autoCheckUpdates,
+                onChanged: notifier.setAutoCheckUpdates,
+              ),
+              SettingsNavRow(
+                icon: Icons.update_rounded,
+                title: tr('Check Updates'),
+                trailingValue: ui.availableUpdate != null
+                    ? 'v${ui.availableUpdate!.version}'
+                    : 'v$kAxiomVersion',
+                trailingWidget: ui.isCheckingUpdate
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : null,
+                onTap: ui.isCheckingUpdate ? null : checkNow,
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+        ],
         SettingsSection(
           children: [
             SettingsNavRow(

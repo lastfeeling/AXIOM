@@ -105,6 +105,50 @@ enum UnlockServiceId {
         if (wanted.contains(svc.name)) svc,
     ];
   }
+
+  /// Primary domain probed for split-routing simulation and live socket attribution.
+  String get canonicalProbeHost => switch (this) {
+        UnlockServiceId.chatgpt => 'chatgpt.com',
+        UnlockServiceId.claude => 'claude.ai',
+        UnlockServiceId.gemini => 'generativelanguage.googleapis.com',
+        UnlockServiceId.grok => 'grok.com',
+        UnlockServiceId.perplexity => 'www.perplexity.ai',
+        UnlockServiceId.netflix => 'www.netflix.com',
+        UnlockServiceId.youtube => 'www.youtube.com',
+        UnlockServiceId.tiktok => 'www.tiktok.com',
+        UnlockServiceId.maxHbo => 'www.max.com',
+        UnlockServiceId.spotify => 'open.spotify.com',
+      };
+
+  /// Matches live Clash API connection hostnames created by this service's probe.
+  bool matchesProbedHost(String rawHost) {
+    final h = rawHost.trim().toLowerCase();
+    if (h.isEmpty) return false;
+    return switch (this) {
+      UnlockServiceId.chatgpt =>
+        h == 'chatgpt.com' ||
+            h.endsWith('.chatgpt.com') ||
+            h == 'ios.chat.openai.com',
+      UnlockServiceId.claude =>
+        h == 'claude.ai' || h.endsWith('.claude.ai'),
+      UnlockServiceId.gemini =>
+        h == 'generativelanguage.googleapis.com' ||
+            h == 'aistudio.google.com' ||
+            h == 'gemini.google.com',
+      UnlockServiceId.grok => h == 'grok.com' || h.endsWith('.grok.com'),
+      UnlockServiceId.perplexity =>
+        h == 'perplexity.ai' || h.endsWith('.perplexity.ai'),
+      UnlockServiceId.netflix =>
+        h == 'netflix.com' || h.endsWith('.netflix.com'),
+      UnlockServiceId.youtube =>
+        h == 'youtube.com' || h.endsWith('.youtube.com'),
+      UnlockServiceId.tiktok =>
+        h == 'tiktok.com' || h.endsWith('.tiktok.com'),
+      UnlockServiceId.maxHbo => h == 'max.com' || h.endsWith('.max.com'),
+      UnlockServiceId.spotify =>
+        h == 'open.spotify.com' || h.endsWith('.spotify.com'),
+    };
+  }
 }
 
 enum UnlockStatus {
@@ -124,6 +168,7 @@ class ServiceUnlockResult {
     required this.status,
     this.regionCode = '',
     this.exitIp = '',
+    this.nodeName = '',
     required this.probedAt,
   });
 
@@ -131,7 +176,26 @@ class ServiceUnlockResult {
   final UnlockStatus status;
   final String regionCode;
   final String exitIp;
+  final String nodeName;
   final DateTime probedAt;
+
+  ServiceUnlockResult copyWith({
+    UnlockServiceId? service,
+    UnlockStatus? status,
+    String? regionCode,
+    String? exitIp,
+    String? nodeName,
+    DateTime? probedAt,
+  }) {
+    return ServiceUnlockResult(
+      service: service ?? this.service,
+      status: status ?? this.status,
+      regionCode: regionCode ?? this.regionCode,
+      exitIp: exitIp ?? this.exitIp,
+      nodeName: nodeName ?? this.nodeName,
+      probedAt: probedAt ?? this.probedAt,
+    );
+  }
 
   String get normalizedRegion => regionCode.trim().toUpperCase();
 
@@ -629,13 +693,16 @@ class ServiceUnlockProber {
     return '';
   }
 
-  /// Probes all [services] concurrently (bounded to 5 in parallel) via `127.0.0.1:[proxyPort]`.
+  /// Probes all [services] concurrently via `127.0.0.1:[proxyPort]`.
   /// Streams incremental updates via [onEachResult] as each platform finishes.
   static Future<Map<UnlockServiceId, ServiceUnlockResult>> probeServices({
     required List<UnlockServiceId> services,
     required int proxyPort,
     String proxyHost = '127.0.0.1',
     Duration timeout = const Duration(seconds: 8),
+    Future<void> Function(UnlockServiceId service, String host)?
+        onSocketConnected,
+    Future<String> Function(UnlockServiceId service)? resolveNodeName,
     void Function(ServiceUnlockResult result)? onEachResult,
   }) async {
     if (services.isEmpty || proxyPort <= 0 || proxyPort > 65535) {
@@ -655,6 +722,8 @@ class ServiceUnlockProber {
           proxyPort: proxyPort,
           proxyHost: proxyHost,
           timeout: timeout,
+          onSocketConnected: onSocketConnected,
+          resolveNodeName: resolveNodeName,
         );
         results[svc] = res;
         onEachResult?.call(res);
@@ -672,6 +741,9 @@ class ServiceUnlockProber {
     required int proxyPort,
     String proxyHost = '127.0.0.1',
     Duration timeout = const Duration(seconds: 8),
+    Future<void> Function(UnlockServiceId service, String host)?
+        onSocketConnected,
+    Future<String> Function(UnlockServiceId service)? resolveNodeName,
   }) async {
     Future<ServiceUnlockResult> attemptOnce() async {
       final client = HttpClient()
@@ -681,7 +753,14 @@ class ServiceUnlockProber {
         ..userAgent = _browserUa;
 
       try {
-        return await _dispatchProbe(client, service, timeout).timeout(
+        final rawRes = await _dispatchProbe(
+          client,
+          service,
+          timeout,
+          onSocketOpen: onSocketConnected == null
+              ? null
+              : (host) => onSocketConnected(service, host),
+        ).timeout(
           timeout + const Duration(seconds: 2),
           onTimeout: () => ServiceUnlockResult(
             service: service,
@@ -689,10 +768,26 @@ class ServiceUnlockProber {
             probedAt: DateTime.now(),
           ),
         );
+        if (rawRes.nodeName.isEmpty && resolveNodeName != null) {
+          try {
+            final resolved = (await resolveNodeName(service)).trim();
+            if (resolved.isNotEmpty) {
+              return rawRes.copyWith(nodeName: resolved);
+            }
+          } catch (_) {}
+        }
+        return rawRes;
       } catch (_) {
+        String fallbackNode = '';
+        if (resolveNodeName != null) {
+          try {
+            fallbackNode = (await resolveNodeName(service)).trim();
+          } catch (_) {}
+        }
         return ServiceUnlockResult(
           service: service,
           status: UnlockStatus.failed,
+          nodeName: fallbackNode,
           probedAt: DateTime.now(),
         );
       } finally {
@@ -715,21 +810,43 @@ class ServiceUnlockProber {
   static Future<ServiceUnlockResult> _dispatchProbe(
     HttpClient client,
     UnlockServiceId service,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    Future<void> Function(String host)? onSocketOpen,
+  }) async {
+    Future<
+        ({
+          int statusCode,
+          String location,
+          String origUrlHeader,
+          String finalUrl,
+          String body,
+        })?> fetch(
+      String url, {
+      Duration? customTimeout,
+      bool followRedirects = true,
+      int maxBytes = 16384,
+      bool Function(String partialBody)? stopWhenBodyMatches,
+    }) {
+      return _fetchHead(
+        client,
+        url,
+        timeout: customTimeout ?? timeout,
+        followRedirects: followRedirects,
+        maxBytes: maxBytes,
+        stopWhenBodyMatches: stopWhenBodyMatches,
+        onSocketOpen: onSocketOpen,
+      );
+    }
+
     switch (service) {
       case UnlockServiceId.chatgpt:
-        final traceSnap = await _fetchHead(
-          client,
+        final traceSnap = await fetch(
           'https://chatgpt.com/cdn-cgi/trace',
-          timeout: timeout,
           maxBytes: 4096,
         );
         final trace = parseCloudflareTrace(traceSnap?.body ?? '');
-        final apiSnap = await _fetchHead(
-          client,
+        final apiSnap = await fetch(
           'https://ios.chat.openai.com/public-api/mobile/server_status/v1',
-          timeout: timeout,
           maxBytes: 4096,
         );
         return evaluateChatGpt(
@@ -740,10 +857,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.claude:
-        final traceSnap = await _fetchHead(
-          client,
+        final traceSnap = await fetch(
           'https://claude.ai/cdn-cgi/trace',
-          timeout: timeout,
           maxBytes: 4096,
         );
         if (traceSnap == null) {
@@ -768,17 +883,13 @@ class ServiceUnlockProber {
             ? const Duration(seconds: 4)
             : timeout;
         final geminiFutures = await Future.wait([
-          _fetchHead(
-            client,
+          fetch(
             'https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyAxiomProbeCheck000000000000000000',
-            timeout: timeout,
             followRedirects: false,
             maxBytes: 4096,
           ),
-          _fetchHead(
-            client,
+          fetch(
             'https://aistudio.google.com/',
-            timeout: timeout,
             followRedirects: false,
             maxBytes: 4096,
           ),
@@ -814,10 +925,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.grok:
-        final traceSnap = await _fetchHead(
-          client,
+        final traceSnap = await fetch(
           'https://grok.com/cdn-cgi/trace',
-          timeout: timeout,
           maxBytes: 4096,
         );
         if (traceSnap == null) {
@@ -849,10 +958,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.perplexity:
-        final traceSnap = await _fetchHead(
-          client,
+        final traceSnap = await fetch(
           'https://www.perplexity.ai/cdn-cgi/trace',
-          timeout: timeout,
           maxBytes: 4096,
         );
         if (traceSnap == null) {
@@ -873,10 +980,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.netflix:
-        final lic = await _fetchHead(
-          client,
+        final lic = await fetch(
           'https://www.netflix.com/title/81280792',
-          timeout: timeout,
           followRedirects: false,
           maxBytes: 4096,
         );
@@ -890,10 +995,8 @@ class ServiceUnlockProber {
             licensedOrigUrl: lic.origUrlHeader,
           );
         }
-        final orig = await _fetchHead(
-          client,
+        final orig = await fetch(
           'https://www.netflix.com/title/80018499',
-          timeout: timeout,
           followRedirects: false,
           maxBytes: 4096,
         );
@@ -907,10 +1010,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.youtube:
-        final yt = await _fetchHead(
-          client,
+        final yt = await fetch(
           'https://www.youtube.com/premium',
-          timeout: timeout,
           followRedirects: true,
           maxBytes: 81920,
           stopWhenBodyMatches: (partial) =>
@@ -930,10 +1031,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.tiktok:
-        final traceSnap = await _fetchHead(
-          client,
+        final traceSnap = await fetch(
           'https://www.tiktok.com/cdn-cgi/trace',
-          timeout: timeout,
           maxBytes: 4096,
         );
         if (traceSnap != null && traceSnap.body.contains('loc=')) {
@@ -947,10 +1046,8 @@ class ServiceUnlockProber {
             probedAt: DateTime.now(),
           );
         }
-        final page = await _fetchHead(
-          client,
+        final page = await fetch(
           'https://www.tiktok.com/explore',
-          timeout: timeout,
           followRedirects: true,
           maxBytes: 49152,
         );
@@ -974,10 +1071,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.maxHbo:
-        final snap = await _fetchHead(
-          client,
+        final snap = await fetch(
           'https://www.max.com/',
-          timeout: timeout,
           followRedirects: false,
           maxBytes: 8192,
         );
@@ -1003,10 +1098,8 @@ class ServiceUnlockProber {
         );
 
       case UnlockServiceId.spotify:
-        final snap = await _fetchHead(
-          client,
+        final snap = await fetch(
           'https://open.spotify.com/',
-          timeout: timeout,
           followRedirects: true,
           maxBytes: 49152,
         );
@@ -1052,6 +1145,7 @@ class ServiceUnlockProber {
     int maxBytes = 16384,
     bool browserNavigateHeaders = false,
     bool Function(String partialBody)? stopWhenBodyMatches,
+    Future<void> Function(String host)? onSocketOpen,
   }) async {
     try {
       final uri = Uri.parse(url);
@@ -1070,6 +1164,7 @@ class ServiceUnlockProber {
         req.headers.set('Upgrade-Insecure-Requests', '1');
       }
       final res = await req.close().timeout(timeout);
+      final socketSnapFuture = onSocketOpen?.call(uri.host);
       final location = res.headers.value(HttpHeaders.locationHeader) ?? '';
       final origUrl = res.headers.value('x-originating-url') ?? '';
       final finalUrl = res.redirects.isNotEmpty
@@ -1112,6 +1207,11 @@ class ServiceUnlockProber {
       await subCompleter.future.timeout(timeout, onTimeout: () {
         unawaited(sub?.cancel());
       });
+      if (socketSnapFuture != null) {
+        try {
+          await socketSnapFuture.timeout(const Duration(milliseconds: 500));
+        } catch (_) {}
+      }
 
       final body = utf8.decode(builder.takeBytes(), allowMalformed: true);
       return (

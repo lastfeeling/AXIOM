@@ -50,5 +50,8 @@ Name: "{group}\AXIOM"; Filename: "{app}\AXIOM.exe"
 Name: "{group}\Uninstall AXIOM"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AXIOM"; Filename: "{app}\AXIOM.exe"; Tasks: desktopicon
 
+[UninstallRun]
+Filename: "{app}\AXIOM.exe"; Parameters: "--uninstall-service"; Flags: runhidden skipifdoesntexist; RunOnceId: "UninstallAxiomTunService"
+
 [Run]
 Filename: "{app}\AXIOM.exe"; Description: "Launch AXIOM"; Flags: nowait postinstall skipifsilent

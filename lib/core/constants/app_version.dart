@@ -1,5 +1,5 @@
 /// Shared AXIOM application & proxy core metadata constants.
-const String kAxiomVersion = '1.0.17';
+const String kAxiomVersion = '1.0.18';
 const String kSingBoxVersion = '1.14.6';
 
 /// Virtual node ID stored in `AppSettings.selectedNodeId` when the user chooses

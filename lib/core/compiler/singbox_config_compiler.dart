@@ -306,6 +306,7 @@ class SingBoxConfigCompiler {
     }
 
     final compiledNodeOutbounds = <Map<String, dynamic>>[];
+    final compiledEndpoints = <Map<String, dynamic>>[];
     final selectableTags = <String>[];
     final groupNodeIdSet = {for (final n in groupNodes) n.id};
     final autoTestTags = <String>[];
@@ -319,8 +320,11 @@ class SingBoxConfigCompiler {
     ];
 
     for (final node in orderedNodes) {
-      final outbound = compileNodeOutbound(node, byId);
-      compiledNodeOutbounds.add(outbound);
+      if (isEndpointNode(node)) {
+        compiledEndpoints.add(compileWireGuardEndpoint(node, byId));
+      } else {
+        compiledNodeOutbounds.add(compileNodeOutbound(node, byId));
+      }
       selectableTags.add(node.tag);
       if (groupNodeIdSet.contains(node.id)) {
         autoTestTags.add(node.tag);
@@ -427,6 +431,7 @@ class SingBoxConfigCompiler {
         'timestamp': true,
       },
       'dns': dns,
+      if (compiledEndpoints.isNotEmpty) 'endpoints': compiledEndpoints,
       'inbounds': inbounds,
       'outbounds': outbounds,
       'route': route,
@@ -476,15 +481,23 @@ class SingBoxConfigCompiler {
       }
     }
 
-    final outbounds = <Map<String, dynamic>>[
-      for (final id in neededIds)
-        if (byId[id] != null &&
-            byId[id]!.server.trim().isNotEmpty &&
-            byId[id]!.port > 0 &&
-            byId[id]!.port <= 65535)
-          compileNodeOutbound(byId[id]!, byId, isEphemeralTest: true),
-      {'type': 'direct', 'tag': 'direct'},
-    ];
+    final endpoints = <Map<String, dynamic>>[];
+    final outbounds = <Map<String, dynamic>>[];
+    for (final id in neededIds) {
+      final n = byId[id];
+      if (n == null ||
+          n.server.trim().isEmpty ||
+          n.port <= 0 ||
+          n.port > 65535) {
+        continue;
+      }
+      if (isEndpointNode(n)) {
+        endpoints.add(compileWireGuardEndpoint(n, byId));
+      } else {
+        outbounds.add(compileNodeOutbound(n, byId, isEphemeralTest: true));
+      }
+    }
+    outbounds.add({'type': 'direct', 'tag': 'direct'});
 
     final config = <String, dynamic>{
       'log': {'level': 'error', 'timestamp': false},
@@ -502,6 +515,7 @@ class SingBoxConfigCompiler {
         ],
         'final': 'dns_direct',
       },
+      if (endpoints.isNotEmpty) 'endpoints': endpoints,
       'inbounds': const <Map<String, dynamic>>[],
       'outbounds': outbounds,
       'route': {
@@ -542,12 +556,19 @@ class SingBoxConfigCompiler {
       byId[n.id] = n;
     }
 
-    final outbounds = <Map<String, dynamic>>[
-      for (final hop in chain)
-        if (hop.server.trim().isNotEmpty && hop.port > 0 && hop.port <= 65535)
-          compileNodeOutbound(hop, byId, isEphemeralTest: true),
-      {'type': 'direct', 'tag': 'direct'},
-    ];
+    final endpoints = <Map<String, dynamic>>[];
+    final outbounds = <Map<String, dynamic>>[];
+    for (final hop in chain) {
+      if (hop.server.trim().isEmpty || hop.port <= 0 || hop.port > 65535) {
+        continue;
+      }
+      if (isEndpointNode(hop)) {
+        endpoints.add(compileWireGuardEndpoint(hop, byId));
+      } else {
+        outbounds.add(compileNodeOutbound(hop, byId, isEphemeralTest: true));
+      }
+    }
+    outbounds.add({'type': 'direct', 'tag': 'direct'});
 
     final inbounds = <Map<String, dynamic>>[];
     final routeRules = <Map<String, dynamic>>[];
@@ -582,6 +603,7 @@ class SingBoxConfigCompiler {
         ],
         'final': 'dns_direct',
       },
+      if (endpoints.isNotEmpty) 'endpoints': endpoints,
       'inbounds': inbounds,
       'outbounds': outbounds,
       'route': {
@@ -628,8 +650,13 @@ class SingBoxConfigCompiler {
 
     if (config['outbounds'] is List) {
       final rawOutbounds = List<dynamic>.from(config['outbounds'] as List);
+      final rawEndpoints = config['endpoints'] is List
+          ? List<dynamic>.from(config['endpoints'] as List)
+          : <dynamic>[];
       final existingTags = <String>{
         for (final item in rawOutbounds)
+          if (item is Map && item['tag'] != null) item['tag'].toString(),
+        for (final item in rawEndpoints)
           if (item is Map && item['tag'] != null) item['tag'].toString(),
       };
 
@@ -672,14 +699,20 @@ class SingBoxConfigCompiler {
               existingTags.contains(desiredTag) ? node.tag : desiredTag;
           if (existingTags.contains(outTag)) return outTag;
 
-          final out = compileNodeOutbound(node, lookupById);
+          final out = isEndpointNode(node)
+              ? compileWireGuardEndpoint(node, lookupById)
+              : compileNodeOutbound(node, lookupById);
           out['tag'] = outTag;
           if (resolvedRelayTag != null && resolvedRelayTag.isNotEmpty) {
             out['detour'] = resolvedRelayTag;
           } else {
             out.remove('detour');
           }
-          rawOutbounds.add(out);
+          if (isEndpointNode(node)) {
+            rawEndpoints.add(out);
+          } else {
+            rawOutbounds.add(out);
+          }
           existingTags.add(outTag);
           emittedExternalById[node.id] = outTag;
           return outTag;
@@ -692,6 +725,9 @@ class SingBoxConfigCompiler {
             extraChainedTags.add(tag);
           }
         }
+      }
+      if (rawEndpoints.isNotEmpty) {
+        config['endpoints'] = rawEndpoints;
       }
 
       // Inject chained tags into selector groups & apply user's offline selectedGroupOverrides
@@ -825,11 +861,86 @@ class SingBoxConfigCompiler {
     return fp;
   }
 
+  static bool isEndpointNode(ProxyNode node) =>
+      node.protocol == ProxyProtocol.wireguard;
+
+  /// Normalizes Hysteria2 multi-port specs (e.g. `443, 20000-50000`) into sing-box
+  /// `start:end` range strings (`["443:443", "20000:50000"]`).
+  static List<String> normalizeHy2ServerPorts(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    final result = <String>[];
+    for (final part in raw.split(RegExp(r'[,;]+'))) {
+      final s = part.trim().replaceAll('-', ':');
+      if (s.isEmpty) continue;
+      if (RegExp(r'^\d+$').hasMatch(s)) {
+        final p = int.tryParse(s);
+        if (p != null && p >= 1 && p <= 65535) {
+          result.add('$p:$p');
+        }
+      } else if (RegExp(r'^\d+:\d+$').hasMatch(s)) {
+        result.add(s);
+      }
+    }
+    return result;
+  }
+
+  /// Compiles a WireGuard / Cloudflare WARP [ProxyNode] into a sing-box v1.11–v1.14+ `endpoints` entry.
+  static Map<String, dynamic> compileWireGuardEndpoint(
+    ProxyNode node,
+    Map<String, ProxyNode> byId,
+  ) {
+    final rawAddrs = node.wgLocalAddresses.isNotEmpty
+        ? node.wgLocalAddresses
+        : const ['172.16.0.2/32'];
+    final addresses = <String>[
+      for (final raw in rawAddrs)
+        if (raw.trim().isNotEmpty)
+          raw.contains('/')
+              ? raw.trim()
+              : (raw.contains(':') ? '${raw.trim()}/128' : '${raw.trim()}/32'),
+    ];
+    if (addresses.isEmpty) {
+      addresses.add('172.16.0.2/32');
+    }
+
+    final peer = <String, dynamic>{
+      'address': node.server,
+      'port': node.port,
+      'public_key': node.wgPublicKey,
+      if (node.wgPreSharedKey.isNotEmpty)
+        'pre_shared_key': node.wgPreSharedKey,
+      'allowed_ips': const ['0.0.0.0/0', '::/0'],
+      if (node.wgReserved.length == 3) 'reserved': node.wgReserved,
+    };
+
+    final ep = <String, dynamic>{
+      'type': 'wireguard',
+      'tag': node.tag,
+      'address': addresses,
+      'private_key': node.wgPrivateKey,
+      if (node.wgMtu != null && node.wgMtu! >= 1200 && node.wgMtu! <= 9000)
+        'mtu': node.wgMtu,
+      'peers': [peer],
+    };
+
+    if (node.detourNodeId != null &&
+        node.detourNodeId!.isNotEmpty &&
+        byId.containsKey(node.detourNodeId) &&
+        node.detourNodeId != node.id) {
+      ep['detour'] = byId[node.detourNodeId]!.tag;
+    }
+    return ep;
+  }
+
   static Map<String, dynamic> compileNodeOutbound(
     ProxyNode node,
     Map<String, ProxyNode> byId, {
     bool isEphemeralTest = false,
   }) {
+    if (isEndpointNode(node)) {
+      return compileWireGuardEndpoint(node, byId);
+    }
+
     final out = <String, dynamic>{
       'type': node.protocol.singBoxType,
       'tag': node.tag,
@@ -884,12 +995,13 @@ class SingBoxConfigCompiler {
             'password': node.obfsPassword,
           };
         }
-        if (node.serverPorts.isNotEmpty) {
-          out['server_ports'] = node.serverPorts
-              .split(',')
-              .map((s) => s.trim().replaceAll('-', ':'))
-              .where((s) => s.isNotEmpty)
-              .toList();
+        final hy2Ports = normalizeHy2ServerPorts(node.serverPorts);
+        if (hy2Ports.isNotEmpty) {
+          out.remove('server_port');
+          out['server_ports'] = hy2Ports;
+          if (node.hopIntervalSec != null && node.hopIntervalSec! > 0) {
+            out['hop_interval'] = '${node.hopIntervalSec}s';
+          }
         }
         _attachTls(out, node, defaultTls: true);
 
@@ -921,6 +1033,9 @@ class SingBoxConfigCompiler {
           out['min_idle_session'] = 0;
         }
         _attachTls(out, node, defaultTls: true);
+
+      case ProxyProtocol.wireguard:
+        return compileWireGuardEndpoint(node, byId);
 
       case ProxyProtocol.socks:
         out['version'] = '5';
@@ -1020,6 +1135,27 @@ class SingBoxConfigCompiler {
       };
     }
 
+    if (node.tlsFragment) {
+      tlsMap['fragment'] = true;
+    }
+    if (node.tlsRecordFragment) {
+      tlsMap['record_fragment'] = true;
+    }
+    if (node.echEnabled) {
+      final echRaw = node.echConfig.trim();
+      final echMap = <String, dynamic>{'enabled': true};
+      if (echRaw.isNotEmpty) {
+        if (echRaw.contains('-----BEGIN') ||
+            echRaw.length > 128 ||
+            echRaw.contains('/')) {
+          echMap['config'] = [echRaw];
+        } else {
+          echMap['query_server_name'] = echRaw;
+        }
+      }
+      tlsMap['ech'] = echMap;
+    }
+
     out['tls'] = tlsMap;
   }
 
@@ -1084,6 +1220,37 @@ class SingBoxConfigCompiler {
     return inbounds;
   }
 
+  /// Builds optional sing-box `type: "hosts"` DNS server + top-priority DNS rule
+  /// for enabled [CustomHostEntry] mappings.
+  static ({Map<String, dynamic> server, Map<String, dynamic> rule})?
+      buildCustomHostsDns(List<CustomHostEntry> customHosts) {
+    final predefined = <String, List<String>>{};
+    for (final h in customHosts) {
+      if (!h.enabled) continue;
+      final dom = h.domain.trim().toLowerCase();
+      if (dom.isEmpty) continue;
+      final ips = h.ipList;
+      if (ips.isEmpty) continue;
+      final list = predefined.putIfAbsent(dom, () => <String>[]);
+      for (final ip in ips) {
+        if (!list.contains(ip)) list.add(ip);
+      }
+    }
+    if (predefined.isEmpty) return null;
+    return (
+      server: {
+        'type': 'hosts',
+        'tag': 'dns_hosts',
+        'predefined': predefined,
+      },
+      rule: {
+        'domain': predefined.keys.toList(),
+        'action': 'route',
+        'server': 'dns_hosts',
+      },
+    );
+  }
+
   static Map<String, dynamic> _buildDns({
     required RoutingAndDnsConfig routing,
     required List<BuiltInRulePolicy> builtIns,
@@ -1097,7 +1264,10 @@ class SingBoxConfigCompiler {
         !directEndpoint.startsWith('https://') &&
         !directEndpoint.startsWith('tls://');
 
+    final hostsDns = buildCustomHostsDns(routing.customHosts);
+
     final servers = <Map<String, dynamic>>[
+      if (hostsDns != null) hostsDns.server,
       if (useAndroidLocalDirect)
         {'tag': 'dns_direct', 'type': 'local'}
       else
@@ -1124,6 +1294,7 @@ class SingBoxConfigCompiler {
     }
 
     final rules = <Map<String, dynamic>>[
+      if (hostsDns != null) hostsDns.rule,
       if (probePort > 0)
         {
           'inbound': [kProbeInboundTag],

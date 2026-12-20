@@ -202,6 +202,7 @@ class _ServiceUnlockSheetState extends ConsumerState<_ServiceUnlockSheet> {
                       )
                     : _buildResultsList(
                         context: context,
+                        uiState: ui,
                         scheme: scheme,
                         containerBg: containerBg,
                         selectedServices: selectedServices,
@@ -257,6 +258,7 @@ class _ServiceUnlockSheetState extends ConsumerState<_ServiceUnlockSheet> {
 
   Widget _buildResultsList({
     required BuildContext context,
+    required AppUiState uiState,
     required ColorScheme scheme,
     required Color containerBg,
     required List<UnlockServiceId> selectedServices,
@@ -283,13 +285,25 @@ class _ServiceUnlockSheetState extends ConsumerState<_ServiceUnlockSheet> {
               Divider(
                 height: 0.6,
                 thickness: 0.6,
-                indent: 54,
+                indent: 56,
                 endIndent: 16,
                 color: dividerColor,
               ),
             _UnlockResultRow(
               service: selectedServices[i],
               result: results[selectedServices[i]],
+              resolvedNodeName: !isConnected
+                  ? ''
+                  : ((results[selectedServices[i]]
+                              ?.nodeName
+                              .trim()
+                              .isNotEmpty ==
+                          true)
+                      ? results[selectedServices[i]]!.nodeName.trim()
+                      : AppStateNotifier.resolveConcreteNodeForUnlockService(
+                          service: selectedServices[i],
+                          uiState: uiState,
+                        )),
               isConnected: isConnected,
               isProbingAll: isProbing,
             ),
@@ -481,12 +495,14 @@ class _UnlockResultRow extends StatelessWidget {
   const _UnlockResultRow({
     required this.service,
     required this.result,
+    required this.resolvedNodeName,
     required this.isConnected,
     required this.isProbingAll,
   });
 
   final UnlockServiceId service;
   final ServiceUnlockResult? result;
+  final String resolvedNodeName;
   final bool isConnected;
   final bool isProbingAll;
 
@@ -516,26 +532,62 @@ class _UnlockResultRow extends StatelessWidget {
       regionCode = result!.normalizedRegion;
     }
 
+    final showNode = isConnected && resolvedNodeName.isNotEmpty;
+
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      constraints: BoxConstraints(minHeight: showNode ? 56 : 50),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: showNode ? 7.5 : 6,
+        ),
         child: Row(
           children: [
             ServiceBrandIcon.forUnlockService(
               service: service,
-              size: 26,
+              size: 28,
             ),
-            const SizedBox(width: 11),
+            const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                service.displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    service.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (showNode) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.outbound_outlined,
+                          size: 12.5,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            resolvedNodeName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
             if (regionCode.isNotEmpty) ...[

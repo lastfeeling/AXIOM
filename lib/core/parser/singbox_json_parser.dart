@@ -27,10 +27,14 @@ class SingBoxJsonParser {
     if (decoded is! Map<String, dynamic>) return null;
 
     final outbounds = decoded['outbounds'];
-    if (outbounds is! List) return null;
+    final endpoints = decoded['endpoints'];
+    if (outbounds is! List && endpoints is! List) return null;
+
+    final outList = outbounds is List ? outbounds : const <dynamic>[];
+    final epList = endpoints is List ? endpoints : const <dynamic>[];
 
     final hasRouteOrGroups = decoded['route'] is Map ||
-        outbounds.any((o) =>
+        outList.any((o) =>
             o is Map &&
             (o['type'] == 'selector' || o['type'] == 'urltest'));
 
@@ -38,7 +42,24 @@ class SingBoxJsonParser {
     final tagToNodeId = <String, String>{};
     final pendingDetourTags = <String, String>{};
 
-    for (final raw in outbounds) {
+    for (final raw in epList) {
+      if (raw is! Map) continue;
+      final map = Map<String, dynamic>.from(raw);
+      final node = _parseEndpoint(map, groupId);
+      if (node != null) {
+        nodes.add(node);
+        final tag = map['tag']?.toString();
+        if (tag != null && tag.isNotEmpty) {
+          tagToNodeId[tag] = node.id;
+        }
+        final detour = map['detour']?.toString();
+        if (detour != null && detour.isNotEmpty) {
+          pendingDetourTags[node.id] = detour;
+        }
+      }
+    }
+
+    for (final raw in outList) {
       if (raw is! Map) continue;
       final map = Map<String, dynamic>.from(raw);
       final node = _parseOutbound(map, groupId);
@@ -70,8 +91,69 @@ class SingBoxJsonParser {
     );
   }
 
+  static ProxyNode? _parseEndpoint(Map<String, dynamic> m, String groupId) {
+    final type = m['type']?.toString().toLowerCase() ?? '';
+    if (type != 'wireguard') return null;
+
+    Map<String, dynamic>? firstPeer;
+    if (m['peers'] is List && (m['peers'] as List).isNotEmpty) {
+      final p0 = (m['peers'] as List).first;
+      if (p0 is Map) firstPeer = Map<String, dynamic>.from(p0);
+    }
+
+    final server =
+        (firstPeer?['address'] ?? m['server'])?.toString().trim() ?? '';
+    final port = ((firstPeer?['port'] ?? m['server_port']) as num?)?.toInt() ??
+        ProxyProtocol.wireguard.defaultPort;
+    if (server.isEmpty) return null;
+
+    final name = m['tag']?.toString().isNotEmpty == true
+        ? m['tag'].toString()
+        : '$server:$port';
+
+    final addrs = <String>[];
+    if (m['address'] is List) {
+      addrs.addAll(
+        (m['address'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty),
+      );
+    } else if (m['local_address'] is List) {
+      addrs.addAll(
+        (m['local_address'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty),
+      );
+    } else if (m['local_address'] is String) {
+      addrs.add(m['local_address'].toString().trim());
+    }
+
+    return ProxyNode(
+      id: generateId('n'),
+      groupId: groupId,
+      name: name,
+      protocol: ProxyProtocol.wireguard,
+      server: server,
+      port: port,
+      wgPrivateKey: m['private_key']?.toString() ?? '',
+      wgPublicKey:
+          (firstPeer?['public_key'] ?? m['peer_public_key'])?.toString() ?? '',
+      wgPreSharedKey:
+          (firstPeer?['pre_shared_key'] ?? m['pre_shared_key'])?.toString() ??
+              '',
+      wgLocalAddresses: addrs.isNotEmpty ? addrs : const ['172.16.0.2/32'],
+      wgReserved: ProxyNode.parseWireGuardReserved(
+        firstPeer?['reserved'] ?? m['reserved'],
+      ),
+      wgMtu: (m['mtu'] as num?)?.toInt(),
+    );
+  }
+
   static ProxyNode? _parseOutbound(Map<String, dynamic> m, String groupId) {
     final type = m['type']?.toString().toLowerCase() ?? '';
+    if (type == 'wireguard') {
+      return _parseEndpoint(m, groupId);
+    }
     final protocol = switch (type) {
       'vless' => ProxyProtocol.vless,
       'vmess' => ProxyProtocol.vmess,
@@ -87,7 +169,21 @@ class SingBoxJsonParser {
     if (protocol == null) return null;
 
     final server = m['server']?.toString() ?? '';
-    final port = (m['server_port'] as num?)?.toInt() ?? protocol.defaultPort;
+    String serverPorts = '';
+    if (m['server_ports'] is List) {
+      serverPorts = (m['server_ports'] as List)
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .join(',');
+    } else if (m['server_ports'] is String) {
+      serverPorts = m['server_ports'].toString().trim();
+    }
+    int port = (m['server_port'] as num?)?.toInt() ?? 0;
+    if (port <= 0 && serverPorts.isNotEmpty) {
+      final firstPort = serverPorts.split(',').first.split(RegExp(r'[:-]')).first;
+      port = int.tryParse(firstPort.trim()) ?? protocol.defaultPort;
+    }
+    if (port <= 0) port = protocol.defaultPort;
     if (server.isEmpty) return null;
 
     final name = m['tag']?.toString().isNotEmpty == true
@@ -105,6 +201,11 @@ class SingBoxJsonParser {
     String realityPbk = '';
     String realitySid = '';
 
+    bool tlsFragment = false;
+    bool tlsRecordFragment = false;
+    bool echEnabled = false;
+    String echConfig = '';
+
     final tlsMap = m['tls'];
     if (tlsMap is Map &&
         (tlsMap['enabled'] == true ||
@@ -112,6 +213,8 @@ class SingBoxJsonParser {
       tlsType = TlsSecurityType.tls;
       sni = tlsMap['server_name']?.toString() ?? '';
       allowInsecure = tlsMap['insecure'] == true;
+      tlsFragment = tlsMap['fragment'] == true;
+      tlsRecordFragment = tlsMap['record_fragment'] == true;
       if (tlsMap['alpn'] is List) {
         alpn = (tlsMap['alpn'] as List).map((e) => e.toString()).toList();
       }
@@ -122,6 +225,17 @@ class SingBoxJsonParser {
         tlsType = TlsSecurityType.reality;
         realityPbk = tlsMap['reality']['public_key']?.toString() ?? '';
         realitySid = tlsMap['reality']['short_id']?.toString() ?? '';
+      }
+      if (tlsMap['ech'] is Map && tlsMap['ech']['enabled'] == true) {
+        echEnabled = true;
+        final echMap = tlsMap['ech'] as Map;
+        if (echMap['config'] is List && (echMap['config'] as List).isNotEmpty) {
+          echConfig = (echMap['config'] as List).first.toString();
+        } else if (echMap['config'] is String) {
+          echConfig = echMap['config'].toString();
+        } else if (echMap['query_server_name'] != null) {
+          echConfig = echMap['query_server_name'].toString();
+        }
       }
     }
 
@@ -188,6 +302,8 @@ class SingBoxJsonParser {
       downMbps: (m['down_mbps'] as num?)?.toInt(),
       obfsType: obfsType,
       obfsPassword: obfsPass,
+      serverPorts: serverPorts,
+      hopIntervalSec: _parseDurationSeconds(m['hop_interval']),
       congestionControl: m['congestion_control']?.toString() ?? 'bbr',
       udpRelayMode: m['udp_relay_mode']?.toString() ?? 'native',
       idleSessionCheckInterval:
@@ -196,6 +312,10 @@ class SingBoxJsonParser {
       minIdleSession: (m['min_idle_session'] as num?)?.toInt(),
       plugin: m['plugin']?.toString() ?? '',
       pluginOpts: m['plugin_opts']?.toString() ?? '',
+      tlsFragment: tlsFragment,
+      tlsRecordFragment: tlsRecordFragment,
+      echEnabled: echEnabled,
+      echConfig: echConfig,
     );
   }
 

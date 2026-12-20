@@ -16,6 +16,12 @@ class AppUpdateInfo {
     this.apkDownloadUrl,
     this.apkFileName,
     this.apkSizeBytes = 0,
+    this.windowsPortableUrl,
+    this.windowsPortableFileName,
+    this.windowsPortableSizeBytes = 0,
+    this.windowsSetupUrl,
+    this.windowsSetupFileName,
+    this.windowsSetupSizeBytes = 0,
     this.checksumsUrl,
   });
 
@@ -26,17 +32,65 @@ class AppUpdateInfo {
   final String? apkDownloadUrl;
   final String? apkFileName;
   final int apkSizeBytes;
+  final String? windowsPortableUrl;
+  final String? windowsPortableFileName;
+  final int windowsPortableSizeBytes;
+  final String? windowsSetupUrl;
+  final String? windowsSetupFileName;
+  final int windowsSetupSizeBytes;
   final String? checksumsUrl;
+
+  ({String? url, String? fileName, int sizeBytes, bool isSetupExe})
+      resolvePlatformAsset({required bool isWindows, required bool preferSetup}) {
+    if (!isWindows) {
+      return (
+        url: apkDownloadUrl,
+        fileName: apkFileName,
+        sizeBytes: apkSizeBytes,
+        isSetupExe: false,
+      );
+    }
+    if (preferSetup && windowsSetupUrl != null && windowsSetupUrl!.isNotEmpty) {
+      return (
+        url: windowsSetupUrl,
+        fileName: windowsSetupFileName,
+        sizeBytes: windowsSetupSizeBytes,
+        isSetupExe: true,
+      );
+    }
+    if (windowsPortableUrl != null && windowsPortableUrl!.isNotEmpty) {
+      return (
+        url: windowsPortableUrl,
+        fileName: windowsPortableFileName,
+        sizeBytes: windowsPortableSizeBytes,
+        isSetupExe: false,
+      );
+    }
+    return (
+      url: windowsSetupUrl,
+      fileName: windowsSetupFileName,
+      sizeBytes: windowsSetupSizeBytes,
+      isSetupExe: true,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
       other is AppUpdateInfo &&
       other.version == version &&
       other.tagName == tagName &&
-      other.apkDownloadUrl == apkDownloadUrl;
+      other.apkDownloadUrl == apkDownloadUrl &&
+      other.windowsPortableUrl == windowsPortableUrl &&
+      other.windowsSetupUrl == windowsSetupUrl;
 
   @override
-  int get hashCode => Object.hash(version, tagName, apkDownloadUrl);
+  int get hashCode => Object.hash(
+        version,
+        tagName,
+        apkDownloadUrl,
+        windowsPortableUrl,
+        windowsSetupUrl,
+      );
 }
 
 /// Checks GitHub Releases for newer AXIOM versions and downloads verified Android APKs.
@@ -114,6 +168,12 @@ class AppUpdateService {
     String? fallbackApkUrl;
     String? fallbackApkName;
     int fallbackApkSize = 0;
+    String? winPortableUrl;
+    String? winPortableName;
+    int winPortableSize = 0;
+    String? winSetupUrl;
+    String? winSetupName;
+    int winSetupSize = 0;
     String? checksumsUrl;
 
     final rawAssets = decoded['assets'];
@@ -127,6 +187,18 @@ class AppUpdateService {
         final low = name.toLowerCase();
         if (low == 'sha256sums.txt') {
           checksumsUrl = url;
+          continue;
+        }
+        if (low.contains('windows') && low.endsWith('.zip')) {
+          winPortableUrl = url;
+          winPortableName = name;
+          winPortableSize = size;
+          continue;
+        }
+        if (low.contains('windows') && low.endsWith('.exe')) {
+          winSetupUrl = url;
+          winSetupName = name;
+          winSetupSize = size;
           continue;
         }
         if (!low.endsWith('.apk')) continue;
@@ -176,8 +248,23 @@ class AppUpdateService {
       apkDownloadUrl: chosenUrl,
       apkFileName: chosenName,
       apkSizeBytes: chosenSize,
+      windowsPortableUrl: winPortableUrl,
+      windowsPortableFileName: winPortableName,
+      windowsPortableSizeBytes: winPortableSize,
+      windowsSetupUrl: winSetupUrl,
+      windowsSetupFileName: winSetupName,
+      windowsSetupSizeBytes: winSetupSize,
       checksumsUrl: checksumsUrl,
     );
+  }
+
+  /// Detects whether the current Windows runtime was installed via Inno Setup (`unins000.exe` present).
+  static bool isWindowsSetupInstall([String? executablePath]) {
+    if (!Platform.isWindows && executablePath == null) return false;
+    final exe = executablePath ?? Platform.resolvedExecutable;
+    final dir = File(exe).parent;
+    return File('${dir.path}${Platform.pathSeparator}unins000.exe')
+        .existsSync();
   }
 
   /// Extracts the expected 64-char hex SHA-256 hash for [fileName] from `SHA256SUMS.txt`.
@@ -253,13 +340,14 @@ class AppUpdateService {
     return info;
   }
 
-  /// Fetches expected SHA-256 checksum for [info.apkFileName] from `SHA256SUMS.txt`, if available.
+  /// Fetches expected SHA-256 checksum for [assetFileName] (or [info.apkFileName]) from `SHA256SUMS.txt`.
   static Future<String?> fetchExpectedSha256(
     AppUpdateInfo info, {
+    String? assetFileName,
     int? localProxyPort,
   }) async {
     final sumsUrl = info.checksumsUrl;
-    final fileName = info.apkFileName;
+    final fileName = assetFileName ?? info.apkFileName;
     if (sumsUrl == null ||
         sumsUrl.isEmpty ||
         fileName == null ||
@@ -278,16 +366,16 @@ class AppUpdateService {
     }
   }
 
-  /// Downloads the release APK into `<cacheDir>/axiom_updates/<fileName>` with live byte progress.
-  /// Reuses an existing cached file of matching size if already downloaded.
-  static Future<File> downloadApk({
-    required AppUpdateInfo info,
+  /// Downloads any release package (`.apk`, `.zip`, or `.exe`) into `<cacheDir>/axiom_updates/` with live byte progress.
+  static Future<File> downloadReleaseAsset({
+    required String downloadUrl,
+    required String fileName,
+    required int expectedSizeBytes,
     int? localProxyPort,
     void Function(int receivedBytes, int totalBytes)? onProgress,
   }) async {
-    final url = info.apkDownloadUrl;
-    if (url == null || url.isEmpty) {
-      throw StateError('No APK asset found in release ${info.tagName}');
+    if (downloadUrl.isEmpty) {
+      throw StateError('Release asset download URL is empty');
     }
     final cacheDir = await getTemporaryDirectory();
     final updatesDir =
@@ -295,16 +383,15 @@ class AppUpdateService {
     if (!await updatesDir.exists()) {
       await updatesDir.create(recursive: true);
     }
-    final safeName = (info.apkFileName ?? 'AXIOM-${info.tagName}.apk')
-        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final safeName =
+        fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     final targetFile =
         File('${updatesDir.path}${Platform.pathSeparator}$safeName');
 
-    // Reuse intact cached APK if size matches expected GitHub asset size
     if (await targetFile.exists()) {
       final existingLen = await targetFile.length();
-      if (info.apkSizeBytes > 0 && existingLen == info.apkSizeBytes) {
-        onProgress?.call(existingLen, info.apkSizeBytes);
+      if (expectedSizeBytes > 0 && existingLen == expectedSizeBytes) {
+        onProgress?.call(existingLen, expectedSizeBytes);
         return targetFile;
       }
     }
@@ -325,7 +412,7 @@ class AppUpdateService {
       IOSink? sink;
       try {
         final req = await client
-            .getUrl(Uri.parse(url))
+            .getUrl(Uri.parse(downloadUrl))
             .timeout(const Duration(seconds: 25));
         req.headers.set(HttpHeaders.userAgentHeader, 'AXIOM/$kAxiomVersion');
         final res = await req.close().timeout(const Duration(seconds: 25));
@@ -334,12 +421,12 @@ class AppUpdateService {
           throw HttpException('HTTP ${res.statusCode}');
         }
         final total =
-            res.contentLength > 0 ? res.contentLength : info.apkSizeBytes;
+            res.contentLength > 0 ? res.contentLength : expectedSizeBytes;
         sink = partFile.openWrite();
         var received = 0;
         var lastReportMs = 0;
         await for (final chunk
-            in res.timeout(const Duration(seconds: 45))) {
+            in res.timeout(const Duration(seconds: 60))) {
           sink.add(chunk);
           received += chunk.length;
           final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -352,11 +439,11 @@ class AppUpdateService {
         await sink.close();
         sink = null;
 
-        if (received < 1024 * 1024) {
-          throw const FormatException('Downloaded APK is unexpectedly small');
+        if (received < 512 * 1024) {
+          throw const FormatException('Downloaded package is unexpectedly small');
         }
-        if (info.apkSizeBytes > 0 && received != info.apkSizeBytes) {
-          throw const FormatException('Downloaded APK size mismatch');
+        if (expectedSizeBytes > 0 && received != expectedSizeBytes) {
+          throw const FormatException('Downloaded package size mismatch');
         }
         if (await targetFile.exists()) {
           await targetFile.delete();
@@ -386,5 +473,167 @@ class AppUpdateService {
       }
     }
     return runDownload(null);
+  }
+
+  /// Downloads the release APK into `<cacheDir>/axiom_updates/<fileName>` with live byte progress.
+  static Future<File> downloadApk({
+    required AppUpdateInfo info,
+    int? localProxyPort,
+    void Function(int receivedBytes, int totalBytes)? onProgress,
+  }) {
+    final url = info.apkDownloadUrl;
+    if (url == null || url.isEmpty) {
+      throw StateError('No APK asset found in release ${info.tagName}');
+    }
+    return downloadReleaseAsset(
+      downloadUrl: url,
+      fileName: info.apkFileName ?? 'AXIOM-${info.tagName}.apk',
+      expectedSizeBytes: info.apkSizeBytes,
+      localProxyPort: localProxyPort,
+      onProgress: onProgress,
+    );
+  }
+
+  /// Verifies SHA-256 on Windows via `Get-FileHash`, stages extraction if `.zip`,
+  /// and spawns a detached PowerShell self-updater that swaps files after `AXIOM.exe` exits.
+  static Future<void> stageAndSpawnWindowsUpdater({
+    required File packageFile,
+    required bool isSetupExe,
+    required String version,
+    String? expectedSha256,
+  }) async {
+    if (!Platform.isWindows) {
+      throw UnsupportedError('Windows updater is only supported on Windows');
+    }
+
+    // 1. Verify SHA-256 integrity if checksum was published
+    if (expectedSha256 != null && expectedSha256.trim().isNotEmpty) {
+      final hashRes = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-FileHash -LiteralPath \$args[0] -Algorithm SHA256).Hash',
+        packageFile.path,
+      ]);
+      final actual = hashRes.stdout.toString().trim().toLowerCase();
+      if (hashRes.exitCode != 0 || actual != expectedSha256.toLowerCase()) {
+        try {
+          await packageFile.delete();
+        } catch (_) {}
+        throw const FormatException('SHA-256 checksum verification failed');
+      }
+    }
+
+    final currentExe = Platform.resolvedExecutable;
+    final appDir = File(currentExe).parent.path;
+    final currentPid = pid;
+    final tempDir = await getTemporaryDirectory();
+    final scriptFile = File(
+      '${tempDir.path}${Platform.pathSeparator}_axiom_updater_$version.ps1',
+    );
+
+    if (isSetupExe) {
+      final ps = '''
+\$ErrorActionPreference = 'SilentlyContinue'
+for (\$i = 0; \$i -lt 40; \$i++) {
+  if (-not (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+Start-Process -FilePath '${packageFile.path.replaceAll("'", "''")}' -ArgumentList '/SILENT /NORESTART /CLOSEAPPLICATIONS' -Wait
+Start-Process -FilePath '${currentExe.replaceAll("'", "''")}'
+Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
+''';
+      await scriptFile.writeAsString(ps, flush: true);
+    } else {
+      // Pre-extract portable zip before closing AXIOM so corrupt archives fail safely
+      final stageDir = Directory(
+        '${tempDir.path}${Platform.pathSeparator}axiom_stage_$version',
+      );
+      if (await stageDir.exists()) {
+        await stageDir.delete(recursive: true);
+      }
+      await stageDir.create(recursive: true);
+
+      final extractRes = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Expand-Archive -LiteralPath \$args[0] -DestinationPath \$args[1] -Force',
+        packageFile.path,
+        stageDir.path,
+      ]);
+      if (extractRes.exitCode != 0) {
+        throw FormatException(
+          'Failed to extract portable archive: ${extractRes.stderr}',
+        );
+      }
+
+      // Locate extracted root containing AXIOM.exe (handles flat zip or single top-level folder)
+      String sourceRoot = stageDir.path;
+      if (!await File('$sourceRoot${Platform.pathSeparator}AXIOM.exe')
+          .exists()) {
+        final subDirs = await stageDir
+            .list()
+            .where((e) => e is Directory)
+            .cast<Directory>()
+            .toList();
+        for (final sub in subDirs) {
+          if (await File('${sub.path}${Platform.pathSeparator}AXIOM.exe')
+              .exists()) {
+            sourceRoot = sub.path;
+            break;
+          }
+        }
+      }
+      if (!await File('$sourceRoot${Platform.pathSeparator}AXIOM.exe')
+          .exists()) {
+        throw const FormatException(
+          'Extracted portable package does not contain AXIOM.exe',
+        );
+      }
+
+      final escapedSrc = sourceRoot.replaceAll("'", "''");
+      final escapedStage = stageDir.path.replaceAll("'", "''");
+      final escapedDst = appDir.replaceAll("'", "''");
+      final escapedExe = currentExe.replaceAll("'", "''");
+
+      final ps = '''
+\$ErrorActionPreference = 'SilentlyContinue'
+for (\$i = 0; \$i -lt 50; \$i++) {
+  if (-not (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+\$svc = Get-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
+\$wasSvcRunning = (\$svc -ne \$null -and \$svc.Status -eq 'Running')
+if (\$wasSvcRunning) {
+  Stop-Service -Name 'AXIOMTunService' -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+}
+Start-Sleep -Milliseconds 400
+Copy-Item -Path '$escapedSrc\\*' -Destination '$escapedDst' -Recurse -Force
+if (\$wasSvcRunning) {
+  Start-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
+}
+Start-Process -FilePath '$escapedExe'
+Remove-Item -LiteralPath '$escapedStage' -Recurse -Force
+Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
+''';
+      await scriptFile.writeAsString(ps, flush: true);
+    }
+
+    await Process.start(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptFile.path,
+      ],
+      mode: ProcessStartMode.detached,
+    );
   }
 }

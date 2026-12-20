@@ -4,6 +4,7 @@ import 'package:yaml/yaml.dart';
 
 import '../../models/subscription_group.dart';
 import '../l10n/app_i18n.dart';
+import 'clash_provider_resolver.dart';
 
 class StaticPolicyGroup {
   const StaticPolicyGroup({
@@ -127,6 +128,17 @@ class ProfileStructureParser {
     final doc = loadYaml(yamlText);
     if (doc is! YamlMap) return ParsedProfileStructure.empty;
 
+    final allProxyNames = <String>[];
+    final rawTopProxies = doc['proxies'];
+    if (rawTopProxies is YamlList) {
+      for (final p in rawTopProxies) {
+        if (p is YamlMap && p['name'] != null) {
+          final n = p['name'].toString().trim();
+          if (n.isNotEmpty) allProxyNames.add(n);
+        }
+      }
+    }
+
     final groups = <StaticPolicyGroup>[];
     final rawGroups = doc['proxy-groups'];
     if (rawGroups is YamlList) {
@@ -134,12 +146,35 @@ class ProfileStructureParser {
         if (g is! YamlMap) continue;
         final name = g['name']?.toString().trim() ?? '';
         final type = g['type']?.toString().trim() ?? 'select';
+        if (name.isEmpty) continue;
         final rawProxies = g['proxies'];
-        if (name.isEmpty || rawProxies is! YamlList) continue;
-        final members = rawProxies
-            .map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty)
-            .toList();
+        final includeAll = g['include-all'] == true ||
+            g['include-all-proxies'] == true ||
+            g['include_all'] == true;
+        final filterStr = g['filter']?.toString().trim() ?? '';
+        final excludeStr =
+            (g['exclude-filter'] ?? g['exclude_filter'])?.toString().trim() ??
+                '';
+
+        final members = <String>[];
+        if (rawProxies is YamlList) {
+          for (final e in rawProxies) {
+            final m = e.toString().trim();
+            if (m.isNotEmpty && !members.contains(m)) members.add(m);
+          }
+        }
+        if (includeAll) {
+          for (final pName in allProxyNames) {
+            if (!members.contains(pName) &&
+                ClashProviderResolver.matchesGroupFilter(
+                  pName,
+                  filter: filterStr,
+                  excludeFilter: excludeStr,
+                )) {
+              members.add(pName);
+            }
+          }
+        }
         if (members.isEmpty) continue;
         groups.add(
           StaticPolicyGroup(

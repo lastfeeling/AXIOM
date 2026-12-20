@@ -27,11 +27,13 @@ class ClashYamlParser {
     final rawGroups =
         doc['proxy-groups'] ?? doc['Proxy Group'] ?? doc['proxy_groups'];
     final rawRules = doc['rules'] ?? doc['Rule'];
+    final rawProviders = doc['proxy-providers'] ?? doc['proxy_providers'];
     final hasGroups = rawGroups is YamlList && rawGroups.isNotEmpty;
     final hasRules = rawRules is YamlList && rawRules.isNotEmpty;
+    final hasProviders = rawProviders is YamlMap && rawProviders.isNotEmpty;
 
     if (rawProxies is! YamlList) {
-      if (hasGroups || hasRules) {
+      if (hasGroups || hasRules || hasProviders) {
         return const ClashYamlParseResult(nodes: [], hasGroupsOrRules: true);
       }
       return null;
@@ -54,16 +56,6 @@ class ClashYamlParser {
 
   static ProxyNode? _parseProxyMap(YamlMap m, String groupId) {
     final typeStr = m['type']?.toString().toLowerCase().trim() ?? '';
-    final server = m['server']?.toString().trim() ?? '';
-    final port = (m['port'] as num?)?.toInt() ??
-        int.tryParse(m['port']?.toString() ?? '') ??
-        0;
-    if (server.isEmpty || port <= 0) return null;
-
-    final name = m['name']?.toString().trim().isNotEmpty == true
-        ? m['name'].toString().trim()
-        : '$server:$port';
-
     final protocol = switch (typeStr) {
       'vless' => ProxyProtocol.vless,
       'vmess' => ProxyProtocol.vmess,
@@ -72,11 +64,29 @@ class ClashYamlParser {
       'hysteria2' || 'hy2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
       'anytls' || 'any_tls' => ProxyProtocol.anytls,
+      'wireguard' || 'wg' => ProxyProtocol.wireguard,
       'socks5' || 'socks' => ProxyProtocol.socks,
       'http' || 'https' => ProxyProtocol.http,
       _ => null,
     };
     if (protocol == null) return null;
+
+    YamlMap? firstPeer;
+    final rawPeers = m['peers'];
+    if (rawPeers is YamlList && rawPeers.isNotEmpty && rawPeers.first is YamlMap) {
+      firstPeer = rawPeers.first as YamlMap;
+    }
+
+    final server = (m['server'] ?? firstPeer?['server'])?.toString().trim() ?? '';
+    final rawPort = m['port'] ?? firstPeer?['port'];
+    final port = (rawPort as num?)?.toInt() ??
+        int.tryParse(rawPort?.toString() ?? '') ??
+        (protocol == ProxyProtocol.wireguard ? 51820 : 0);
+    if (server.isEmpty || port <= 0) return null;
+
+    final name = m['name']?.toString().trim().isNotEmpty == true
+        ? m['name'].toString().trim()
+        : '$server:$port';
 
     final transport = TransportType.fromString(m['network']?.toString());
     String path = '';
@@ -151,6 +161,81 @@ class ClashYamlParser {
 
     final rawClientFp = m['client-fingerprint']?.toString().trim() ?? '';
 
+    // WireGuard fields (flat Clash Meta or `peers:` array)
+    String wgPrivateKey = '';
+    String wgPublicKey = '';
+    String wgPreSharedKey = '';
+    final wgAddresses = <String>[];
+    List<int> wgReserved = const [];
+    int? wgMtu;
+    if (protocol == ProxyProtocol.wireguard) {
+      wgPrivateKey =
+          (m['private-key'] ?? m['private_key'])?.toString().trim() ?? '';
+      wgPublicKey = (m['public-key'] ??
+                  m['public_key'] ??
+                  firstPeer?['public-key'] ??
+                  firstPeer?['public_key'])
+              ?.toString()
+              .trim() ??
+          '';
+      wgPreSharedKey = (m['pre-shared-key'] ??
+                  m['preshared-key'] ??
+                  m['pre_shared_key'] ??
+                  firstPeer?['pre-shared-key'] ??
+                  firstPeer?['preshared-key'])
+              ?.toString()
+              .trim() ??
+          '';
+      final ip4 = m['ip']?.toString().trim() ?? '';
+      final ip6 = m['ipv6']?.toString().trim() ?? '';
+      if (ip4.isNotEmpty) {
+        wgAddresses.add(ip4.contains('/') ? ip4 : '$ip4/32');
+      }
+      if (ip6.isNotEmpty) {
+        wgAddresses.add(ip6.contains('/') ? ip6 : '$ip6/128');
+      }
+      final rawAddr = m['address'];
+      if (rawAddr is YamlList) {
+        for (final a in rawAddr) {
+          final s = a.toString().trim();
+          if (s.isNotEmpty && !wgAddresses.contains(s)) wgAddresses.add(s);
+        }
+      } else if (rawAddr is String && rawAddr.trim().isNotEmpty) {
+        for (final part in rawAddr.split(',')) {
+          final s = part.trim();
+          if (s.isNotEmpty && !wgAddresses.contains(s)) wgAddresses.add(s);
+        }
+      }
+      if (wgAddresses.isEmpty) {
+        wgAddresses.add('172.16.0.2/32');
+      }
+      wgReserved = ProxyNode.parseWireGuardReserved(
+        m['reserved'] ?? firstPeer?['reserved'],
+      );
+      wgMtu = _parseOptionalInt(m['mtu']);
+    }
+
+    // ECH & TLS fragment anti-censorship options
+    bool echEnabled = false;
+    String echConfig = '';
+    final echOpts = m['ech-opts'] ?? m['ech_opts'];
+    if (echOpts is YamlMap) {
+      echEnabled = echOpts['enable'] == true || echOpts['enabled'] == true;
+      echConfig = _firstNonEmpty([
+            echOpts['config'],
+            echOpts['query-server-name'],
+            echOpts['query_server_name'],
+          ]) ??
+          '';
+    } else if (m['ech'] == true) {
+      echEnabled = true;
+    }
+    final tlsFragment =
+        m['tls-fragment'] == true || m['tls_fragment'] == true || m['fragment'] == true;
+    final tlsRecordFragment = m['tls-record-fragment'] == true ||
+        m['tls_record_fragment'] == true ||
+        m['record-fragment'] == true;
+
     return ProxyNode(
       id: generateId('n'),
       groupId: groupId,
@@ -181,6 +266,9 @@ class ClashYamlParser {
       obfsType: m['obfs']?.toString() ?? '',
       obfsPassword: m['obfs-password']?.toString() ?? '',
       serverPorts: m['ports']?.toString() ?? '',
+      hopIntervalSec: _parseDurationSeconds(
+        m['hop-interval'] ?? m['hop_interval'],
+      ),
       congestionControl: m['congestion-controller']?.toString() ?? 'bbr',
       udpRelayMode: m['udp-relay-mode']?.toString() ?? 'native',
       idleSessionCheckInterval: _parseDurationSeconds(
@@ -194,6 +282,16 @@ class ClashYamlParser {
       ),
       plugin: m['plugin']?.toString() ?? '',
       pluginOpts: m['plugin-opts']?.toString() ?? '',
+      wgPrivateKey: wgPrivateKey,
+      wgPublicKey: wgPublicKey,
+      wgPreSharedKey: wgPreSharedKey,
+      wgLocalAddresses: wgAddresses,
+      wgReserved: wgReserved,
+      wgMtu: wgMtu,
+      tlsFragment: tlsFragment,
+      tlsRecordFragment: tlsRecordFragment,
+      echEnabled: echEnabled,
+      echConfig: echConfig,
     );
   }
 

@@ -42,8 +42,9 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
   int _totalBytes = 0;
   String? _statusMessage;
   bool _isError = false;
-  File? _downloadedApk;
+  File? _downloadedPkg;
   String? _expectedSha256;
+  late final bool _preferSetup = AppUpdateService.isWindowsSetupInstall();
 
   String _formatNotes(String raw) {
     final lines = raw
@@ -76,16 +77,30 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
   Future<void> _startUpdate() async {
     if (_downloading) return;
     final info = widget.info;
+    final isWin = Platform.isWindows;
+    final resolved = info.resolvePlatformAsset(
+      isWindows: isWin,
+      preferSetup: _preferSetup,
+    );
 
-    if (!Platform.isAndroid ||
-        info.apkDownloadUrl == null ||
-        info.apkDownloadUrl!.isEmpty) {
-      await SingBoxCoreAdapter.openAndroidExternalUrl(info.releasePageUrl);
+    if ((!Platform.isAndroid && !isWin) ||
+        resolved.url == null ||
+        resolved.url!.isEmpty) {
+      if (Platform.isAndroid) {
+        await SingBoxCoreAdapter.openAndroidExternalUrl(info.releasePageUrl);
+      } else if (isWin) {
+        await Process.start(
+          'cmd.exe',
+          ['/c', 'start', '', info.releasePageUrl],
+          mode: ProcessStartMode.detached,
+        );
+      }
       if (mounted) Navigator.of(context).pop();
       return;
     }
 
     final ui = ref.read(appStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
     final proxyPort = ui.connectionState == VpnConnectionState.connected
         ? ui.data.settings.mixedPort
         : null;
@@ -94,14 +109,19 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
       _downloading = true;
       _isError = false;
       _statusMessage = tr('Downloading update...');
-      _totalBytes = info.apkSizeBytes;
+      _totalBytes = resolved.sizeBytes;
     });
 
     try {
-      final apk = _downloadedApk != null && await _downloadedApk!.exists()
-          ? _downloadedApk!
-          : await AppUpdateService.downloadApk(
-              info: info,
+      final pkg = _downloadedPkg != null && await _downloadedPkg!.exists()
+          ? _downloadedPkg!
+          : await AppUpdateService.downloadReleaseAsset(
+              downloadUrl: resolved.url!,
+              fileName: resolved.fileName ??
+                  (isWin
+                      ? 'AXIOM-${info.tagName}-windows.zip'
+                      : 'AXIOM-${info.tagName}.apk'),
+              expectedSizeBytes: resolved.sizeBytes,
               localProxyPort: proxyPort,
               onProgress: (received, total) {
                 if (!mounted) return;
@@ -111,7 +131,7 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
                 });
               },
             );
-      _downloadedApk = apk;
+      _downloadedPkg = pkg;
 
       if (!mounted) return;
       setState(() {
@@ -120,11 +140,24 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
 
       _expectedSha256 ??= await AppUpdateService.fetchExpectedSha256(
         info,
+        assetFileName: resolved.fileName,
         localProxyPort: proxyPort,
       );
 
+      if (isWin) {
+        await AppUpdateService.stageAndSpawnWindowsUpdater(
+          packageFile: pkg,
+          isSetupExe: resolved.isSetupExe,
+          version: info.version,
+          expectedSha256: _expectedSha256,
+        );
+        if (mounted) Navigator.of(context).pop();
+        await notifier.exitWindowsAppCleanly();
+        return;
+      }
+
       final installRes = await SingBoxCoreAdapter.installAndroidApk(
-        filePath: apk.path,
+        filePath: pkg.path,
         expectedSha256: _expectedSha256,
       );
 
@@ -169,7 +202,12 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
         .colorOf(scheme);
     final notifier = ref.read(appStateProvider.notifier);
     final info = widget.info;
-    final total = _totalBytes > 0 ? _totalBytes : info.apkSizeBytes;
+    final resolved = info.resolvePlatformAsset(
+      isWindows: Platform.isWindows,
+      preferSetup: _preferSetup,
+    );
+    final assetSize = resolved.sizeBytes;
+    final total = _totalBytes > 0 ? _totalBytes : assetSize;
     final progress = (total > 0 && _receivedBytes > 0)
         ? (_receivedBytes / total).clamp(0.0, 1.0)
         : null;
@@ -241,7 +279,7 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
                     ),
                   ),
                 ),
-                if (info.apkSizeBytes > 0)
+                if (assetSize > 0)
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -250,7 +288,7 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      formatBytes(info.apkSizeBytes),
+                      formatBytes(assetSize),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,

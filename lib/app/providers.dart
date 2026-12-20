@@ -19,6 +19,7 @@ import '../core/clash_api/service_unlock_prober.dart';
 import '../core/clash_api/smart_node_switcher.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
+import '../core/compiler/rule_match_simulator.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
 import '../core/l10n/app_i18n.dart';
@@ -30,6 +31,7 @@ import '../core/parser/subscription_parser.dart';
 import '../core/storage/app_repository.dart';
 import '../core/storage/ruleset_manager.dart';
 import '../core/storage/traffic_stats_tracker.dart';
+import '../core/storage/webdav_sync_service.dart';
 import '../core/update/app_update_service.dart';
 import '../core/utils/formatters.dart';
 import '../models/app_settings.dart';
@@ -97,6 +99,9 @@ class AppUiState {
     this.availableUpdate,
     this.isCheckingUpdate = false,
     this.updatePromptSeq = 0,
+    this.isSyncingWebDav = false,
+    this.windowsTunServiceInstalled = false,
+    this.windowsTunServiceRunning = false,
   });
 
   final AppDataSnapshot data;
@@ -130,6 +135,9 @@ class AppUiState {
   final AppUpdateInfo? availableUpdate;
   final bool isCheckingUpdate;
   final int updatePromptSeq;
+  final bool isSyncingWebDav;
+  final bool windowsTunServiceInstalled;
+  final bool windowsTunServiceRunning;
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
@@ -421,6 +429,9 @@ class AppUiState {
     bool clearAvailableUpdate = false,
     bool? isCheckingUpdate,
     int? updatePromptSeq,
+    bool? isSyncingWebDav,
+    bool? windowsTunServiceInstalled,
+    bool? windowsTunServiceRunning,
   }) {
     final nextState = AppUiState(
       data: data ?? this.data,
@@ -468,6 +479,11 @@ class AppUiState {
           : (availableUpdate ?? this.availableUpdate),
       isCheckingUpdate: isCheckingUpdate ?? this.isCheckingUpdate,
       updatePromptSeq: updatePromptSeq ?? this.updatePromptSeq,
+      isSyncingWebDav: isSyncingWebDav ?? this.isSyncingWebDav,
+      windowsTunServiceInstalled:
+          windowsTunServiceInstalled ?? this.windowsTunServiceInstalled,
+      windowsTunServiceRunning:
+          windowsTunServiceRunning ?? this.windowsTunServiceRunning,
     );
     // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
     if (data == null && connectionState == null && proxyGroups == null) {
@@ -532,6 +548,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.availableUpdate,
         s.isCheckingUpdate,
         s.updatePromptSeq,
+        s.isSyncingWebDav,
+        s.windowsTunServiceInstalled,
+        s.windowsTunServiceRunning,
       ),
     ),
   );
@@ -562,6 +581,9 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     availableUpdate: core.$24,
     isCheckingUpdate: core.$25,
     updatePromptSeq: core.$26,
+    isSyncingWebDav: core.$27,
+    windowsTunServiceInstalled: core.$28,
+    windowsTunServiceRunning: core.$29,
   );
 });
 
@@ -595,6 +617,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _unlockDelayTimer;
   Timer? _usageSampleTimer;
   Timer? _smartPatrolTimer;
+  Timer? _webdavAutoSyncTimer;
   Future<void>? _connectInFlight;
   bool _appUpdateAutoCheckCompleted = false;
 
@@ -802,6 +825,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     var winAdmin = false;
     var winAutoStart = false;
     var winHotkeyConflict = false;
+    var winTunSvcInstalled = false;
+    var winTunSvcRunning = false;
     var shouldAutoConnect = false;
     String? initialDeepLink;
 
@@ -817,10 +842,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final desktopInit = await WindowsDesktopBridge.getInitialDesktopState();
       winAdmin = desktopInit.isAdmin;
       winAutoStart = desktopInit.autoStart;
+      winTunSvcInstalled = desktopInit.tunServiceInstalled;
+      winTunSvcRunning = desktopInit.tunServiceRunning;
       shouldAutoConnect = desktopInit.autoConnect;
       initialDeepLink = desktopInit.initialDeepLink;
       if (desktopInit.nativeAvailable &&
           !winAdmin &&
+          !winTunSvcRunning &&
           effectiveLoaded.settings.takeoverMode == InboundTakeoverMode.tun) {
         effectiveLoaded = effectiveLoaded.copyWith(
           settings: effectiveLoaded.settings.copyWith(
@@ -853,6 +881,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       windowsIsAdmin: winAdmin,
       windowsAutoStart: winAutoStart,
       windowsHotkeyConflict: winHotkeyConflict,
+      windowsTunServiceInstalled: winTunSvcInstalled,
+      windowsTunServiceRunning: winTunSvcRunning,
     );
     _syncWindowsTray();
     if (Platform.isAndroid) {
@@ -893,7 +923,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       () {
         unawaited(_checkAutoUpdateSubscriptions());
         unawaited(_checkAutoUpdateRulesets());
-        if (Platform.isAndroid &&
+        if ((Platform.isAndroid || Platform.isWindows) &&
             state.data.settings.autoCheckUpdates &&
             !_appUpdateAutoCheckCompleted) {
           unawaited(checkForAppUpdate(manual: false));
@@ -904,7 +934,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   void _scheduleStartupAppUpdateCheck() {
     _startupAppUpdateTimer?.cancel();
-    if (!Platform.isAndroid || !state.data.settings.autoCheckUpdates) return;
+    if ((!Platform.isAndroid && !Platform.isWindows) ||
+        !state.data.settings.autoCheckUpdates) {
+      return;
+    }
     _startupAppUpdateTimer = Timer(
       const Duration(seconds: 5),
       () => unawaited(checkForAppUpdate(manual: false)),
@@ -915,7 +948,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     await updateSettings(
       state.data.settings.copyWith(autoCheckUpdates: enabled),
     );
-    if (enabled && Platform.isAndroid) {
+    if (enabled && (Platform.isAndroid || Platform.isWindows)) {
       _appUpdateAutoCheckCompleted = false;
       unawaited(checkForAppUpdate(manual: false));
     }
@@ -1124,6 +1157,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
         case 'setMode':
           final mode = InboundTakeoverMode.fromString(ev.payload);
           await setTakeoverModeAndReconnectIfNeeded(mode);
+        case 'setRoutingPreset':
+          await setRoutingPreset(RoutingPreset.fromString(ev.payload));
+        case 'selectTrayItem':
+          await _handleWindowsTraySelection(ev.payload);
         case 'deepLink':
           await handleIncomingDeepLink(ev.payload);
         case 'openLocalFile':
@@ -1182,6 +1219,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _lastTrayTooltip = tip;
     _lastTrayStatus = statusName;
     _lastTraySyncAt = now;
+    final trayGroups = speedLine == null ? _buildWindowsTrayGroups() : null;
     unawaited(
       WindowsDesktopBridge.updateTrayStatus(
         connected: connected,
@@ -1190,8 +1228,104 @@ class AppStateNotifier extends Notifier<AppUiState> {
         tooltip: tip,
         mixedPort: port,
         allowLan: allowLan,
+        routingPreset: state.data.routing.preset.name,
+        isFullProfile: state.activeGroup.isFullProfile,
+        tunServiceRunning: state.windowsTunServiceRunning,
+        trayGroups: trayGroups,
       ),
     );
+  }
+
+  List<Map<String, dynamic>> _buildWindowsTrayGroups() {
+    final group = state.activeGroup;
+    if (group.isFullProfile) {
+      final structure = ProfileStructureParser.parse(group);
+      final selectable = structure.policyGroups
+          .where((pg) => pg.isSelectable && pg.members.isNotEmpty)
+          .take(10)
+          .toList();
+      if (selectable.isEmpty) return const [];
+      final liveByGroup = {
+        for (final g in state.proxyGroups) g.name: g.now,
+      };
+      return [
+        for (final pg in selectable)
+          {
+            'title': pg.name,
+            'items': [
+              for (final m in pg.members.take(35))
+                {
+                  'label': m,
+                  'payload': 'group:${pg.name}\t$m',
+                  'checked': (liveByGroup[pg.name] ??
+                          group.selectedGroupOverrides[pg.name] ??
+                          pg.defaultMember) ==
+                      m,
+                },
+            ],
+          },
+      ];
+    }
+
+    final nodes = state.activeGroupNodes;
+    if (nodes.isEmpty) return const [];
+    final selMode = state.effectiveNodeSelectionMode;
+    final activeId = state.activeNode?.id;
+    final items = <Map<String, dynamic>>[
+      {
+        'label': tr('Auto'),
+        'payload': '__mode_auto__',
+        'checked': selMode == NodeSelectionMode.auto,
+      },
+      {
+        'label': tr('Smart'),
+        'payload': '__mode_smart__',
+        'checked': selMode == NodeSelectionMode.smart,
+      },
+      {'separator': true},
+      for (final n in nodes.take(35))
+        {
+          'label': (n.latencyMs != null && n.latencyMs! > 0)
+              ? '${n.name}  (${n.latencyMs}ms)'
+              : ((n.tcpPingMs != null && n.tcpPingMs! > 0)
+                  ? '${n.name}  (${n.tcpPingMs}ms)'
+                  : n.name),
+          'payload': 'node:${n.id}',
+          'checked': selMode != NodeSelectionMode.auto && activeId == n.id,
+        },
+    ];
+    return [
+      {'title': '', 'items': items},
+    ];
+  }
+
+  Future<void> _handleWindowsTraySelection(String payload) async {
+    if (payload == '__mode_auto__') {
+      await setNodeSelectionMode(NodeSelectionMode.auto);
+      _syncWindowsTray();
+      return;
+    }
+    if (payload == '__mode_smart__') {
+      await setNodeSelectionMode(NodeSelectionMode.smart);
+      _syncWindowsTray();
+      return;
+    }
+    if (payload.startsWith('node:')) {
+      await selectNode(payload.substring(5));
+      _syncWindowsTray();
+      return;
+    }
+    if (payload.startsWith('group:')) {
+      final rest = payload.substring(6);
+      final tab = rest.indexOf('\t');
+      if (tab > 0) {
+        await selectClashGroupProxy(
+          rest.substring(0, tab),
+          rest.substring(tab + 1),
+        );
+        _syncWindowsTray();
+      }
+    }
   }
 
   ProxyCoreAdapter _createCoreAdapter(CoreEngineType _) {
@@ -1358,6 +1492,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Future<void> _persist(
     AppDataSnapshot nextData, {
     bool immediate = false,
+    bool skipWebDavAutoSync = false,
   }) async {
     final prevData = state.data;
     state = state.copyWith(data: nextData);
@@ -1373,6 +1508,25 @@ class AppStateNotifier extends Notifier<AppUiState> {
     } else {
       unawaited(repo.saveDebounced(nextData));
     }
+    if (!skipWebDavAutoSync &&
+        nextData.settings.webdavAutoSync &&
+        nextData.settings.hasWebDavConfigured) {
+      _scheduleWebDavAutoSync();
+    }
+  }
+
+  void _scheduleWebDavAutoSync() {
+    _webdavAutoSyncTimer?.cancel();
+    _webdavAutoSyncTimer = Timer(const Duration(seconds: 8), () async {
+      _webdavAutoSyncTimer = null;
+      final s = state.data.settings;
+      if (!s.webdavAutoSync || !s.hasWebDavConfigured || state.isSyncingWebDav) {
+        return;
+      }
+      try {
+        await uploadBackupToWebDav(silent: true);
+      } catch (_) {}
+    });
   }
 
   // ==================== Connection Control ====================
@@ -1906,6 +2060,125 @@ class AppStateNotifier extends Notifier<AppUiState> {
     scheduleExitIpRefresh(delay: Duration.zero, includeUnlocks: true);
   }
 
+  /// Resolves the concrete leaf outbound node name handling [service] by combining
+  /// live Clash API `/connections` socket chain attribution with split-route simulation
+  /// and `/proxies` recursive group unwinding (`auto_fastest`, `urltest`, `select`).
+  static String resolveConcreteNodeForUnlockService({
+    required UnlockServiceId service,
+    required AppUiState uiState,
+    String? observedLeafTag,
+    List<ProxyGroupStatus>? liveProxyGroups,
+  }) {
+    final group = uiState.activeGroup;
+    final allNodes = uiState.data.nodes;
+    final nodesByTag = <String, ProxyNode>{
+      for (final n in allNodes) n.tag: n,
+    };
+    final nodesByName = <String, ProxyNode>{
+      for (final n in allNodes) n.name: n,
+    };
+    final groups = liveProxyGroups ?? uiState.proxyGroups;
+    final liveGroupMap = <String, ProxyGroupStatus>{
+      for (final pg in groups) pg.name: pg,
+    };
+    final staticGroupMap = group.isFullProfile
+        ? <String, StaticPolicyGroup>{
+            for (final pg in ProfileStructureParser.parse(group).policyGroups)
+              pg.name: pg,
+          }
+        : const <String, StaticPolicyGroup>{};
+
+    String formatLeafOrUnwind(String raw) {
+      String cursor = raw.trim();
+      if (cursor.isEmpty) return '';
+      final visited = <String>{};
+      while (cursor.isNotEmpty && !visited.contains(cursor)) {
+        visited.add(cursor);
+        final low = cursor.toLowerCase();
+        if (low == 'direct') return tr('Direct');
+        if (low == 'block' || low == 'reject') return tr('Block');
+
+        if (liveGroupMap.containsKey(cursor)) {
+          final next = liveGroupMap[cursor]!.now.trim();
+          if (next.isNotEmpty) {
+            cursor = next;
+            continue;
+          }
+          break;
+        }
+        if (staticGroupMap.containsKey(cursor)) {
+          final sg = staticGroupMap[cursor]!;
+          final next =
+              (group.selectedGroupOverrides[cursor] ?? sg.defaultMember).trim();
+          if (next.isNotEmpty) {
+            cursor = next;
+            continue;
+          }
+          break;
+        }
+        break;
+      }
+
+      final low = cursor.toLowerCase();
+      if (low == 'direct') return tr('Direct');
+      if (low == 'block' || low == 'reject') return tr('Block');
+      if (low == 'proxy' || cursor == kAutoFastestOutboundTag) {
+        final autoNow = liveGroupMap[kAutoFastestOutboundTag]?.now.trim() ?? '';
+        if (autoNow.isNotEmpty && nodesByTag.containsKey(autoNow)) {
+          return NodeDisplayCleaner.clean(nodesByTag[autoNow]!).fullCleanTitle;
+        }
+        if (uiState.activeNode != null) {
+          return NodeDisplayCleaner.clean(uiState.activeNode!).fullCleanTitle;
+        }
+        return uiState.isAutoFastestSelected
+            ? tr('Auto')
+            : NodeDisplayCleaner.cleanRawLabel(uiState.activeDisplayNodeName);
+      }
+
+      final byTag = nodesByTag[cursor];
+      if (byTag != null) {
+        return NodeDisplayCleaner.clean(byTag).fullCleanTitle;
+      }
+      final byName = nodesByName[cursor];
+      if (byName != null) {
+        return NodeDisplayCleaner.clean(byName).fullCleanTitle;
+      }
+      return NodeDisplayCleaner.cleanRawLabel(cursor);
+    }
+
+    if (observedLeafTag != null && observedLeafTag.trim().isNotEmpty) {
+      final lowObs = observedLeafTag.trim().toLowerCase();
+      if (lowObs != 'dns-out') {
+        final resolved = formatLeafOrUnwind(observedLeafTag);
+        if (resolved.isNotEmpty) return resolved;
+      }
+    }
+
+    final sim = RuleMatchSimulator.simulate(
+      rawInput: service.canonicalProbeHost,
+      routing: uiState.data.routing,
+      activeGroup: group,
+      allNodes: allNodes,
+      activeNodeDisplayName: uiState.activeDisplayNodeName,
+      portOverride: 443,
+      network: 'tcp',
+      isAndroid: Platform.isAndroid,
+    );
+
+    return switch (sim.action) {
+      RuleActionType.direct => tr('Direct'),
+      RuleActionType.reject => tr('Block'),
+      RuleActionType.specificNode => formatLeafOrUnwind(sim.outboundLabel),
+      RuleActionType.proxy => group.isFullProfile
+          ? formatLeafOrUnwind(sim.outboundLabel)
+          : (uiState.isAutoFastestSelected
+              ? formatLeafOrUnwind(kAutoFastestOutboundTag)
+              : (uiState.activeNode != null
+                  ? NodeDisplayCleaner.clean(uiState.activeNode!).fullCleanTitle
+                  : formatLeafOrUnwind(sim.outboundLabel))),
+    };
+  }
+
   /// Schedules split-route-aware AI & streaming unlock checks via `mixedPort`.
   void scheduleUnlockCheckRefresh({
     Duration delay = const Duration(milliseconds: 1050),
@@ -1927,8 +2200,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
 
     final gen = ++_unlockProbeGen;
+    final nowTs = DateTime.now();
     state = state.copyWith(
-      clearUnlockResults: true,
+      unlockResults: {
+        for (final svc in services)
+          svc: ServiceUnlockResult(
+            service: svc,
+            status: UnlockStatus.probing,
+            nodeName: resolveConcreteNodeForUnlockService(
+              service: svc,
+              uiState: state,
+            ),
+            probedAt: nowTs,
+          ),
+      },
       isProbingUnlocks: true,
     );
 
@@ -1938,10 +2223,67 @@ class AppStateNotifier extends Notifier<AppUiState> {
           !_isAppForeground) {
         return;
       }
+
+      List<ProxyGroupStatus> freshGroups = state.proxyGroups;
+      final api = _clashApi;
+      if (api != null) {
+        try {
+          final fetched = await api
+              .getProxyGroups()
+              .timeout(const Duration(milliseconds: 1200));
+          if (fetched.isNotEmpty) {
+            freshGroups = fetched;
+            if (gen == _unlockProbeGen &&
+                state.connectionState == VpnConnectionState.connected) {
+              state = state.copyWith(proxyGroups: fetched);
+            }
+          }
+        } catch (_) {}
+      }
+
+      final observedLeafByService = <UnlockServiceId, String>{};
+      Future<void>? inflightConnSnap;
+
+      Future<void> sampleLiveSockets() {
+        final currentApi = _clashApi;
+        if (currentApi == null) return Future<void>.value();
+        if (inflightConnSnap != null) return inflightConnSnap!;
+        final fut = Future<void>(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 18));
+          final conns = await currentApi.fetchConnectionsSnapshot();
+          for (final conn in conns) {
+            if (conn.chains.isEmpty) continue;
+            final leaf = conn.chains.first.trim();
+            if (leaf.isEmpty || leaf.toLowerCase() == 'dns-out') continue;
+            for (final svc in services) {
+              if (svc.matchesProbedHost(conn.host)) {
+                observedLeafByService[svc] = leaf;
+              }
+            }
+          }
+        }).whenComplete(() {
+          inflightConnSnap = null;
+        });
+        inflightConnSnap = fut;
+        return fut;
+      }
+
       final mixedPort = state.data.settings.mixedPort;
       await ServiceUnlockProber.probeServices(
         services: services,
         proxyPort: mixedPort,
+        onSocketConnected: (_, _) => sampleLiveSockets(),
+        resolveNodeName: (svc) async {
+          if (!observedLeafByService.containsKey(svc)) {
+            await sampleLiveSockets();
+          }
+          return resolveConcreteNodeForUnlockService(
+            service: svc,
+            uiState: state,
+            observedLeafTag: observedLeafByService[svc],
+            liveProxyGroups: freshGroups,
+          );
+        },
         onEachResult: (res) {
           if (gen != _unlockProbeGen ||
               state.connectionState != VpnConnectionState.connected) {
@@ -2007,11 +2349,51 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (added.isNotEmpty) {
         final gen = _unlockProbeGen;
         final mixedPort = state.data.settings.mixedPort;
+        final nowTs = DateTime.now();
+        state = state.copyWith(
+          unlockResults: {
+            ...state.unlockResults,
+            for (final svc in added)
+              svc: ServiceUnlockResult(
+                service: svc,
+                status: UnlockStatus.probing,
+                nodeName: resolveConcreteNodeForUnlockService(
+                  service: svc,
+                  uiState: state,
+                ),
+                probedAt: nowTs,
+              ),
+          },
+        );
         for (final svc in added) {
+          String? observedLeaf;
+          Future<void> captureSingle() async {
+            final api = _clashApi;
+            if (api == null) return;
+            final conns = await api.fetchConnectionsSnapshot();
+            for (final conn in conns) {
+              if (conn.chains.isNotEmpty && svc.matchesProbedHost(conn.host)) {
+                observedLeaf = conn.chains.first.trim();
+                break;
+              }
+            }
+          }
+
           unawaited(
             ServiceUnlockProber.probeSingle(
               service: svc,
               proxyPort: mixedPort,
+              onSocketConnected: (_, _) => captureSingle(),
+              resolveNodeName: (_) async {
+                if (observedLeaf == null || observedLeaf!.isEmpty) {
+                  await captureSingle();
+                }
+                return resolveConcreteNodeForUnlockService(
+                  service: svc,
+                  uiState: state,
+                  observedLeafTag: observedLeaf,
+                );
+              },
             ).then((res) {
               if (gen != _unlockProbeGen ||
                   state.connectionState != VpnConnectionState.connected ||
@@ -2548,6 +2930,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
       } catch (_) {}
     }
+    _syncWindowsTray();
   }
 
   Future<void> updateBuiltInRulePolicy(
@@ -2879,14 +3262,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
 
     final targetGroupId = groupId ?? state.activeGroup.id;
-    final parsed = trimmed.length > 16384
-        ? await Isolate.run(
-            () => SubscriptionParser.parseContent(
-              trimmed,
-              groupId: targetGroupId,
-            ),
-          )
-        : SubscriptionParser.parseContent(trimmed, groupId: targetGroupId);
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+    final parsed = await SubscriptionParser.resolveAndParseContent(
+      trimmed,
+      groupId: targetGroupId,
+      localProxyPort: isConnected ? state.data.settings.mixedPort : null,
+      requireProxy: state.data.settings.updateSubOnlyWhenConnected,
+    );
 
     if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
       return (
@@ -3017,11 +3399,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
 
     final newGroupId = generateId('local');
-    final parsed = trimmed.length > 16384
-        ? await Isolate.run(
-            () => SubscriptionParser.parseContent(trimmed, groupId: newGroupId),
-          )
-        : SubscriptionParser.parseContent(trimmed, groupId: newGroupId);
+    final isConnected = state.connectionState == VpnConnectionState.connected;
+    final parsed = await SubscriptionParser.resolveAndParseContent(
+      trimmed,
+      groupId: newGroupId,
+      localProxyPort: isConnected ? state.data.settings.mixedPort : null,
+      requireProxy: state.data.settings.updateSubOnlyWhenConnected,
+    );
 
     if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
       return (
@@ -3202,7 +3586,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
         userAgent: userAgent,
         profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
         rawFormat: fetched.parsed.rawFormat,
-        rawContent: useFull ? fetched.parsed.rawContent : null,
+        rawContent: fetched.parsed.isFullProfileCapable
+            ? fetched.parsed.rawContent
+            : null,
         autoUpdateEnabled: autoUpdateEnabled,
         autoUpdateHours: customAutoUpdateHours ?? settings.autoUpdateIntervalHours,
         customAutoUpdateHours: customAutoUpdateHours,
@@ -3585,13 +3971,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     final latestGroup =
         state.data.groups.where((g) => g.id == group.id).firstOrNull ?? group;
-    final useFull = latestGroup.profileMode == ProfileMode.fullProfile &&
-        fetched.parsed.isFullProfileCapable;
-
+    final hasFullCap = fetched.parsed.isFullProfileCapable;
     final updatedGroup = latestGroup.copyWith(
       rawFormat: fetched.parsed.rawFormat,
-      rawContent: useFull ? fetched.parsed.rawContent : null,
-      clearRawContent: !useFull,
+      rawContent: hasFullCap ? fetched.parsed.rawContent : null,
+      clearRawContent: !hasFullCap,
       lastUpdatedAt: DateTime.now(),
       trafficInfo: fetched.trafficInfo ?? latestGroup.trafficInfo,
     );
@@ -4430,7 +4814,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
             '${candidate.protocol.name}|${candidate.server}:${candidate.port}|${candidate.name}';
         final shouldAdd = group.isFullProfile
             ? !existingNames.contains(candidate.name)
-            : (candidate.protocol == ProxyProtocol.anytls &&
+            : ((candidate.protocol == ProxyProtocol.anytls ||
+                    candidate.protocol == ProxyProtocol.wireguard) &&
                 !existingKeys.contains(key));
         if (shouldAdd) {
           addedNodes.add(candidate);
@@ -4925,6 +5310,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   Future<void> updateRouting(RoutingAndDnsConfig routing) async {
     await _persist(state.data.copyWith(routing: routing));
+    _syncWindowsTray();
     _scheduleLiveCoreReload();
   }
 
@@ -5014,13 +5400,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final previousMode = state.data.settings.takeoverMode;
     final wasConnected = state.connectionState.isActive;
 
-    // On Windows, TUN virtual NIC (Wintun) requires Administrator privileges.
-    // Prompt Windows UAC elevation relaunch immediately upon selecting TUN!
+    // On Windows, TUN virtual NIC (Wintun) requires either AXIOMTunService or Administrator privileges.
     if (Platform.isWindows &&
         mode == InboundTakeoverMode.tun &&
         WindowsDesktopBridge.isNativeAvailable) {
-      final isAdmin =
-          state.windowsIsAdmin || await WindowsDesktopBridge.isRunningAsAdmin();
+      final svc = state.windowsTunServiceRunning
+          ? (installed: true, running: true)
+          : await WindowsDesktopBridge.queryTunServiceStatus();
+      if (svc.running != state.windowsTunServiceRunning ||
+          svc.installed != state.windowsTunServiceInstalled) {
+        state = state.copyWith(
+          windowsTunServiceInstalled: svc.installed,
+          windowsTunServiceRunning: svc.running,
+        );
+      }
+      final isAdmin = svc.running ||
+          state.windowsIsAdmin ||
+          await WindowsDesktopBridge.isRunningAsAdmin();
       if (!isAdmin) {
         // Persist TUN mode immediately & flush before UAC elevation so the elevated
         // process always boots directly into TUN mode instead of stale systemProxy.
@@ -5071,6 +5467,23 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (ok) {
       state = state.copyWith(windowsAutoStart: enabled);
     }
+  }
+
+  Future<bool> setWindowsTunServiceEnabled(bool enabled) async {
+    if (!Platform.isWindows) return false;
+    final wasTunActive = state.connectionState.isActive &&
+        state.data.settings.takeoverMode == InboundTakeoverMode.tun;
+    if (!enabled && wasTunActive && !state.windowsIsAdmin) {
+      await disconnect();
+    }
+    final res = await WindowsDesktopBridge.setTunServiceEnabled(enabled);
+    state = state.copyWith(
+      windowsTunServiceInstalled: res.installed,
+      windowsTunServiceRunning: res.running,
+    );
+    _lastTrayTooltip = '';
+    _syncWindowsTray();
+    return res.ok;
   }
 
   Future<bool> relaunchWindowsAsAdmin() async {
@@ -5219,7 +5632,111 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _scheduleLiveCoreReload();
   }
 
+  WebDavConfig _currentWebDavConfig([AppSettings? overrideSettings]) {
+    final s = overrideSettings ?? state.data.settings;
+    return WebDavConfig(
+      url: s.webdavUrl,
+      username: s.webdavUsername,
+      password: s.webdavPassword,
+      remotePath: s.webdavRemotePath,
+    );
+  }
+
+  int? get _activeLocalProxyPort =>
+      state.connectionState == VpnConnectionState.connected
+          ? state.data.settings.mixedPort
+          : null;
+
+  Future<void> testWebDavConnection(WebDavConfig config) async {
+    await WebDavSyncService.testConnection(
+      config: config,
+      localProxyPort: _activeLocalProxyPort,
+    );
+  }
+
+  Future<void> uploadBackupToWebDav({bool silent = false}) async {
+    final cfg = _currentWebDavConfig();
+    if (!cfg.isConfigured) {
+      throw StateError(tr('Configure WebDAV server first'));
+    }
+    if (!silent) {
+      state = state.copyWith(isSyncingWebDav: true);
+    }
+    try {
+      final content = exportBackupJson();
+      await WebDavSyncService.uploadBackupJson(
+        config: cfg,
+        jsonContent: content,
+        localProxyPort: _activeLocalProxyPort,
+      );
+      final now = DateTime.now();
+      await _persist(
+        state.data.copyWith(
+          settings: state.data.settings.copyWith(webdavLastSyncAt: now),
+        ),
+        immediate: !silent,
+        skipWebDavAutoSync: true,
+      );
+    } finally {
+      if (!silent) {
+        state = state.copyWith(isSyncingWebDav: false);
+      }
+    }
+  }
+
+  Future<void> restoreBackupFromWebDav() async {
+    final repo = _repository;
+    if (repo == null) return;
+    final cfg = _currentWebDavConfig();
+    if (!cfg.isConfigured) {
+      throw StateError(tr('Configure WebDAV server first'));
+    }
+    state = state.copyWith(isSyncingWebDav: true);
+    try {
+      final rawJson = await WebDavSyncService.downloadBackupJson(
+        config: cfg,
+        localProxyPort: _activeLocalProxyPort,
+      );
+      final parsed = repo.parseBackupJson(rawJson);
+      final local = state.data.settings;
+      // Preserve machine-local ports/takeover/hotkeys & local WebDAV credentials across devices
+      final mergedSettings = parsed.settings.copyWith(
+        takeoverMode: local.takeoverMode,
+        mixedPort: local.mixedPort,
+        clashApiPort: local.clashApiPort,
+        floatingNavBar: local.floatingNavBar,
+        closeToTray: local.closeToTray,
+        hotkeyEnabled: local.hotkeyEnabled,
+        hotkeyModifiers: local.hotkeyModifiers,
+        hotkeyVk: local.hotkeyVk,
+        hotkeyLabel: local.hotkeyLabel,
+        webdavUrl: local.webdavUrl,
+        webdavUsername: local.webdavUsername,
+        webdavPassword: local.webdavPassword,
+        webdavRemotePath: local.webdavRemotePath,
+        webdavAutoSync: local.webdavAutoSync,
+        webdavLastSyncAt: DateTime.now(),
+      );
+      final merged = parsed.copyWith(settings: mergedSettings);
+      AppI18n.setLanguage(mergedSettings.language);
+      _lastTrayTooltip = '';
+      _lastTrayStatus = '';
+      await _persist(merged, immediate: true, skipWebDavAutoSync: true);
+      if (Platform.isWindows) {
+        await _syncWindowsAcrylic(mergedSettings);
+      }
+      _syncWindowsTray();
+      if (Platform.isAndroid) {
+        unawaited(SingBoxCoreAdapter.syncAndroidNativeLabels());
+      }
+      _scheduleLiveCoreReload();
+    } finally {
+      state = state.copyWith(isSyncingWebDav: false);
+    }
+  }
+
   void _cleanup() {
+    _webdavAutoSyncTimer?.cancel();
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
     _autoUpdateTimer?.cancel();

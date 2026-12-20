@@ -7,6 +7,7 @@ import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
 import '../l10n/app_i18n.dart';
 import '../utils/formatters.dart';
+import 'clash_provider_resolver.dart';
 import 'clash_yaml_parser.dart';
 import 'singbox_json_parser.dart';
 import 'uri_parser.dart';
@@ -69,9 +70,9 @@ class SubscriptionParser {
       }
     }
 
-    // 2. Try Clash / Mihomo YAML (handles `proxies:`, `proxy-groups:`, legacy `Proxy:` & spaces before `:`)
+    // 2. Try Clash / Mihomo YAML (handles `proxies:`, `proxy-groups:`, `proxy-providers:`, quoted flow keys & legacy `Proxy:`)
     if (RegExp(
-      r'(?:^|\n)\s*(?:proxies|proxy-groups|proxy)\s*:',
+      r'(?:^|\n)\s*"?(?:proxies|proxy-groups|proxy-providers|proxy)"?\s*:',
       caseSensitive: false,
     ).hasMatch(content)) {
       try {
@@ -120,6 +121,28 @@ class SubscriptionParser {
       rawFormat: RawProfileFormat.none,
       isFullProfileCapable: false,
     );
+  }
+
+  /// Resolves external Clash `proxy-providers` / `rule-providers` if present, then parses content.
+  static Future<ParsedImportResult> resolveAndParseContent(
+    String rawText, {
+    String groupId = 'default',
+    String userAgent = 'clash.meta/v1.18.0',
+    int? localProxyPort,
+    bool requireProxy = false,
+  }) async {
+    var effectiveText = rawText.replaceFirst('\uFEFF', '').trim();
+    if (ClashProviderResolver.hasExternalProviders(effectiveText)) {
+      effectiveText = await ClashProviderResolver.resolveYamlProviders(
+        effectiveText,
+        userAgent: userAgent,
+        localProxyPort: localProxyPort,
+        requireProxy: requireProxy,
+      );
+    }
+    return effectiveText.length > 16384
+        ? Isolate.run(() => parseContent(effectiveText, groupId: groupId))
+        : parseContent(effectiveText, groupId: groupId);
   }
 
   static List<ProxyNode> _parseUriLines(String text, String groupId) {
@@ -182,15 +205,20 @@ class SubscriptionParser {
       final userInfoHeader = res.headers.value('subscription-userinfo');
       final trafficInfo = SubscriptionTrafficInfo.parseHeader(userInfoHeader);
       final suggestedName = _extractSuggestedName(res.headers);
-      final parsed = rawBytes.length > 16384
-          ? await Isolate.run(() {
-              final text = utf8.decode(rawBytes, allowMalformed: true);
-              return parseContent(text, groupId: groupId);
-            })
-          : parseContent(
-              utf8.decode(rawBytes, allowMalformed: true),
-              groupId: groupId,
-            );
+      var decodedText = utf8.decode(rawBytes, allowMalformed: true);
+      if (ClashProviderResolver.hasExternalProviders(decodedText)) {
+        decodedText = await ClashProviderResolver.resolveYamlProviders(
+          decodedText,
+          userAgent: userAgent,
+          localProxyPort: localProxyPort,
+          requireProxy: requireProxy,
+        );
+      }
+      final parsed = decodedText.length > 16384
+          ? await Isolate.run(
+              () => parseContent(decodedText, groupId: groupId),
+            )
+          : parseContent(decodedText, groupId: groupId);
 
       if (parsed.nodes.isEmpty && !parsed.isFullProfileCapable) {
         throw FormatException(

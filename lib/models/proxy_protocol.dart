@@ -8,6 +8,7 @@ enum ProxyProtocol {
   hysteria2,
   tuic,
   anytls,
+  wireguard,
   socks,
   http;
 
@@ -19,6 +20,7 @@ enum ProxyProtocol {
         ProxyProtocol.hysteria2 => 'Hysteria2',
         ProxyProtocol.tuic => 'TUIC',
         ProxyProtocol.anytls => 'AnyTLS',
+        ProxyProtocol.wireguard => 'WireGuard',
         ProxyProtocol.socks => 'SOCKS5',
         ProxyProtocol.http => 'HTTP',
       };
@@ -31,6 +33,7 @@ enum ProxyProtocol {
         ProxyProtocol.hysteria2 => 'hysteria2',
         ProxyProtocol.tuic => 'tuic',
         ProxyProtocol.anytls => 'anytls',
+        ProxyProtocol.wireguard => 'wireguard',
         ProxyProtocol.socks => 'socks',
         ProxyProtocol.http => 'http',
       };
@@ -43,6 +46,7 @@ enum ProxyProtocol {
         ProxyProtocol.hysteria2 => 443,
         ProxyProtocol.tuic => 443,
         ProxyProtocol.anytls => 443,
+        ProxyProtocol.wireguard => 51820,
         ProxyProtocol.socks => 1080,
         ProxyProtocol.http => 8080,
       };
@@ -55,6 +59,7 @@ enum ProxyProtocol {
         ProxyProtocol.hysteria2 => const Color(0xFFE65100),
         ProxyProtocol.tuic => const Color(0xFFC2185B),
         ProxyProtocol.anytls => const Color(0xFF0097A7),
+        ProxyProtocol.wireguard => const Color(0xFFC62828),
         ProxyProtocol.socks => const Color(0xFF546E7A),
         ProxyProtocol.http => const Color(0xFF6D4C41),
       };
@@ -69,6 +74,7 @@ enum ProxyProtocol {
       'hy2' || 'hysteria2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
       'anytls' || 'any_tls' => ProxyProtocol.anytls,
+      'wg' || 'wireguard' => ProxyProtocol.wireguard,
       'socks' || 'socks5' => ProxyProtocol.socks,
       'http' || 'https' => ProxyProtocol.http,
       _ => ProxyProtocol.vless,

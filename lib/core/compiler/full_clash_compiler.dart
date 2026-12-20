@@ -4,6 +4,7 @@ import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../l10n/app_i18n.dart';
+import '../parser/clash_provider_resolver.dart';
 import '../parser/clash_yaml_parser.dart';
 import 'singbox_config_compiler.dart';
 
@@ -39,12 +40,19 @@ class FullClashProfileCompiler {
     final validOutboundTags = <String>{'DIRECT', 'REJECT'};
     final emittedNodeTags = <String>{};
     final nodeOutbounds = <Map<String, dynamic>>[];
+    final nodeEndpoints = <Map<String, dynamic>>[];
 
     for (final node in nodes) {
       if (node.name.isEmpty || emittedNodeTags.contains(node.name)) continue;
-      final out = SingBoxConfigCompiler.compileNodeOutbound(node, byId);
-      out['tag'] = node.name;
-      nodeOutbounds.add(out);
+      if (SingBoxConfigCompiler.isEndpointNode(node)) {
+        final ep = SingBoxConfigCompiler.compileWireGuardEndpoint(node, byId);
+        ep['tag'] = node.name;
+        nodeEndpoints.add(ep);
+      } else {
+        final out = SingBoxConfigCompiler.compileNodeOutbound(node, byId);
+        out['tag'] = node.name;
+        nodeOutbounds.add(out);
+      }
       emittedNodeTags.add(node.name);
       validOutboundTags.add(node.name);
     }
@@ -89,14 +97,21 @@ class FullClashProfileCompiler {
             emittedNodeTags.contains(desiredTag) ? node.tag : desiredTag;
         if (emittedNodeTags.contains(outTag)) return outTag;
 
-        final out = SingBoxConfigCompiler.compileNodeOutbound(node, lookupById);
+        final isEp = SingBoxConfigCompiler.isEndpointNode(node);
+        final out = isEp
+            ? SingBoxConfigCompiler.compileWireGuardEndpoint(node, lookupById)
+            : SingBoxConfigCompiler.compileNodeOutbound(node, lookupById);
         out['tag'] = outTag;
         if (resolvedRelayTag != null && resolvedRelayTag.isNotEmpty) {
           out['detour'] = resolvedRelayTag;
         } else {
           out.remove('detour');
         }
-        nodeOutbounds.add(out);
+        if (isEp) {
+          nodeEndpoints.add(out);
+        } else {
+          nodeOutbounds.add(out);
+        }
         emittedNodeTags.add(outTag);
         validOutboundTags.add(outTag);
         emittedExternalById[node.id] = outTag;
@@ -130,19 +145,43 @@ class FullClashProfileCompiler {
         if (g is! YamlMap) continue;
         final name = g['name']?.toString().trim() ?? '';
         final type = g['type']?.toString().toLowerCase().trim() ?? 'select';
+        if (name.isEmpty) continue;
         final rawProxies = g['proxies'];
-        if (name.isEmpty || rawProxies is! YamlList) continue;
+        final includeAll = g['include-all'] == true ||
+            g['include-all-proxies'] == true ||
+            g['include_all'] == true;
+        final filterStr = g['filter']?.toString().trim() ?? '';
+        final excludeStr =
+            (g['exclude-filter'] ?? g['exclude_filter'])?.toString().trim() ??
+                '';
+        if (rawProxies is! YamlList && !includeAll) continue;
 
         final members = <String>[];
-        for (final p in rawProxies) {
-          final memberName = p.toString().trim();
-          if (memberName == 'DIRECT') {
-            members.add('direct');
-          } else if (memberName == 'REJECT') {
-            continue;
-          } else if (validOutboundTags.contains(memberName) &&
-              memberName != name) {
-            members.add(memberName);
+        if (rawProxies is YamlList) {
+          for (final p in rawProxies) {
+            final memberName = p.toString().trim();
+            if (memberName == 'DIRECT') {
+              if (!members.contains('direct')) members.add('direct');
+            } else if (memberName == 'REJECT') {
+              continue;
+            } else if (validOutboundTags.contains(memberName) &&
+                memberName != name &&
+                !members.contains(memberName)) {
+              members.add(memberName);
+            }
+          }
+        }
+        if (includeAll) {
+          for (final nodeTag in emittedNodeTags) {
+            if (nodeTag != name &&
+                !members.contains(nodeTag) &&
+                ClashProviderResolver.matchesGroupFilter(
+                  nodeTag,
+                  filter: filterStr,
+                  excludeFilter: excludeStr,
+                )) {
+              members.add(nodeTag);
+            }
           }
         }
         if (type != 'url-test' &&
@@ -292,6 +331,7 @@ class FullClashProfileCompiler {
     final preProfileRuleCount = routeRules.length;
 
     // Parse native Clash YAML `rule-providers` that already expose direct `.srs` binary URLs
+    // and pre-resolved inline `x-axiom-rule-providers` match maps from ClashProviderResolver.
     final clashSrsProviderUrls = <String, String>{};
     final rawProviders = doc['rule-providers'];
     if (rawProviders is YamlMap) {
@@ -303,6 +343,26 @@ class FullClashProfileCompiler {
           if ((url.startsWith('http://') || url.startsWith('https://')) &&
               url.toLowerCase().endsWith('.srs')) {
             clashSrsProviderUrls[name] = url;
+          }
+        }
+      }
+    }
+    final resolvedInlineRuleProviders =
+        <String, List<Map<String, dynamic>>>{};
+    final rawInlineProviders = doc['x-axiom-rule-providers'];
+    if (rawInlineProviders is YamlMap) {
+      for (final entry in rawInlineProviders.entries) {
+        final key = entry.key.toString().trim().toLowerCase();
+        final val = entry.value;
+        if (val is YamlList) {
+          final rulesList = <Map<String, dynamic>>[];
+          for (final item in val) {
+            if (item is YamlMap) {
+              rulesList.add(_yamlToPlainMap(item));
+            }
+          }
+          if (rulesList.isNotEmpty) {
+            resolvedInlineRuleProviders[key] = rulesList;
           }
         }
       }
@@ -491,7 +551,19 @@ class FullClashProfileCompiler {
               );
               continue;
             }
-            // Prefer exact native remote `.srs` URL if declared in Clash YAML `rule-providers`
+            // 1. Prefer pre-resolved external `rule-providers` payload maps (YAML/text)
+            final inlineRules = resolvedInlineRuleProviders[low];
+            if (inlineRules != null && inlineRules.isNotEmpty) {
+              for (final matchMap in inlineRules) {
+                addResolvedRule(
+                  matchMap,
+                  isReject: isReject,
+                  resolvedOut: resolvedOut,
+                );
+              }
+              continue;
+            }
+            // 2. Prefer exact native remote `.srs` URL if declared in Clash YAML `rule-providers`
             final directSrsUrl = clashSrsProviderUrls[low];
             if (directSrsUrl != null) {
               final tag =
@@ -622,11 +694,15 @@ class FullClashProfileCompiler {
     final useAndroidLocalDirect = isAndroid &&
         !directEndpoint.startsWith('https://') &&
         !directEndpoint.startsWith('tls://');
+    final hostsDns = routing.applyCustomRulesToFullProfile
+        ? SingBoxConfigCompiler.buildCustomHostsDns(routing.customHosts)
+        : null;
 
     final config = <String, dynamic>{
       'log': {'level': settings.logLevel, 'timestamp': true},
       'dns': {
         'servers': [
+          if (hostsDns != null) hostsDns.server,
           if (useAndroidLocalDirect)
             {'tag': 'dns_direct', 'type': 'local'}
           else
@@ -650,6 +726,7 @@ class FullClashProfileCompiler {
             },
         ],
         'rules': [
+          if (hostsDns != null) hostsDns.rule,
           if (probePort > 0)
             {
               'inbound': [SingBoxConfigCompiler.kProbeInboundTag],
@@ -685,6 +762,7 @@ class FullClashProfileCompiler {
         'final': 'dns_remote',
         'strategy': routing.ipv6Enabled ? 'prefer_ipv4' : 'ipv4_only',
       },
+      if (nodeEndpoints.isNotEmpty) 'endpoints': nodeEndpoints,
       'inbounds': inbounds,
       'outbounds': outbounds,
       'route': {
@@ -973,5 +1051,22 @@ class FullClashProfileCompiler {
     if (trimmed.toUpperCase() == 'DIRECT') return 'direct';
     if (validTags.contains(trimmed)) return trimmed;
     return fallback;
+  }
+
+  static Map<String, dynamic> _yamlToPlainMap(YamlMap map) {
+    final out = <String, dynamic>{};
+    for (final entry in map.entries) {
+      final v = entry.value;
+      if (v is YamlMap) {
+        out[entry.key.toString()] = _yamlToPlainMap(v);
+      } else if (v is YamlList) {
+        out[entry.key.toString()] = [
+          for (final e in v) e is YamlMap ? _yamlToPlainMap(e) : e,
+        ];
+      } else {
+        out[entry.key.toString()] = v;
+      }
+    }
+    return out;
   }
 }

@@ -6,6 +6,7 @@
 
 #include "desktop_bridge.h"
 #include "flutter_window.h"
+#include "tun_service.h"
 #include "utils.h"
 
 namespace {
@@ -33,6 +34,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   bool auto_connect_requested = false;
   std::string initial_deep_link;
   for (const auto& arg : command_line_arguments) {
+    if (arg == "--tun-service") {
+      return AxiomTunService::RunServiceMain();
+    }
+    if (arg == "--install-service") {
+      return AxiomTunService::InstallAndStartService() ? EXIT_SUCCESS
+                                                       : EXIT_FAILURE;
+    }
+    if (arg == "--uninstall-service") {
+      return AxiomTunService::UninstallService() ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (arg == "--cleanup-proxy") {
       DesktopBridge::CleanupResidualSystemProxyOnStartup();
       return EXIT_SUCCESS;

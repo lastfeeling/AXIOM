@@ -585,6 +585,26 @@ class NodeDisplayCleaner {
     );
   }
 
+  /// Cleans an arbitrary raw outbound/proxy name (such as Full Clash Profile
+  /// leaf proxies) by stripping Unicode emojis, pipe suffixes, and bracket tags.
+  static String cleanRawLabel(String rawName) {
+    final raw = rawName.trim();
+    if (raw.isEmpty) return '';
+    final noEmoji = raw.replaceAll(_emojiStripRegex, '').trim();
+    final segments = noEmoji
+        .split(RegExp(r'\s*\|\s*'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    var primary = segments.isNotEmpty ? segments.first : noEmoji;
+    primary = primary
+        .replaceAll(RegExp(r'\s*[\[(][^\])]{1,10}[\])]'), '')
+        .replaceAll(RegExp(r'[\[\]]+'), ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    return primary.isNotEmpty ? primary : (noEmoji.isNotEmpty ? noEmoji : raw);
+  }
+
   static String? _extractUnicodeFlagCountryCode(String text) {
     final runes = text.runes.toList();
     for (var i = 0; i + 1 < runes.length; i++) {

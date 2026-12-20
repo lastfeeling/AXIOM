@@ -11,6 +11,7 @@
 #include <wtsapi32.h>
 
 #include "resource.h"
+#include "tun_service.h"
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -44,6 +45,12 @@ constexpr UINT kCmdTrayModeSystemProxy = 40003;
 constexpr UINT kCmdTrayModeTun = 40004;
 constexpr UINT kCmdTrayModeProxyOnly = 40005;
 constexpr UINT kCmdTrayExit = 40006;
+constexpr UINT kCmdTrayRoutingRule = 40010;
+constexpr UINT kCmdTrayRoutingSelective = 40011;
+constexpr UINT kCmdTrayRoutingGlobal = 40012;
+constexpr UINT kCmdTrayRoutingDirect = 40013;
+constexpr UINT kCmdTrayDynamicBase = 41000;
+constexpr UINT kCmdTrayDynamicLimit = 41950;
 
 // GUID_CONSOLE_DISPLAY_STATE: {6FE69556-704A-47A0-8F24-C28D936FDA47}
 const GUID kGuidConsoleDisplayState = {
@@ -209,6 +216,8 @@ struct PipeReaderContext {
   HANDLE read_pipe;
   HWND target_hwnd;
   bool forward_logs;
+  bool notify_exit_on_eof;
+  DWORD service_pid;
 };
 
 struct ProcessWaitContext {
@@ -254,6 +263,11 @@ DWORD WINAPI PipeReaderThreadProc(LPVOID param) {
     }
   }
   CloseHandle(ctx->read_pipe);
+  if (ctx->notify_exit_on_eof && ctx->service_pid != 0 &&
+      ctx->target_hwnd != nullptr && IsWindow(ctx->target_hwnd)) {
+    PostMessageW(ctx->target_hwnd, DesktopBridge::kWmCoreProcessExited,
+                 static_cast<WPARAM>(ctx->service_pid), static_cast<LPARAM>(0));
+  }
   delete ctx;
   return 0;
 }
@@ -470,6 +484,10 @@ void DesktopBridge::RegisterMethodChannel() {
                 : nullptr;
 
         if (method == "getInitialDesktopState") {
+          bool svc_installed = false;
+          bool svc_running = false;
+          AxiomTunService::QueryStatus(&svc_installed, &svc_running);
+          tun_service_running_ = svc_running;
           flutter::EncodableMap res;
           res[flutter::EncodableValue("isAdmin")] =
               flutter::EncodableValue(IsRunningAsAdminNative());
@@ -479,9 +497,81 @@ void DesktopBridge::RegisterMethodChannel() {
               flutter::EncodableValue(auto_connect_requested_);
           res[flutter::EncodableValue("initialDeepLink")] =
               flutter::EncodableValue(initial_deep_link_);
+          res[flutter::EncodableValue("tunServiceInstalled")] =
+              flutter::EncodableValue(svc_installed);
+          res[flutter::EncodableValue("tunServiceRunning")] =
+              flutter::EncodableValue(svc_running);
           auto_connect_requested_ = false;
           initial_deep_link_.clear();
           result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "queryTunServiceStatus") {
+          bool svc_installed = false;
+          bool svc_running = false;
+          AxiomTunService::QueryStatus(&svc_installed, &svc_running);
+          tun_service_running_ = svc_running;
+          flutter::EncodableMap res;
+          res[flutter::EncodableValue("installed")] =
+              flutter::EncodableValue(svc_installed);
+          res[flutter::EncodableValue("running")] =
+              flutter::EncodableValue(svc_running);
+          result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "setTunServiceEnabled") {
+          bool enable = false;
+          if (args != nullptr) {
+            if (const auto* e = GetBoolArg(*args, "enabled")) enable = *e;
+          }
+          const bool ok = AxiomTunService::SetServiceEnabledInteractive(enable);
+          bool svc_installed = false;
+          bool svc_running = false;
+          AxiomTunService::QueryStatus(&svc_installed, &svc_running);
+          tun_service_running_ = svc_running;
+          flutter::EncodableMap res;
+          res[flutter::EncodableValue("ok")] = flutter::EncodableValue(ok);
+          res[flutter::EncodableValue("installed")] =
+              flutter::EncodableValue(svc_installed);
+          res[flutter::EncodableValue("running")] =
+              flutter::EncodableValue(svc_running);
+          result->Success(flutter::EncodableValue(res));
+          return;
+        }
+
+        if (method == "listUwpLoopbackApps") {
+          const std::vector<UwpAppEntry> apps =
+              AxiomTunService::ListUwpLoopbackApps();
+          flutter::EncodableList list;
+          list.reserve(apps.size());
+          for (const auto& app : apps) {
+            flutter::EncodableMap item;
+            item[flutter::EncodableValue("sid")] =
+                flutter::EncodableValue(app.sid);
+            item[flutter::EncodableValue("displayName")] =
+                flutter::EncodableValue(app.display_name);
+            item[flutter::EncodableValue("packageFamily")] =
+                flutter::EncodableValue(app.package_family);
+            item[flutter::EncodableValue("exempt")] =
+                flutter::EncodableValue(app.exempt);
+            list.push_back(flutter::EncodableValue(std::move(item)));
+          }
+          result->Success(flutter::EncodableValue(list));
+          return;
+        }
+
+        if (method == "setUwpLoopbackExempt") {
+          std::string sid;
+          bool exempt = true;
+          if (args != nullptr) {
+            if (const auto* s = GetStringArg(*args, "sid")) sid = *s;
+            if (const auto* e = GetBoolArg(*args, "exempt")) exempt = *e;
+          }
+          const bool ok =
+              AxiomTunService::SetUwpLoopbackExempt(WideFromUtf8(sid), exempt);
+          result->Success(flutter::EncodableValue(ok));
           return;
         }
 
@@ -593,6 +683,15 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* m = GetStringArg(*args, "mode")) {
               current_mode_ = *m;
             }
+            if (const auto* rp = GetStringArg(*args, "routingPreset")) {
+              routing_preset_ = *rp;
+            }
+            if (const auto* fp = GetBoolArg(*args, "isFullProfile")) {
+              is_full_profile_ = *fp;
+            }
+            if (const auto* tsr = GetBoolArg(*args, "tunServiceRunning")) {
+              tun_service_running_ = *tsr;
+            }
             if (const auto* p = GetIntArg(*args, "mixedPort")) {
               if (*p > 0 && *p <= 65535) {
                 mixed_port_ = *p;
@@ -637,8 +736,80 @@ void DesktopBridge::RegisterMethodChannel() {
             if (const auto* v = GetStringArg(*args, "labelModeProxyOnly")) {
               label_mode_proxy_only_ = WideFromUtf8(*v);
             }
+            if (const auto* v = GetStringArg(*args, "labelMenuNodes")) {
+              label_menu_nodes_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelMenuRouting")) {
+              label_menu_routing_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelMenuInbound")) {
+              label_menu_inbound_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelRoutingRule")) {
+              label_routing_rule_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelRoutingSelective")) {
+              label_routing_selective_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelRoutingGlobal")) {
+              label_routing_global_ = WideFromUtf8(*v);
+            }
+            if (const auto* v = GetStringArg(*args, "labelRoutingDirect")) {
+              label_routing_direct_ = WideFromUtf8(*v);
+            }
             if (const auto* v = GetStringArg(*args, "labelQuit")) {
               label_quit_ = WideFromUtf8(*v);
+            }
+            auto groups_it = args->find(flutter::EncodableValue("trayGroups"));
+            if (groups_it != args->end()) {
+              if (const auto* raw_groups =
+                      std::get_if<flutter::EncodableList>(&groups_it->second)) {
+                tray_groups_.clear();
+                for (const auto& g_val : *raw_groups) {
+                  const auto* g_map = std::get_if<flutter::EncodableMap>(&g_val);
+                  if (g_map == nullptr) continue;
+                  TrayMenuGroupSpec group_spec;
+                  if (const auto* gt = GetStringArg(*g_map, "title")) {
+                    group_spec.title = WideFromUtf8(*gt);
+                  }
+                  auto items_it =
+                      g_map->find(flutter::EncodableValue("items"));
+                  if (items_it != g_map->end()) {
+                    if (const auto* raw_items =
+                            std::get_if<flutter::EncodableList>(
+                                &items_it->second)) {
+                      for (const auto& i_val : *raw_items) {
+                        const auto* i_map =
+                            std::get_if<flutter::EncodableMap>(&i_val);
+                        if (i_map == nullptr) continue;
+                        TrayMenuItemSpec item_spec;
+                        if (const auto* sep =
+                                GetBoolArg(*i_map, "separator")) {
+                          item_spec.is_separator = *sep;
+                        }
+                        if (!item_spec.is_separator) {
+                          if (const auto* lbl = GetStringArg(*i_map, "label")) {
+                            item_spec.label = WideFromUtf8(*lbl);
+                          }
+                          if (const auto* pl =
+                                  GetStringArg(*i_map, "payload")) {
+                            item_spec.payload = *pl;
+                          }
+                          if (const auto* chk =
+                                  GetBoolArg(*i_map, "checked")) {
+                            item_spec.checked = *chk;
+                          }
+                          if (item_spec.label.empty()) continue;
+                        }
+                        group_spec.items.push_back(std::move(item_spec));
+                      }
+                    }
+                  }
+                  if (!group_spec.items.empty()) {
+                    tray_groups_.push_back(std::move(group_spec));
+                  }
+                }
+              }
             }
             if (const auto* t = GetStringArg(*args, "tooltip")) {
               UpdateTrayTooltip(WideFromUtf8(*t));
@@ -657,6 +828,8 @@ void DesktopBridge::RegisterMethodChannel() {
           const auto* exe = GetStringArg(*args, "exePath");
           const auto* cmd_args = GetStringArg(*args, "args");
           const auto* work_dir = GetStringArg(*args, "workingDir");
+          const auto* cfg_path = GetStringArg(*args, "configPath");
+          const auto* use_svc = GetBoolArg(*args, "useTunService");
           const auto* ephem = GetBoolArg(*args, "ephemeral");
           if (exe == nullptr || cmd_args == nullptr) {
             result->Error("INVALID_ARGS", "Missing exePath or args");
@@ -666,6 +839,8 @@ void DesktopBridge::RegisterMethodChannel() {
           bool ok = StartHiddenProcess(
               WideFromUtf8(*exe), WideFromUtf8(*cmd_args),
               work_dir ? WideFromUtf8(*work_dir) : L"",
+              cfg_path ? WideFromUtf8(*cfg_path) : L"",
+              use_svc != nullptr && *use_svc,
               ephem != nullptr && *ephem, &err);
           flutter::EncodableMap res;
           res[flutter::EncodableValue("ok")] = flutter::EncodableValue(ok);
@@ -977,7 +1152,7 @@ void DesktopBridge::ShowTrayContextMenu() {
   HMENU menu = CreatePopupMenu();
   if (menu == nullptr) return;
 
-  const bool is_admin = IsRunningAsAdminNative();
+  const bool is_admin = IsRunningAsAdminNative() || tun_service_running_;
   const std::wstring port_str = std::to_wstring(mixed_port_);
   std::wstring status_text;
   switch (visual_state_) {
@@ -1006,18 +1181,94 @@ void DesktopBridge::ShowTrayContextMenu() {
   }
   AppendMenuW(menu, MF_STRING, kCmdTrayToggleConnect, toggle_label.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(
-      menu,
-      MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeSystemProxy, label_mode_system_proxy_.c_str());
-  AppendMenuW(
-      menu, MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeTun,
-      is_admin ? label_mode_tun_.c_str() : label_mode_tun_admin_.c_str());
-  AppendMenuW(
-      menu,
-      MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
-      kCmdTrayModeProxyOnly, label_mode_proxy_only_.c_str());
+
+  // 1. Cascading Node / Policy Group Selection Submenu
+  active_menu_payloads_.clear();
+  if (!tray_groups_.empty()) {
+    auto populate_submenu = [this](HMENU sub,
+                                   const std::vector<TrayMenuItemSpec>& items) {
+      for (const auto& item : items) {
+        if (item.is_separator) {
+          AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+          continue;
+        }
+        const UINT cmd_id =
+            kCmdTrayDynamicBase +
+            static_cast<UINT>(active_menu_payloads_.size());
+        if (cmd_id >= kCmdTrayDynamicLimit) break;
+        active_menu_payloads_.push_back(item.payload);
+        AppendMenuW(sub,
+                    MF_STRING | (item.checked ? MF_CHECKED : MF_UNCHECKED),
+                    cmd_id, item.label.c_str());
+      }
+    };
+
+    HMENU nodes_menu = CreatePopupMenu();
+    if (nodes_menu != nullptr) {
+      if (tray_groups_.size() == 1 && tray_groups_[0].title.empty()) {
+        populate_submenu(nodes_menu, tray_groups_[0].items);
+      } else {
+        for (const auto& grp : tray_groups_) {
+          HMENU grp_sub = CreatePopupMenu();
+          if (grp_sub == nullptr) continue;
+          populate_submenu(grp_sub, grp.items);
+          const std::wstring& title =
+              grp.title.empty() ? label_menu_nodes_ : grp.title;
+          AppendMenuW(nodes_menu, MF_POPUP,
+                      reinterpret_cast<UINT_PTR>(grp_sub), title.c_str());
+        }
+      }
+      AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(nodes_menu),
+                  label_menu_nodes_.c_str());
+    }
+  }
+
+  // 2. Cascading Routing Mode Submenu (in Node List Mode)
+  if (!is_full_profile_) {
+    HMENU routing_menu = CreatePopupMenu();
+    if (routing_menu != nullptr) {
+      AppendMenuW(routing_menu,
+                  MF_STRING | (routing_preset_ == "bypassLanAndCn"
+                                   ? MF_CHECKED
+                                   : MF_UNCHECKED),
+                  kCmdTrayRoutingRule, label_routing_rule_.c_str());
+      AppendMenuW(routing_menu,
+                  MF_STRING | (routing_preset_ == "gfwOnly" ? MF_CHECKED
+                                                            : MF_UNCHECKED),
+                  kCmdTrayRoutingSelective, label_routing_selective_.c_str());
+      AppendMenuW(routing_menu,
+                  MF_STRING | (routing_preset_ == "globalProxy" ? MF_CHECKED
+                                                                : MF_UNCHECKED),
+                  kCmdTrayRoutingGlobal, label_routing_global_.c_str());
+      AppendMenuW(routing_menu,
+                  MF_STRING | (routing_preset_ == "directAll" ? MF_CHECKED
+                                                              : MF_UNCHECKED),
+                  kCmdTrayRoutingDirect, label_routing_direct_.c_str());
+      AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(routing_menu),
+                  label_menu_routing_.c_str());
+    }
+  }
+
+  // 3. Cascading Inbound Takeover Mode Submenu
+  HMENU inbound_menu = CreatePopupMenu();
+  if (inbound_menu != nullptr) {
+    AppendMenuW(
+        inbound_menu,
+        MF_STRING | (current_mode_ == "systemProxy" ? MF_CHECKED : MF_UNCHECKED),
+        kCmdTrayModeSystemProxy, label_mode_system_proxy_.c_str());
+    AppendMenuW(
+        inbound_menu,
+        MF_STRING | (current_mode_ == "tun" ? MF_CHECKED : MF_UNCHECKED),
+        kCmdTrayModeTun,
+        is_admin ? label_mode_tun_.c_str() : label_mode_tun_admin_.c_str());
+    AppendMenuW(
+        inbound_menu,
+        MF_STRING | (current_mode_ == "proxyOnly" ? MF_CHECKED : MF_UNCHECKED),
+        kCmdTrayModeProxyOnly, label_mode_proxy_only_.c_str());
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(inbound_menu),
+                label_menu_inbound_.c_str());
+  }
+
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kCmdTrayExit, label_quit_.c_str());
 
@@ -1230,6 +1481,34 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
         *out_result = 0;
         return true;
       }
+      if (cmd == kCmdTrayRoutingRule) {
+        NotifyDartEvent("setRoutingPreset", "bypassLanAndCn");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayRoutingSelective) {
+        NotifyDartEvent("setRoutingPreset", "gfwOnly");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayRoutingGlobal) {
+        NotifyDartEvent("setRoutingPreset", "globalProxy");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd == kCmdTrayRoutingDirect) {
+        NotifyDartEvent("setRoutingPreset", "directAll");
+        *out_result = 0;
+        return true;
+      }
+      if (cmd >= kCmdTrayDynamicBase &&
+          cmd < kCmdTrayDynamicBase +
+                    static_cast<UINT>(active_menu_payloads_.size())) {
+        const size_t idx = static_cast<size_t>(cmd - kCmdTrayDynamicBase);
+        NotifyDartEvent("selectTrayItem", active_menu_payloads_[idx]);
+        *out_result = 0;
+        return true;
+      }
       if (cmd == kCmdTrayExit) {
         NotifyDartEvent("requestExit", "");
         *out_result = 0;
@@ -1275,6 +1554,8 @@ bool DesktopBridge::HandleWindowMessage(HWND hwnd,
             CloseHandle(main_core_.job_handle);
             main_core_.job_handle = nullptr;
           }
+          main_core_.stdout_read = nullptr;
+          main_core_.via_service = false;
           main_core_.pid = 0;
           was_active_main = true;
         }
@@ -1781,9 +2062,45 @@ bool DesktopBridge::SetAutoStartEnabledNative(bool enabled) {
 bool DesktopBridge::StartHiddenProcess(const std::wstring& exe_path,
                                        const std::wstring& args,
                                        const std::wstring& work_dir,
+                                       const std::wstring& config_path,
+                                       bool use_tun_service,
                                        bool is_ephemeral,
                                        std::string* out_error) {
   StopHiddenProcess(is_ephemeral);
+
+  // Delegate to UAC-free AXIOMTunService over local named pipe when requested & active
+  if (!is_ephemeral && use_tun_service && !config_path.empty() &&
+      AxiomTunService::IsServiceRunning()) {
+    HANDLE svc_pipe = nullptr;
+    DWORD svc_pid = 0;
+    if (AxiomTunService::StartCoreViaService(config_path, work_dir, &svc_pipe,
+                                             &svc_pid, out_error)) {
+      {
+        std::lock_guard<std::mutex> lock(proc_mutex_);
+        main_core_.process_handle = nullptr;
+        main_core_.job_handle = nullptr;
+        main_core_.stdout_read = svc_pipe;
+        main_core_.pid = svc_pid != 0 ? svc_pid : 1;
+        main_core_.via_service = true;
+      }
+      auto* reader_ctx = new PipeReaderContext{
+          log_state_, svc_pipe, hwnd_, true, true,
+          svc_pid != 0 ? svc_pid : 1};
+      HANDLE reader_thread = CreateThread(nullptr, 0, PipeReaderThreadProc,
+                                          reader_ctx, 0, nullptr);
+      if (reader_thread != nullptr) {
+        CloseHandle(reader_thread);
+      } else {
+        CloseHandle(svc_pipe);
+        delete reader_ctx;
+      }
+      return true;
+    }
+    // Fall back to direct spawn if running as Administrator; otherwise report service error
+    if (!IsRunningAsAdminNative()) {
+      return false;
+    }
+  }
 
   SECURITY_ATTRIBUTES sa{};
   sa.nLength = sizeof(sa);
@@ -1856,8 +2173,8 @@ bool DesktopBridge::StartHiddenProcess(const std::wstring& exe_path,
     slot.pid = spawned_pid;
   }
 
-  auto* reader_ctx =
-      new PipeReaderContext{log_state_, read_pipe, hwnd_, !is_ephemeral};
+  auto* reader_ctx = new PipeReaderContext{
+      log_state_, read_pipe, hwnd_, !is_ephemeral, false, 0};
   HANDLE reader_thread =
       CreateThread(nullptr, 0, PipeReaderThreadProc, reader_ctx, 0, nullptr);
   if (reader_thread != nullptr) {
@@ -1890,6 +2207,11 @@ void DesktopBridge::StopHiddenProcess(bool is_ephemeral) {
     ManagedProcess& slot = is_ephemeral ? ephemeral_core_ : main_core_;
     local = slot;
     slot = ManagedProcess{};
+  }
+
+  if (local.via_service) {
+    AxiomTunService::StopCoreViaService();
+    return;
   }
 
   if (local.process_handle != nullptr) {

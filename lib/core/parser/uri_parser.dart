@@ -5,7 +5,7 @@ import '../../models/proxy_protocol.dart';
 import '../utils/formatters.dart';
 
 /// Bidirectional parser & serializer for standard proxy share URIs:
-/// vless://, vmess://, trojan://, ss://, hy2://, hysteria2://, tuic://, anytls://, socks://, http(s)://
+/// vless://, vmess://, trojan://, ss://, hy2://, hysteria2://, tuic://, anytls://, wireguard://, wg://, socks://, http(s)://
 class ShareUriParser {
   static ProxyNode? parseLine(
     String rawLine, {
@@ -27,6 +27,7 @@ class ShareUriParser {
         'hy2' || 'hysteria2' => _parseHysteria2(line, groupId),
         'tuic' => _parseTuic(line, groupId),
         'anytls' => _parseAnyTls(line, groupId),
+        'wg' || 'wireguard' => _parseWireGuard(line, groupId),
         'socks' || 'socks5' => _parseSocks(line, groupId),
         'http' || 'https' => _parseHttp(line, groupId, scheme == 'https'),
         _ => null,
@@ -70,6 +71,11 @@ class ShareUriParser {
       realityPublicKey: q['pbk'] ?? '',
       realityShortId: q['sid'] ?? '',
       realitySpiderX: q['spx'] ?? '',
+      tlsFragment: _isTruthy(q['fragment'] ?? q['tls_fragment']),
+      tlsRecordFragment:
+          _isTruthy(q['record_fragment'] ?? q['tls_record_fragment']),
+      echEnabled: _parseEchParam(q['ech']).$1,
+      echConfig: _parseEchParam(q['ech']).$2,
     );
   }
 
@@ -184,6 +190,11 @@ class ShareUriParser {
       allowInsecure: _isTruthy(q['allowInsecure'] ?? q['insecure']),
       realityPublicKey: q['pbk'] ?? '',
       realityShortId: q['sid'] ?? '',
+      tlsFragment: _isTruthy(q['fragment'] ?? q['tls_fragment']),
+      tlsRecordFragment:
+          _isTruthy(q['record_fragment'] ?? q['tls_record_fragment']),
+      echEnabled: _parseEchParam(q['ech']).$1,
+      echConfig: _parseEchParam(q['ech']).$2,
     );
   }
 
@@ -294,9 +305,14 @@ class ShareUriParser {
       allowInsecure: _isTruthy(q['insecure'] ?? q['allowInsecure']),
       obfsType: q['obfs'] ?? '',
       obfsPassword: q['obfs-password'] ?? '',
-      serverPorts: q['mport'] ?? '',
+      serverPorts: q['mport'] ?? q['ports'] ?? '',
+      hopIntervalSec: _parseDurationSeconds(
+        q['hop_interval'] ?? q['hop-interval'] ?? q['hopInterval'],
+      ),
       upMbps: int.tryParse(q['upmbps'] ?? q['up'] ?? ''),
       downMbps: int.tryParse(q['downmbps'] ?? q['down'] ?? ''),
+      echEnabled: _parseEchParam(q['ech']).$1,
+      echConfig: _parseEchParam(q['ech']).$2,
     );
   }
 
@@ -386,7 +402,75 @@ class ShareUriParser {
       minIdleSession: int.tryParse(
         q['min_idle_session'] ?? q['min-idle-session'] ?? '',
       ),
+      tlsFragment: _isTruthy(q['fragment'] ?? q['tls_fragment']),
+      tlsRecordFragment:
+          _isTruthy(q['record_fragment'] ?? q['tls_record_fragment']),
+      echEnabled: _parseEchParam(q['ech']).$1,
+      echConfig: _parseEchParam(q['ech']).$2,
     );
+  }
+
+  static ProxyNode? _parseWireGuard(String line, String groupId) {
+    final normalized = line.replaceFirst(
+      RegExp(r'^wg://', caseSensitive: false),
+      'wireguard://',
+    );
+    final uri = Uri.parse(normalized);
+    if (uri.host.isEmpty) return null;
+    final q = uri.queryParameters;
+    final privKey = uri.userInfo.isNotEmpty
+        ? Uri.decodeComponent(uri.userInfo).trim()
+        : (q['privatekey'] ?? q['private_key'] ?? q['secretkey'] ?? '').trim();
+    final pubKey = (q['publickey'] ??
+            q['public_key'] ??
+            q['pbk'] ??
+            q['peer_public_key'] ??
+            '')
+        .trim();
+    final psk = (q['presharedkey'] ??
+            q['pre_shared_key'] ??
+            q['preshared_key'] ??
+            q['psk'] ??
+            '')
+        .trim();
+    final rawAddr = q['address'] ?? q['ip'] ?? q['local_address'] ?? '';
+    final addresses = rawAddr
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final reserved = ProxyNode.parseWireGuardReserved(q['reserved']);
+    final mtu = int.tryParse((q['mtu'] ?? '').trim());
+    final port = uri.hasPort ? uri.port : 51820;
+
+    return ProxyNode(
+      id: generateId('n'),
+      groupId: groupId,
+      name: _decodeFragment(uri.fragment, '${uri.host}:$port'),
+      protocol: ProxyProtocol.wireguard,
+      server: uri.host,
+      port: port,
+      wgPrivateKey: privKey,
+      wgPublicKey: pubKey,
+      wgPreSharedKey: psk,
+      wgLocalAddresses:
+          addresses.isNotEmpty ? addresses : const ['172.16.0.2/32'],
+      wgReserved: reserved,
+      wgMtu: (mtu != null && mtu >= 1200 && mtu <= 9000) ? mtu : null,
+    );
+  }
+
+  static (bool, String) _parseEchParam(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return (false, '');
+    final s = raw.trim();
+    final low = s.toLowerCase();
+    if (low == '0' || low == 'false' || low == 'no' || low == 'off') {
+      return (false, '');
+    }
+    if (low == '1' || low == 'true' || low == 'yes' || low == 'on') {
+      return (true, '');
+    }
+    return (true, s);
   }
 
   static int? _parseDurationSeconds(String? raw) {
@@ -496,6 +580,10 @@ class ShareUriParser {
               node.realitySpiderX.isNotEmpty)
             'spx': node.realitySpiderX,
           if (node.allowInsecure) 'allowInsecure': '1',
+          if (node.tlsFragment) 'fragment': '1',
+          if (node.tlsRecordFragment) 'record_fragment': '1',
+          if (node.echEnabled)
+            'ech': node.echConfig.isNotEmpty ? node.echConfig : '1',
         };
         return 'vless://${Uri.encodeComponent(node.uuid)}@$hostFormatted:${node.port}?${_encodeQuery(params)}#$frag';
 
@@ -536,6 +624,10 @@ class ShareUriParser {
           if (node.host.isNotEmpty) 'host': node.host,
           if (node.serviceName.isNotEmpty) 'serviceName': node.serviceName,
           if (node.allowInsecure) 'allowInsecure': '1',
+          if (node.tlsFragment) 'fragment': '1',
+          if (node.tlsRecordFragment) 'record_fragment': '1',
+          if (node.echEnabled)
+            'ech': node.echConfig.isNotEmpty ? node.echConfig : '1',
         };
         return 'trojan://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}?${_encodeQuery(params)}#$frag';
 
@@ -554,9 +646,13 @@ class ShareUriParser {
           if (node.obfsType.isNotEmpty) 'obfs': node.obfsType,
           if (node.obfsPassword.isNotEmpty) 'obfs-password': node.obfsPassword,
           if (node.serverPorts.isNotEmpty) 'mport': node.serverPorts,
+          if (node.hopIntervalSec != null && node.hopIntervalSec! > 0)
+            'hop_interval': '${node.hopIntervalSec}s',
           if (node.upMbps != null) 'upmbps': '${node.upMbps}',
           if (node.downMbps != null) 'downmbps': '${node.downMbps}',
           if (node.allowInsecure) 'insecure': '1',
+          if (node.echEnabled)
+            'ech': node.echConfig.isNotEmpty ? node.echConfig : '1',
         };
         final qStr = params.isEmpty ? '' : '?${_encodeQuery(params)}';
         return 'hysteria2://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}$qStr#$frag';
@@ -592,9 +688,28 @@ class ShareUriParser {
             'idle_session_timeout': '${node.idleSessionTimeout}s',
           if (node.minIdleSession != null)
             'min_idle_session': '${node.minIdleSession}',
+          if (node.tlsFragment) 'fragment': '1',
+          if (node.tlsRecordFragment) 'record_fragment': '1',
+          if (node.echEnabled)
+            'ech': node.echConfig.isNotEmpty ? node.echConfig : '1',
         };
         final qStr = params.isEmpty ? '' : '?${_encodeQuery(params)}';
         return 'anytls://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}$qStr#$frag';
+
+      case ProxyProtocol.wireguard:
+        final params = <String, String>{
+          if (node.wgPublicKey.isNotEmpty) 'publickey': node.wgPublicKey,
+          if (node.wgPreSharedKey.isNotEmpty)
+            'presharedkey': node.wgPreSharedKey,
+          'address': (node.wgLocalAddresses.isNotEmpty
+                  ? node.wgLocalAddresses
+                  : const ['172.16.0.2/32'])
+              .join(','),
+          if (node.wgReserved.length == 3)
+            'reserved': node.wgReserved.join(','),
+          if (node.wgMtu != null) 'mtu': '${node.wgMtu}',
+        };
+        return 'wireguard://${Uri.encodeComponent(node.wgPrivateKey)}@$hostFormatted:${node.port}?${_encodeQuery(params)}#$frag';
 
       case ProxyProtocol.socks:
         final auth = node.username.isNotEmpty

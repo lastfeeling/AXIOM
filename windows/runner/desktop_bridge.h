@@ -55,6 +55,19 @@ class DesktopBridge {
     HANDLE job_handle = nullptr;
     HANDLE stdout_read = nullptr;
     DWORD pid = 0;
+    bool via_service = false;
+  };
+
+  struct TrayMenuItemSpec {
+    std::wstring label;
+    std::string payload;
+    bool checked = false;
+    bool is_separator = false;
+  };
+
+  struct TrayMenuGroupSpec {
+    std::wstring title;
+    std::vector<TrayMenuItemSpec> items;
   };
 
   enum class ProxyVisualState {
@@ -98,10 +111,13 @@ class DesktopBridge {
   static std::vector<uint8_t> ExtractProcessIconPngNative(
       const std::wstring& raw_path);
 
-  // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE)
+  // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE
+  // or UAC-free AXIOMTunService named pipe when use_tun_service is true)
   bool StartHiddenProcess(const std::wstring& exe_path,
                           const std::wstring& args,
                           const std::wstring& work_dir,
+                          const std::wstring& config_path,
+                          bool use_tun_service,
                           bool is_ephemeral,
                           std::string* out_error);
   void StopHiddenProcess(bool is_ephemeral);
@@ -121,6 +137,9 @@ class DesktopBridge {
   ProxyVisualState applied_visual_state_ = ProxyVisualState::kDisconnected;
   bool visual_status_initialized_ = false;
   std::string current_mode_ = "systemProxy";
+  std::string routing_preset_ = "bypassLanAndCn";
+  bool is_full_profile_ = false;
+  bool tun_service_running_ = false;
   int32_t mixed_port_ = 10808;
   bool allow_lan_ = false;
   bool tray_added_ = false;
@@ -138,11 +157,20 @@ class DesktopBridge {
   std::wstring label_show_ = L"Show AXIOM";
   std::wstring label_disconnect_ = L"Disconnect Proxy";
   std::wstring label_connect_ = L"Connect Proxy";
+  std::wstring label_menu_nodes_ = L"Select Node";
+  std::wstring label_menu_routing_ = L"Routing Mode";
+  std::wstring label_menu_inbound_ = L"Inbound Mode";
+  std::wstring label_routing_rule_ = L"Rule";
+  std::wstring label_routing_selective_ = L"Selective";
+  std::wstring label_routing_global_ = L"Global";
+  std::wstring label_routing_direct_ = L"Direct";
   std::wstring label_mode_system_proxy_ = L"Mode: System Proxy";
   std::wstring label_mode_tun_ = L"Mode: TUN Adapter";
   std::wstring label_mode_tun_admin_ = L"Mode: TUN Adapter (Admin)";
   std::wstring label_mode_proxy_only_ = L"Mode: Local Port Only";
   std::wstring label_quit_ = L"Disconnect & Quit";
+  std::vector<TrayMenuGroupSpec> tray_groups_;
+  std::vector<std::string> active_menu_payloads_;
 
   HICON app_big_icon_ = nullptr;
   HICON app_small_icon_ = nullptr;

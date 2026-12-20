@@ -2,10 +2,26 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- AXIOM geometric prism 'A' monochrome status-bar silhouette -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,2.2 L3.2,20.2 L7.3,20.2 L12,16.8 L16.7,20.2 L20.8,20.2 Z M12,7.6 L15.1,14.3 L8.9,14.3 Z" />
+    android:viewportWidth="1120"
+    android:viewportHeight="1120">
+    <!-- AXIOM Mobius Origin 'A' monochrome status-bar silhouette -->
+    <group
+        android:translateX="-60"
+        android:translateY="-82">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M976,668 C1054,590 1112,612 1110,688 C1109,738 1084,792 1044,846 L965,730 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M604,384 C624,282 774,312 864,460 L1088,854 C1148,960 1102,1074 1010,1088 C954,1096 912,1062 878,998 L648,452 Q625,405 604,384 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M164,811 L487,257 C547,152 694,152 754,258 L864,460 C786,331 683,302 612,392 C561,462 467,640 378,790 Q310,906 296,978 C164,1004 94,931 164,811 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M164,811 C99,923 177,981 296,974 C553,959 726,694 896,572 C1012,489 1110,554 1110,688 C1109,622 982,706 816,857 C648,1010 491,1106 325,1106 C151,1106 75,964 164,811 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M534,670 A80,80 0 1,0 694,670 A80,80 0 1,0 534,670 Z" />
+    </group>
 </vector>

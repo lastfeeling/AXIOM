@@ -237,15 +237,21 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       clearSystemProxy: request.takeoverMode != InboundTakeoverMode.systemProxy,
     );
 
-    // On Windows with native runner, TUN mode requires Administrator token
+    // On Windows with native runner, TUN mode requires either AXIOMTunService or Administrator token
+    bool useWindowsTunService = false;
     if (!ephemeralInstance &&
         Platform.isWindows &&
         WindowsDesktopBridge.isNativeAvailable &&
         request.takeoverMode == InboundTakeoverMode.tun) {
-      final isAdmin = await WindowsDesktopBridge.isRunningAsAdmin();
-      if (!isAdmin) {
-        _emitState(VpnConnectionState.disconnected);
-        throw const WindowsUacRequiredException();
+      final svc = await WindowsDesktopBridge.queryTunServiceStatus();
+      if (svc.running) {
+        useWindowsTunService = true;
+      } else {
+        final isAdmin = await WindowsDesktopBridge.isRunningAsAdmin();
+        if (!isAdmin) {
+          _emitState(VpnConnectionState.disconnected);
+          throw const WindowsUacRequiredException();
+        }
       }
     }
 
@@ -303,6 +309,8 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         exePath: exe,
         args: 'run -c "${cfgFile.path}" -D "${runtimeDir.path}"',
         workingDir: runtimeDir.path,
+        configPath: cfgFile.path,
+        useTunService: useWindowsTunService,
         ephemeral: ephemeralInstance,
       );
       if (!res.ok) {

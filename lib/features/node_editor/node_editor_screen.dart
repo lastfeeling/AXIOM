@@ -29,6 +29,9 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
   late String _groupId;
   String? _detourNodeId;
   bool _allowInsecure = false;
+  bool _tlsFragment = false;
+  bool _tlsRecordFragment = false;
+  bool _echEnabled = false;
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _serverCtrl;
@@ -46,11 +49,19 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
   late final TextEditingController _fpCtrl;
   late final TextEditingController _pbkCtrl;
   late final TextEditingController _sidCtrl;
+  late final TextEditingController _echConfigCtrl;
   late final TextEditingController _obfsTypeCtrl;
   late final TextEditingController _obfsPassCtrl;
   late final TextEditingController _mportCtrl;
+  late final TextEditingController _hopIntervalCtrl;
   late final TextEditingController _upMbpsCtrl;
   late final TextEditingController _downMbpsCtrl;
+  late final TextEditingController _wgPrivKeyCtrl;
+  late final TextEditingController _wgPubKeyCtrl;
+  late final TextEditingController _wgPskCtrl;
+  late final TextEditingController _wgAddrCtrl;
+  late final TextEditingController _wgReservedCtrl;
+  late final TextEditingController _wgMtuCtrl;
 
   @override
   void initState() {
@@ -63,6 +74,9 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
     _groupId = n?.groupId ?? ui.activeGroup.id;
     _detourNodeId = n?.detourNodeId;
     _allowInsecure = n?.allowInsecure ?? false;
+    _tlsFragment = n?.tlsFragment ?? false;
+    _tlsRecordFragment = n?.tlsRecordFragment ?? false;
+    _echEnabled = n?.echEnabled ?? false;
 
     _nameCtrl = TextEditingController(text: n?.name ?? '');
     _serverCtrl = TextEditingController(text: n?.server ?? '');
@@ -82,11 +96,29 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
     _fpCtrl = TextEditingController(text: n?.fingerprint ?? 'chrome');
     _pbkCtrl = TextEditingController(text: n?.realityPublicKey ?? '');
     _sidCtrl = TextEditingController(text: n?.realityShortId ?? '');
+    _echConfigCtrl = TextEditingController(text: n?.echConfig ?? '');
     _obfsTypeCtrl = TextEditingController(text: n?.obfsType ?? '');
     _obfsPassCtrl = TextEditingController(text: n?.obfsPassword ?? '');
     _mportCtrl = TextEditingController(text: n?.serverPorts ?? '');
+    _hopIntervalCtrl = TextEditingController(
+      text: n?.hopIntervalSec?.toString() ?? '',
+    );
     _upMbpsCtrl = TextEditingController(text: n?.upMbps?.toString() ?? '');
     _downMbpsCtrl = TextEditingController(text: n?.downMbps?.toString() ?? '');
+    _wgPrivKeyCtrl = TextEditingController(text: n?.wgPrivateKey ?? '');
+    _wgPubKeyCtrl = TextEditingController(text: n?.wgPublicKey ?? '');
+    _wgPskCtrl = TextEditingController(text: n?.wgPreSharedKey ?? '');
+    _wgAddrCtrl = TextEditingController(
+      text: (n != null && n.wgLocalAddresses.isNotEmpty)
+          ? n.wgLocalAddresses.join(', ')
+          : '172.16.0.2/32',
+    );
+    _wgReservedCtrl = TextEditingController(
+      text: (n != null && n.wgReserved.isNotEmpty)
+          ? n.wgReserved.join(',')
+          : '',
+    );
+    _wgMtuCtrl = TextEditingController(text: n?.wgMtu?.toString() ?? '');
   }
 
   @override
@@ -108,11 +140,19 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
       _fpCtrl,
       _pbkCtrl,
       _sidCtrl,
+      _echConfigCtrl,
       _obfsTypeCtrl,
       _obfsPassCtrl,
       _mportCtrl,
+      _hopIntervalCtrl,
       _upMbpsCtrl,
       _downMbpsCtrl,
+      _wgPrivKeyCtrl,
+      _wgPubKeyCtrl,
+      _wgPskCtrl,
+      _wgAddrCtrl,
+      _wgReservedCtrl,
+      _wgMtuCtrl,
     ]) {
       c.dispose();
     }
@@ -245,8 +285,76 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       ],
                     ),
                   ]),
-                  const SizedBox(height: 16),
-                  _formCard(context, tr('Authentication'), [
+                  if (_protocol == ProxyProtocol.wireguard) ...[
+                    const SizedBox(height: 16),
+                    _formCard(context, 'WireGuard', [
+                      TextFormField(
+                        controller: _wgPrivKeyCtrl,
+                        decoration: InputDecoration(
+                          labelText: tr('Private Key'),
+                        ),
+                        validator: (v) =>
+                            (_protocol == ProxyProtocol.wireguard &&
+                                    (v == null || v.trim().isEmpty))
+                                ? tr('Required')
+                                : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _wgPubKeyCtrl,
+                        decoration: InputDecoration(
+                          labelText: tr('Peer Public Key'),
+                        ),
+                        validator: (v) =>
+                            (_protocol == ProxyProtocol.wireguard &&
+                                    (v == null || v.trim().isEmpty))
+                                ? tr('Required')
+                                : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _wgPskCtrl,
+                        decoration: InputDecoration(
+                          labelText: tr('Pre-Shared Key'),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _wgAddrCtrl,
+                        decoration: InputDecoration(
+                          labelText: tr('Local Address'),
+                          hintText: '172.16.0.2/32, 2606:4700:110::2/128',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _wgReservedCtrl,
+                              decoration: InputDecoration(
+                                labelText: tr('Reserved'),
+                                hintText: '12,34,56',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _wgMtuCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'MTU',
+                                hintText: '1280',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ]),
+                  ] else ...[
+                    const SizedBox(height: 16),
+                    _formCard(context, tr('Authentication'), [
                     if (_protocol == ProxyProtocol.vless ||
                         _protocol == ProxyProtocol.vmess ||
                         _protocol == ProxyProtocol.tuic) ...[
@@ -299,6 +407,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         ),
                       ),
                   ]),
+                  ],
                   if (_protocol == ProxyProtocol.vless ||
                       _protocol == ProxyProtocol.vmess ||
                       _protocol == ProxyProtocol.trojan) ...[
@@ -350,6 +459,9 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       ],
                     ]),
                   ],
+                  if (_protocol != ProxyProtocol.wireguard &&
+                      _protocol != ProxyProtocol.shadowsocks &&
+                      _protocol != ProxyProtocol.socks) ...[
                   const SizedBox(height: 16),
                   _formCard(context, tr('TLS & Security'), [
                     DropdownButtonFormField<TlsSecurityType>(
@@ -404,16 +516,26 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                             labelText: tr('Public Key'),
                           ),
                         ),
+                          const SizedBox(height: 12),
+                          TextFormField(
+                            controller: _sidCtrl,
+                            decoration: InputDecoration(
+                              labelText: tr('Short ID'),
+                            ),
+                          ),
+                        ],
+                      ],
+                      if (_echEnabled) ...[
                         const SizedBox(height: 12),
                         TextFormField(
-                          controller: _sidCtrl,
+                          controller: _echConfigCtrl,
                           decoration: InputDecoration(
-                            labelText: tr('Short ID'),
+                            labelText: tr('ECH Domain / Config'),
+                            hintText: 'cloudflare-ech.com',
                           ),
                         ),
                       ],
-                    ],
-                  ]),
+                    ]),
                   if (_tls != TlsSecurityType.none) ...[
                     const SizedBox(height: 10),
                     SettingsSection(
@@ -424,8 +546,31 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                           value: _allowInsecure,
                           onChanged: (v) => setState(() => _allowInsecure = v),
                         ),
+                        if (_protocol != ProxyProtocol.hysteria2 &&
+                            _protocol != ProxyProtocol.tuic) ...[
+                          SettingsSwitchRow(
+                            icon: Icons.segment_rounded,
+                            title: tr('TLS Fragment'),
+                            value: _tlsFragment,
+                            onChanged: (v) => setState(() => _tlsFragment = v),
+                          ),
+                          SettingsSwitchRow(
+                            icon: Icons.view_stream_outlined,
+                            title: tr('Record Fragment'),
+                            value: _tlsRecordFragment,
+                            onChanged: (v) =>
+                                setState(() => _tlsRecordFragment = v),
+                          ),
+                        ],
+                        SettingsSwitchRow(
+                          icon: Icons.enhanced_encryption_outlined,
+                          title: 'ECH',
+                          value: _echEnabled,
+                          onChanged: (v) => setState(() => _echEnabled = v),
+                        ),
                       ],
                     ),
+                  ],
                   ],
                   if (_protocol == ProxyProtocol.hysteria2) ...[
                     const SizedBox(height: 16),
@@ -469,12 +614,30 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _mportCtrl,
-                        decoration: InputDecoration(
-                          labelText: tr('Port Hopping'),
-                          hintText: '20000-50000',
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: TextFormField(
+                              controller: _mportCtrl,
+                              decoration: InputDecoration(
+                                labelText: tr('Port Hopping'),
+                                hintText: '20000-50000',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _hopIntervalCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: tr('Hop Interval'),
+                                hintText: '30',
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ]),
                   ],
@@ -573,10 +736,27 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
       obfsType: _obfsTypeCtrl.text.trim(),
       obfsPassword: _obfsPassCtrl.text.trim(),
       serverPorts: _mportCtrl.text.trim(),
+      hopIntervalSec: int.tryParse(_hopIntervalCtrl.text.trim()),
+      clearHopInterval: _hopIntervalCtrl.text.trim().isEmpty,
       upMbps: int.tryParse(_upMbpsCtrl.text.trim()),
       clearUpMbps: _upMbpsCtrl.text.trim().isEmpty,
       downMbps: int.tryParse(_downMbpsCtrl.text.trim()),
       clearDownMbps: _downMbpsCtrl.text.trim().isEmpty,
+      wgPrivateKey: _wgPrivKeyCtrl.text.trim(),
+      wgPublicKey: _wgPubKeyCtrl.text.trim(),
+      wgPreSharedKey: _wgPskCtrl.text.trim(),
+      wgLocalAddresses: _wgAddrCtrl.text
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      wgReserved: ProxyNode.parseWireGuardReserved(_wgReservedCtrl.text),
+      wgMtu: int.tryParse(_wgMtuCtrl.text.trim()),
+      clearWgMtu: _wgMtuCtrl.text.trim().isEmpty,
+      tlsFragment: _tlsFragment,
+      tlsRecordFragment: _tlsRecordFragment,
+      echEnabled: _echEnabled,
+      echConfig: _echConfigCtrl.text.trim(),
       detourNodeId: _detourNodeId,
       clearDetour: _detourNodeId == null,
     );

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'proxy_protocol.dart';
 
 class ProxyNode {
@@ -32,6 +34,7 @@ class ProxyNode {
     this.obfsType = '',
     this.obfsPassword = '',
     this.serverPorts = '',
+    this.hopIntervalSec,
     this.congestionControl = 'bbr',
     this.udpRelayMode = 'native',
     this.idleSessionCheckInterval,
@@ -39,6 +42,16 @@ class ProxyNode {
     this.minIdleSession,
     this.plugin = '',
     this.pluginOpts = '',
+    this.wgPrivateKey = '',
+    this.wgPublicKey = '',
+    this.wgPreSharedKey = '',
+    this.wgLocalAddresses = const [],
+    this.wgReserved = const [],
+    this.wgMtu,
+    this.tlsFragment = false,
+    this.tlsRecordFragment = false,
+    this.echEnabled = false,
+    this.echConfig = '',
     this.detourNodeId,
     this.sourceId,
     this.rawName,
@@ -83,6 +96,7 @@ class ProxyNode {
   final String obfsType;
   final String obfsPassword;
   final String serverPorts;
+  final int? hopIntervalSec;
 
   final String congestionControl;
   final String udpRelayMode;
@@ -94,6 +108,20 @@ class ProxyNode {
 
   final String plugin;
   final String pluginOpts;
+
+  /// WireGuard / Cloudflare WARP endpoint fields.
+  final String wgPrivateKey;
+  final String wgPublicKey;
+  final String wgPreSharedKey;
+  final List<String> wgLocalAddresses;
+  final List<int> wgReserved;
+  final int? wgMtu;
+
+  /// Anti-censorship TLS options (sing-box v1.12+).
+  final bool tlsFragment;
+  final bool tlsRecordFragment;
+  final bool echEnabled;
+  final String echConfig;
 
   /// Optional upstream relay node ID (NekoBox-style chain proxy: relay -> landing).
   final String? detourNodeId;
@@ -157,6 +185,8 @@ class ProxyNode {
     String? obfsType,
     String? obfsPassword,
     String? serverPorts,
+    int? hopIntervalSec,
+    bool clearHopInterval = false,
     String? congestionControl,
     String? udpRelayMode,
     int? idleSessionCheckInterval,
@@ -164,6 +194,17 @@ class ProxyNode {
     int? minIdleSession,
     String? plugin,
     String? pluginOpts,
+    String? wgPrivateKey,
+    String? wgPublicKey,
+    String? wgPreSharedKey,
+    List<String>? wgLocalAddresses,
+    List<int>? wgReserved,
+    int? wgMtu,
+    bool clearWgMtu = false,
+    bool? tlsFragment,
+    bool? tlsRecordFragment,
+    bool? echEnabled,
+    String? echConfig,
     String? detourNodeId,
     bool clearDetour = false,
     String? sourceId,
@@ -209,6 +250,8 @@ class ProxyNode {
       obfsType: obfsType ?? this.obfsType,
       obfsPassword: obfsPassword ?? this.obfsPassword,
       serverPorts: serverPorts ?? this.serverPorts,
+      hopIntervalSec:
+          clearHopInterval ? null : (hopIntervalSec ?? this.hopIntervalSec),
       congestionControl: congestionControl ?? this.congestionControl,
       udpRelayMode: udpRelayMode ?? this.udpRelayMode,
       idleSessionCheckInterval:
@@ -217,6 +260,16 @@ class ProxyNode {
       minIdleSession: minIdleSession ?? this.minIdleSession,
       plugin: plugin ?? this.plugin,
       pluginOpts: pluginOpts ?? this.pluginOpts,
+      wgPrivateKey: wgPrivateKey ?? this.wgPrivateKey,
+      wgPublicKey: wgPublicKey ?? this.wgPublicKey,
+      wgPreSharedKey: wgPreSharedKey ?? this.wgPreSharedKey,
+      wgLocalAddresses: wgLocalAddresses ?? this.wgLocalAddresses,
+      wgReserved: wgReserved ?? this.wgReserved,
+      wgMtu: clearWgMtu ? null : (wgMtu ?? this.wgMtu),
+      tlsFragment: tlsFragment ?? this.tlsFragment,
+      tlsRecordFragment: tlsRecordFragment ?? this.tlsRecordFragment,
+      echEnabled: echEnabled ?? this.echEnabled,
+      echConfig: echConfig ?? this.echConfig,
       detourNodeId: clearDetour ? null : (detourNodeId ?? this.detourNodeId),
       sourceId: clearSourceId ? null : (sourceId ?? this.sourceId),
       rawName: clearRawName ? null : (rawName ?? this.rawName),
@@ -259,6 +312,7 @@ class ProxyNode {
         'obfsType': obfsType,
         'obfsPassword': obfsPassword,
         'serverPorts': serverPorts,
+        if (hopIntervalSec != null) 'hopIntervalSec': hopIntervalSec,
         'congestionControl': congestionControl,
         'udpRelayMode': udpRelayMode,
         if (idleSessionCheckInterval != null)
@@ -268,6 +322,16 @@ class ProxyNode {
         if (minIdleSession != null) 'minIdleSession': minIdleSession,
         'plugin': plugin,
         'pluginOpts': pluginOpts,
+        if (wgPrivateKey.isNotEmpty) 'wgPrivateKey': wgPrivateKey,
+        if (wgPublicKey.isNotEmpty) 'wgPublicKey': wgPublicKey,
+        if (wgPreSharedKey.isNotEmpty) 'wgPreSharedKey': wgPreSharedKey,
+        if (wgLocalAddresses.isNotEmpty) 'wgLocalAddresses': wgLocalAddresses,
+        if (wgReserved.isNotEmpty) 'wgReserved': wgReserved,
+        if (wgMtu != null) 'wgMtu': wgMtu,
+        if (tlsFragment) 'tlsFragment': true,
+        if (tlsRecordFragment) 'tlsRecordFragment': true,
+        if (echEnabled) 'echEnabled': true,
+        if (echConfig.isNotEmpty) 'echConfig': echConfig,
         'detourNodeId': detourNodeId,
         if (sourceId != null) 'sourceId': sourceId,
         if (rawName != null) 'rawName': rawName,
@@ -290,6 +354,20 @@ class ProxyNode {
     final alpnList = rawAlpn is List
         ? rawAlpn.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : <String>[];
+
+    final rawWgAddrs = json['wgLocalAddresses'];
+    final wgAddrs = rawWgAddrs is List
+        ? rawWgAddrs
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+    final rawWgReserved = json['wgReserved'];
+    final wgRes = rawWgReserved is List
+        ? rawWgReserved
+            .map((e) => (e as num?)?.toInt() ?? int.tryParse('$e') ?? 0)
+            .toList()
+        : <int>[];
 
     return ProxyNode(
       id: json['id']?.toString() ?? '',
@@ -322,6 +400,7 @@ class ProxyNode {
       obfsType: json['obfsType']?.toString() ?? '',
       obfsPassword: json['obfsPassword']?.toString() ?? '',
       serverPorts: json['serverPorts']?.toString() ?? '',
+      hopIntervalSec: (json['hopIntervalSec'] as num?)?.toInt(),
       congestionControl: json['congestionControl']?.toString() ?? 'bbr',
       udpRelayMode: json['udpRelayMode']?.toString() ?? 'native',
       idleSessionCheckInterval:
@@ -330,6 +409,16 @@ class ProxyNode {
       minIdleSession: (json['minIdleSession'] as num?)?.toInt(),
       plugin: json['plugin']?.toString() ?? '',
       pluginOpts: json['pluginOpts']?.toString() ?? '',
+      wgPrivateKey: json['wgPrivateKey']?.toString() ?? '',
+      wgPublicKey: json['wgPublicKey']?.toString() ?? '',
+      wgPreSharedKey: json['wgPreSharedKey']?.toString() ?? '',
+      wgLocalAddresses: wgAddrs,
+      wgReserved: wgRes,
+      wgMtu: (json['wgMtu'] as num?)?.toInt(),
+      tlsFragment: json['tlsFragment'] == true,
+      tlsRecordFragment: json['tlsRecordFragment'] == true,
+      echEnabled: json['echEnabled'] == true,
+      echConfig: json['echConfig']?.toString() ?? '',
       detourNodeId: json['detourNodeId']?.toString(),
       sourceId: json['sourceId']?.toString(),
       rawName: json['rawName']?.toString(),
@@ -343,5 +432,47 @@ class ProxyNode {
           ? Map<String, dynamic>.from(json['rawExtra'] as Map)
           : const {},
     );
+  }
+
+  /// Parses WireGuard 3-byte client-id `reserved` from `[12, 34, 56]`, `"12,34,56"`, or 4-char Base64.
+  static List<int> parseWireGuardReserved(dynamic raw) {
+    if (raw == null) return const [];
+    if (raw is List) {
+      final nums = <int>[];
+      for (final item in raw) {
+        final v = (item is num) ? item.toInt() : int.tryParse('$item'.trim());
+        if (v == null || v < 0 || v > 255) return const [];
+        nums.add(v);
+      }
+      return nums.length == 3 ? nums : const [];
+    }
+    var s = raw.toString().trim();
+    if (s.startsWith('[') && s.endsWith(']')) {
+      s = s.substring(1, s.length - 1).trim();
+    }
+    if (s.isEmpty) return const [];
+    if (s.contains(',') || RegExp(r'^\d+(\s+\d+)*$').hasMatch(s)) {
+      final parts = s
+          .split(RegExp(r'[,\s]+'))
+          .map((e) => int.tryParse(e.trim()))
+          .toList();
+      if (parts.length == 3 &&
+          parts.every((v) => v != null && v >= 0 && v <= 255)) {
+        return parts.cast<int>();
+      }
+      return const [];
+    }
+    try {
+      var normalized = s.replaceAll('-', '+').replaceAll('_', '/');
+      final rem = normalized.length % 4;
+      if (rem > 0) {
+        normalized = normalized.padRight(normalized.length + (4 - rem), '=');
+      }
+      final bytes = base64.decode(normalized);
+      if (bytes.length == 3) {
+        return List<int>.from(bytes);
+      }
+    } catch (_) {}
+    return const [];
   }
 }
