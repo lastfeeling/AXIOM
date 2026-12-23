@@ -7,13 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.12). Leave blank to auto-read from pubspec.yaml'
+        description: 'Release tag (e.g. v1.0.19). Leave blank to auto-read from pubspec.yaml'
         required: false
         default: ''
       sing_box_version:
         description: 'sing-box version (without leading v)'
         required: false
         default: '1.14.6'
+      tsubasa_ref:
+        description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
+        required: false
+        default: 'ca860c40641ed982b80ced9fae0519086a6876cb'
 
 permissions:
   contents: write
@@ -25,6 +29,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       sing_box_version: ${{ steps.meta.outputs.sing_box_version }}
+      tsubasa_ref: ${{ steps.meta.outputs.tsubasa_ref }}
     steps:
       - name: Checkout AXIOM
         uses: actions/checkout@v4
@@ -44,15 +49,17 @@ jobs:
           fi
           VERSION="${TAG#v}"
           SB_VER="${{ github.event.inputs.sing_box_version || '1.14.6' }}"
+          TSUB_REF="${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "sing_box_version=${SB_VER}" >> "$GITHUB_OUTPUT"
-          echo "Resolved Release: tag=${TAG}, version=${VERSION}, sing-box=v${SB_VER}"
+          echo "tsubasa_ref=${TSUB_REF}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Release: tag=${TAG}, version=${VERSION}, sing-box=v${SB_VER}, tsubasa=${TSUB_REF}"
 
           cat > release_notes.md <<EOF
           ## AXIOM ${TAG}
 
-          Cross-platform Liquid Glass network routing & multi-protocol tunneling client for **Windows x64** and **Android**, powered by embedded \`sing-box v${SB_VER}\` and compiled binary rule-sets (\`.srs\`).
+          Cross-platform Liquid Glass network routing & multi-protocol tunneling client for **Windows x64** and **Android**, powered by embedded \`sing-box v${SB_VER}\` (with native **Tsubasa Wire-310** outbound support) and compiled binary rule-sets (\`.srs\`).
 
           ### Packages & Downloads
           - **Windows x64 Portable (Recommended)**: \`AXIOM-${TAG}-windows-x64-portable.zip\` — Zero-install portable bundle; extract and run \`AXIOM.exe\` directly.
@@ -62,12 +69,13 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
-          - **Windows UAC-Free TUN Service Mode & UWP Loopback Exemption**: Introduces a native Win32 background service (\`AXIOMTunService\`) over a DACL-hardened named pipe so non-admin launches and boot auto-start can run \`TUN\` mode without repeated UAC prompts, paired with a native UWP AppContainer loopback exemption manager under **Settings -> Desktop**.
-          - **Cross-Device WebDAV Cloud Sync**: Adds native WebDAV backup and sync (\`PROPFIND\` / \`MKCOL\` / \`PUT\` / \`GET\`, proxy-first with direct fallback) under **Settings -> Backup & Restore -> Cloud Sync**, supporting connection testing, 8-second debounced auto-sync, manual upload, and machine-safe cloud restore.
-          - **Clash \`proxy-providers\` & External \`rule-providers\` Resolution**: Concurrently resolves external HTTP(S) \`proxy-providers\` (YAML and Base64/URI sources with \`filter\`, \`exclude-filter\`, \`use\`, \`include-all\`, and \`override\` prefix/suffix) alongside external \`domain\` / \`ipcidr\` / \`classical\` \`rule-providers\` compiled offline into \`sing-box\` route rules.
-          - **Windows In-App Auto-Update & Cascading System Tray Submenus**: Brings GitHub Release update checking, \`SHA256SUMS.txt\` verification, and one-click Portable/Installer hot upgrades to Windows, plus cascading right-click tray submenus for **Select Node / Policy Groups**, **Routing Mode**, and **Inbound Mode**.
-          - **WireGuard, Hysteria2 Port Hopping & Anti-Censorship**: Adds full \`WireGuard\` (\`endpoints\` + Cloudflare WARP \`reserved\`), Hysteria2 \`server_ports\` hopping + \`hop_interval\`, and \`TLS Fragment\` / \`ECH\` support across URI/Clash/sing-box parsers, compilers, and the node editor.
-          - **Rule Match Simulator, UDP STUN NAT Check, Static \`Hosts\` & Per-Service Unlock Node Attribution**: Adds an offline **Rule Tester**, RFC 5389/5780 **NAT Check** over SOCKS5 UDP and direct UDP, custom **Static Hosts** (\`type: "hosts"\` DNS), concrete outbound node attribution per service in **Service Unlock**, and the refreshed **Mobius Origin A** brand iconography across Windows and Android.
+          - **Native Tsubasa (Wire-310) Direct Outbound Support**: Embeds native \`tsubasa\` outbound tunneling directly into both Windows \`sing-box.exe\` and Android \`libbox.aar\` — featuring X25519 + ML-KEM-768 post-quantum handshakes, adaptive FEC + HARQ loss recovery, Chrome QUIC wire camouflage (\`look = "quic"\`), multi-path UDP socket striping (\`VpnService.protect\` & physical NIC anti-loop aware), reliable multiplexed TCP/UDP streams, \`tsubasa://\` URI import/export, Clash YAML & \`sing-box\` JSON parsing, and full Node Editor controls.
+          - **Choreographed UI Motion & GPU Idle Power Convergence**:
+            - Smooth height-and-opacity accordion expand/collapse for regional node buckets across mobile and desktop (zero layout cost while collapsed).
+            - Physical sliding pill indicators (\`AnimatedPositioned\`) across Dashboard routing bars, selection strategy strips, and desktop segmented rails.
+            - Directional fade-through continuity across top-level navigation tabs and desktop Master-Detail settings panes while preserving scroll state.
+            - Staged Launch Actuator choreography distinguishing active handshaking (\`Connecting\`) from settled tunneling (\`Connected\`), paired with \`RepaintBoundary\` isolation and automatic post-ignition convergence to 0% idle GPU wakeups.
+            - Platform-native page transitions (Android Predictive Back & Windows horizontal shared-axis glide), damped desktop modal scale-fade entrances, smooth telemetry/probe value crossfades, and tactile node-tile press feedback.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
@@ -103,18 +111,26 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/libbox.aar
-          key: libbox-android-v${{ needs.prepare.outputs.sing_box_version }}-v3
+          key: libbox-android-v${{ needs.prepare.outputs.sing_box_version }}-tsubasa-${{ needs.prepare.outputs.tsubasa_ref }}-v1
 
-      - name: Clone sing-box for Go version & libbox build
+      - name: Clone sing-box & tsubasa and apply AXIOM native Tsubasa overlay
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "v${{ needs.prepare.outputs.sing_box_version }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git init tsubasa-tmp
+          cd tsubasa-tmp
+          git remote add origin https://github.com/AFK-in-RL/tsubasa.git
+          git fetch --depth 1 origin "${{ needs.prepare.outputs.tsubasa_ref }}"
+          git checkout FETCH_HEAD
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/patch_singbox_tsubasa.py sing-box-tmp ../tsubasa-tmp
 
-      - name: Set up Go matching sing-box/go.mod
+      - name: Set up Go matching patched sing-box/go.mod
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: 'sing-box-tmp/go.mod'
+          cache: false
 
       - name: Build libbox.aar if cache miss
         if: steps.cache-libbox.outputs.cache-hit != 'true'
@@ -128,13 +144,15 @@ jobs:
           export ANDROID_NDK_HOME="$NDK_DIR"
           echo "Using NDK: $ANDROID_NDK_HOME"
           cd sing-box-tmp
+          export GOTOOLCHAIN=local
+          go mod tidy
           make lib_install
           gomobile init
           go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE"
-          rm -rf sing-box-tmp
+          rm -rf sing-box-tmp tsubasa-tmp
           go clean -cache -modcache || true
           df -h
 
@@ -211,7 +229,55 @@ jobs:
       - name: Checkout AXIOM
         uses: actions/checkout@v4
 
-      - name: Fetch sing-box.exe & 20 .srs rulesets
+      - name: Cache custom sing-box.exe (with_tsubasa)
+        id: cache-singbox-win
+        uses: actions/cache@v4
+        with:
+          path: tools/sing-box/sing-box.exe
+          key: singbox-win64-v${{ needs.prepare.outputs.sing_box_version }}-tsubasa-${{ needs.prepare.outputs.tsubasa_ref }}-v1
+
+      - name: Clone sing-box & tsubasa for Windows build
+        if: steps.cache-singbox-win.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "v${{ needs.prepare.outputs.sing_box_version }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git init tsubasa-tmp
+          Push-Location tsubasa-tmp
+          git remote add origin https://github.com/AFK-in-RL/tsubasa.git
+          git fetch --depth 1 origin "${{ needs.prepare.outputs.tsubasa_ref }}"
+          git checkout FETCH_HEAD
+          Pop-Location
+          python scripts/patch_singbox_tsubasa.py sing-box-tmp ../tsubasa-tmp
+
+      - name: Set up Go matching patched sing-box/go.mod
+        if: steps.cache-singbox-win.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'sing-box-tmp/go.mod'
+          cache: false
+
+      - name: Build Windows sing-box.exe with native Tsubasa outbound
+        if: steps.cache-singbox-win.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:GOTOOLCHAIN = 'local'
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          New-Item -ItemType Directory -Force -Path "tools/sing-box" | Out-Null
+          $outExe = (Resolve-Path "tools/sing-box").Path + "\sing-box.exe"
+          Push-Location sing-box-tmp
+          go mod tidy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tags = "with_tsubasa," + (Get-Content "release/DEFAULT_BUILD_TAGS_OTHERS" -Raw).Trim()
+          $ldflags = "-X 'github.com/sagernet/sing-box/constant.Version=${{ needs.prepare.outputs.sing_box_version }}-tsubasa' -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid="
+          go build -trimpath -buildvcs=false -tags $tags -ldflags $ldflags -o $outExe ./cmd/sing-box
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Remove-Item -Recurse -Force sing-box-tmp, tsubasa-tmp
+          & $outExe version
+
+      - name: Fetch 20 .srs binary rulesets
         shell: pwsh
         run: |
           ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ needs.prepare.outputs.sing_box_version }}"
@@ -235,6 +301,11 @@ jobs:
           flutter build windows --release
           $rel = "build/windows/x64/runner/Release"
           Copy-Item "tools/sing-box/sing-box.exe" "$rel/sing-box.exe" -Force
+          $verOut = (& "$rel/sing-box.exe" version | Out-String)
+          Write-Host $verOut
+          if ($verOut -notmatch "-tsubasa") {
+            throw "Expected Tsubasa-enabled sing-box.exe, got: $verOut"
+          }
           New-Item -ItemType Directory -Path "$rel/cores" -Force | Out-Null
           Set-Content -Path "$rel/cores/README.txt" -Value "Drop optional mihomo.exe or xray.exe into this folder to unlock additional cores in AXIOM Settings." -Encoding UTF8
 

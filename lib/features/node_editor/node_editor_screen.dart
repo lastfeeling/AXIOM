@@ -32,6 +32,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
   bool _tlsFragment = false;
   bool _tlsRecordFragment = false;
   bool _echEnabled = false;
+  bool _tsubasaFec = true;
+  late String _tsubasaCamouflage;
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _serverCtrl;
@@ -62,6 +64,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
   late final TextEditingController _wgAddrCtrl;
   late final TextEditingController _wgReservedCtrl;
   late final TextEditingController _wgMtuCtrl;
+  late final TextEditingController _tsubasaLookNameCtrl;
+  late final TextEditingController _tsubasaPathsCtrl;
 
   @override
   void initState() {
@@ -77,6 +81,10 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
     _tlsFragment = n?.tlsFragment ?? false;
     _tlsRecordFragment = n?.tlsRecordFragment ?? false;
     _echEnabled = n?.echEnabled ?? false;
+    _tsubasaFec = n?.tsubasaFec ?? true;
+    _tsubasaCamouflage = (n != null && n.tsubasaLook.isNotEmpty)
+        ? n.tsubasaLook
+        : ((n?.tsubasaObfs == true) ? 'obfs' : (n == null ? 'quic' : 'none'));
 
     _nameCtrl = TextEditingController(text: n?.name ?? '');
     _serverCtrl = TextEditingController(text: n?.server ?? '');
@@ -119,6 +127,14 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
           : '',
     );
     _wgMtuCtrl = TextEditingController(text: n?.wgMtu?.toString() ?? '');
+    _tsubasaLookNameCtrl = TextEditingController(
+      text: n?.tsubasaLookName.isNotEmpty == true
+          ? n!.tsubasaLookName
+          : 'www.cloudflare.com',
+    );
+    _tsubasaPathsCtrl = TextEditingController(
+      text: (n?.tsubasaPaths ?? 4).toString(),
+    );
   }
 
   @override
@@ -153,6 +169,8 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
       _wgAddrCtrl,
       _wgReservedCtrl,
       _wgMtuCtrl,
+      _tsubasaLookNameCtrl,
+      _tsubasaPathsCtrl,
     ]) {
       c.dispose();
     }
@@ -235,9 +253,13 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       onChanged: (v) {
                         if (v != null) {
                           setState(() {
-                            _protocol = v;
-                            if (_portCtrl.text.isEmpty) {
+                            if (_portCtrl.text.isEmpty ||
+                                _portCtrl.text ==
+                                    _protocol.defaultPort.toString()) {
+                              _protocol = v;
                               _portCtrl.text = v.defaultPort.toString();
+                            } else {
+                              _protocol = v;
                             }
                           });
                         }
@@ -369,6 +391,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                         _protocol == ProxyProtocol.hysteria2 ||
                         _protocol == ProxyProtocol.tuic ||
                         _protocol == ProxyProtocol.anytls ||
+                        _protocol == ProxyProtocol.tsubasa ||
                         _protocol == ProxyProtocol.socks ||
                         _protocol == ProxyProtocol.http) ...[
                       TextFormField(
@@ -460,6 +483,7 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                     ]),
                   ],
                   if (_protocol != ProxyProtocol.wireguard &&
+                      _protocol != ProxyProtocol.tsubasa &&
                       _protocol != ProxyProtocol.shadowsocks &&
                       _protocol != ProxyProtocol.socks) ...[
                   const SizedBox(height: 16),
@@ -641,6 +665,83 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
                       ),
                     ]),
                   ],
+                  if (_protocol == ProxyProtocol.tsubasa) ...[
+                    const SizedBox(height: 16),
+                    _formCard(context, 'Tsubasa', [
+                      DropdownButtonFormField<String>(
+                        initialValue: _tsubasaCamouflage,
+                        decoration: InputDecoration(
+                          labelText: tr('Camouflage'),
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'quic',
+                            child: Text('QUIC'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'obfs',
+                            child: Text(tr('Obfs')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'none',
+                            child: Text(tr('None')),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            setState(() => _tsubasaCamouflage = v);
+                          }
+                        },
+                      ),
+                      if (_tsubasaCamouflage == 'quic') ...[
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _tsubasaLookNameCtrl,
+                          decoration: InputDecoration(
+                            labelText: tr('Camouflage Domain'),
+                            hintText: 'www.cloudflare.com',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _tsubasaPathsCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: tr('Multi-Path'),
+                                hintText: '4',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _hopIntervalCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: tr('Hop Interval'),
+                                hintText: '600',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    SettingsSection(
+                      children: [
+                        SettingsSwitchRow(
+                          icon: Icons.healing_outlined,
+                          title: tr('FEC Repair'),
+                          value: _tsubasaFec,
+                          onChanged: (v) => setState(() => _tsubasaFec = v),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   _formCard(context, tr('Chain Proxy'), [
                     DropdownButtonFormField<String>(
@@ -753,6 +854,12 @@ class _NodeEditorScreenState extends ConsumerState<NodeEditorScreen> {
       wgReserved: ProxyNode.parseWireGuardReserved(_wgReservedCtrl.text),
       wgMtu: int.tryParse(_wgMtuCtrl.text.trim()),
       clearWgMtu: _wgMtuCtrl.text.trim().isEmpty,
+      tsubasaFec: _tsubasaFec,
+      tsubasaObfs: _tsubasaCamouflage == 'obfs',
+      tsubasaLook: _tsubasaCamouflage == 'quic' ? 'quic' : '',
+      tsubasaLookName: _tsubasaLookNameCtrl.text.trim(),
+      tsubasaPaths:
+          (int.tryParse(_tsubasaPathsCtrl.text.trim()) ?? 4).clamp(1, 16),
       tlsFragment: _tlsFragment,
       tlsRecordFragment: _tlsRecordFragment,
       echEnabled: _echEnabled,

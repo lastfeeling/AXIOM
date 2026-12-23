@@ -20,6 +20,7 @@ import '../../ui/desktop_chrome.dart';
 import '../../ui/icons/country_flag_icon.dart';
 import '../../ui/icons/service_brand_icons.dart';
 import '../../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../../ui/motion_primitives.dart';
 import '../../ui/service_unlock_sheet.dart';
 
 /// Resolves the localized display name for the default built-in group.
@@ -277,14 +278,17 @@ class HeroConnectionCard extends ConsumerWidget {
                   size: 7.5,
                 ),
                 const SizedBox(width: 7),
-                Text(
-                  ui.connectionState.displayName,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isConnected
-                        ? const Color(0xFF10B981)
-                        : dk.ink3,
+                AxiomSmoothValueSwitcher(
+                  child: Text(
+                    ui.connectionState.displayName,
+                    key: ValueKey<String>(ui.connectionState.displayName),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isConnected
+                          ? const Color(0xFF10B981)
+                          : dk.ink3,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -328,16 +332,19 @@ class HeroConnectionCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 6),
-            Text(
-              activeTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 20,
-                height: 1.22,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                color: dk.ink,
+            AxiomSmoothValueSwitcher(
+              child: Text(
+                activeTitle,
+                key: ValueKey<String>(activeTitle),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  height: 1.22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: dk.ink,
+                ),
               ),
             ),
             const SizedBox(height: 4),
@@ -627,14 +634,17 @@ class _ExpressiveHeroCard extends StatelessWidget {
                                     size: 8.5,
                                   ),
                                   const SizedBox(width: 7),
-                                  Text(
-                                    statusText,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isConnected
-                                          ? const Color(0xFF10B981)
-                                          : scheme.onSurfaceVariant,
+                                  AxiomSmoothValueSwitcher(
+                                    child: Text(
+                                      statusText,
+                                      key: ValueKey<String>(statusText),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isConnected
+                                            ? const Color(0xFF10B981)
+                                            : scheme.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -680,23 +690,47 @@ class _ExpressiveHeroCard extends StatelessWidget {
                             children: [
                               Flexible(
                                 fit: FlexFit.loose,
-                                child: Text(
-                                  activeTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    height: 1.25,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.2,
+                                child: AxiomSmoothValueSwitcher(
+                                  child: Text(
+                                    activeTitle,
+                                    key: ValueKey<String>(activeTitle),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      height: 1.25,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.2,
+                                    ),
                                   ),
                                 ),
                               ),
-                              if (activeDelay != null &&
-                                  activeDelay != 0) ...[
-                                const SizedBox(width: 8),
-                                _LatencyPill(delayMs: activeDelay!),
-                              ],
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 160),
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, anim) =>
+                                    FadeTransition(
+                                  opacity: anim,
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(
+                                      begin: 0.90,
+                                      end: 1.0,
+                                    ).animate(anim),
+                                    child: child,
+                                  ),
+                                ),
+                                child: (activeDelay != null && activeDelay != 0)
+                                    ? Padding(
+                                        key: ValueKey<int>(activeDelay!),
+                                        padding: const EdgeInsets.only(left: 8),
+                                        child:
+                                            _LatencyPill(delayMs: activeDelay!),
+                                      )
+                                    : const SizedBox.shrink(
+                                        key: ValueKey<String>('no_delay'),
+                                      ),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 4),
@@ -1054,28 +1088,33 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 1.5),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      !isConnected
-                          ? tr('Offline')
-                          : (probing && info == null
-                              ? tr('Checking...')
-                              : (info?.ip ??
-                                  (err != null ? tr('Retry') : tr('Check')))),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            isConnected ? FontWeight.w700 : FontWeight.w500,
-                        color: !isConnected
-                            ? dk.ink3
-                            : (err != null && info == null
-                                ? scheme.error
-                                : dk.ink),
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                  AxiomSmoothValueSwitcher(
+                    child: FittedBox(
+                      key: ValueKey<String>(
+                        '${isConnected}_${probing}_${info?.ip}_${err != null}',
+                      ),
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        !isConnected
+                            ? tr('Offline')
+                            : (probing && info == null
+                                ? tr('Checking...')
+                                : (info?.ip ??
+                                    (err != null ? tr('Retry') : tr('Check')))),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              isConnected ? FontWeight.w700 : FontWeight.w500,
+                          color: !isConnected
+                              ? dk.ink3
+                              : (err != null && info == null
+                                  ? scheme.error
+                                  : dk.ink),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
@@ -1150,29 +1189,34 @@ class _HeroBentoTwinStrip extends StatelessWidget {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      !isConnected
-                          ? tr('Offline')
-                          : (probing && info == null
-                              ? tr('Checking...')
-                              : (info?.ip ??
-                                  (err != null ? tr('Retry') : tr('Check')))),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight:
-                            isConnected ? FontWeight.w700 : FontWeight.w500,
-                        letterSpacing: -0.2,
-                        color: !isConnected
-                            ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
-                            : (err != null && info == null
-                                ? scheme.error
-                                : scheme.onSurface),
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                  child: AxiomSmoothValueSwitcher(
+                    child: FittedBox(
+                      key: ValueKey<String>(
+                        '${isConnected}_${probing}_${info?.ip}_${err != null}',
+                      ),
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        !isConnected
+                            ? tr('Offline')
+                            : (probing && info == null
+                                ? tr('Checking...')
+                                : (info?.ip ??
+                                    (err != null ? tr('Retry') : tr('Check')))),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              isConnected ? FontWeight.w700 : FontWeight.w500,
+                          letterSpacing: -0.2,
+                          color: !isConnected
+                              ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
+                              : (err != null && info == null
+                                  ? scheme.error
+                                  : scheme.onSurface),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
@@ -1319,23 +1363,28 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                           ],
                         )
                       else
-                        Text(
-                          !isConnected
-                              ? trArgs('{count} selected', {'count': n})
-                              : (probing && !hasAnyResult
-                                  ? tr('Checking...')
-                                  : (regionSummary.isNotEmpty
-                                      ? '$passCount/$n · $regionSummary'
-                                      : '$passCount/$n')),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: isConnected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: !isConnected ? dk.ink3 : countColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        AxiomSmoothValueSwitcher(
+                          child: Text(
+                            !isConnected
+                                ? trArgs('{count} selected', {'count': n})
+                                : (probing && !hasAnyResult
+                                    ? tr('Checking...')
+                                    : (regionSummary.isNotEmpty
+                                        ? '$passCount/$n · $regionSummary'
+                                        : '$passCount/$n')),
+                            key: ValueKey<String>(
+                              '${isConnected}_${probing}_${passCount}_$regionSummary',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: isConnected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: !isConnected ? dk.ink3 : countColor,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                     ],
@@ -1399,17 +1448,23 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                 ),
               ),
               if (n > 0)
-                Text(
-                  !isConnected
-                      ? '$n'
-                      : (probing && !hasAnyResult
-                          ? '···'
-                          : '$passCount/$n'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: countColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                AxiomSmoothValueSwitcher(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    !isConnected
+                        ? '$n'
+                        : (probing && !hasAnyResult
+                            ? '···'
+                            : '$passCount/$n'),
+                    key: ValueKey<String>(
+                      '${isConnected}_${probing}_${passCount}_$n',
+                    ),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: countColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
             ],
@@ -1708,78 +1763,58 @@ class DashboardRoutingModeBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
     const presets = RoutingPreset.values;
+    final selectedIdx = presets.indexOf(routingPreset);
 
-    return Container(
-      padding: const EdgeInsets.all(3.5),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < presets.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
-            Expanded(
-              child: _buildItem(
-                scheme: scheme,
-                preset: presets[i],
-                selected: routingPreset == presets[i],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildItem({
-    required ColorScheme scheme,
-    required RoutingPreset preset,
-    required bool selected,
-  }) {
-    final (icon, label) = _presetSpec(preset);
-    final fg = selected ? scheme.onPrimary : scheme.onSurface;
-    final iconColor = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (selected) return;
+    return AxiomSlidingSegmentedTrack(
+      count: presets.length,
+      selectedIndex: selectedIdx >= 0 ? selectedIdx : 0,
+      height: 42,
+      trackRadius: 20,
+      thumbRadius: 14,
+      trackPadding: 3.5,
+      gap: 3.0,
+      trackColor: cardBg,
+      thumbColor: scheme.primary,
+      onSelect: (idx) {
+        final target = presets[idx];
+        if (target == routingPreset) return;
         HapticFeedback.selectionClick();
-        onRoutingPresetChanged(preset);
+        onRoutingPresetChanged(target);
       },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 170),
-        curve: Curves.easeOutCubic,
-        height: 42,
-        decoration: BoxDecoration(
-          color: selected ? scheme.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 16.5, color: iconColor),
-              const SizedBox(width: 4.5),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: fg,
+      itemBuilder: (context, idx, selected) {
+        final (icon, label) = _presetSpec(presets[idx]);
+        final fg = selected ? scheme.onPrimary : scheme.onSurface;
+        final iconColor = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16.5, color: iconColor),
+                const SizedBox(width: 4.5),
+                AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 155),
+                  curve: Curves.easeOutCubic,
+                  style: TextStyle(
+                    fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: fg,
+                  ),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -2127,29 +2162,71 @@ class UnifiedNodeShellCard extends StatelessWidget {
           if (showStrategyStrip)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: blockBg,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < NodeSelectionMode.values.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 3),
-                      Expanded(
-                        child: _buildStrategyPill(
-                          scheme: scheme,
-                          isDark: isDark,
-                          cardBg: cardBg,
-                          mode: NodeSelectionMode.values[i],
-                          selected:
-                              selectionMode == NodeSelectionMode.values[i],
+              child: AxiomSlidingSegmentedTrack(
+                count: NodeSelectionMode.values.length,
+                selectedIndex:
+                    NodeSelectionMode.values.indexOf(selectionMode).clamp(0, 2),
+                height: 36,
+                trackRadius: 14,
+                thumbRadius: 11,
+                trackPadding: 3.0,
+                gap: 3.0,
+                trackColor: blockBg,
+                thumbColor:
+                    isDark ? scheme.primary.withValues(alpha: 0.18) : cardBg,
+                thumbShadows: !isDark
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
                         ),
+                      ]
+                    : const [],
+                onSelect: (idx) {
+                  final target = NodeSelectionMode.values[idx];
+                  if (target == selectionMode) return;
+                  HapticFeedback.selectionClick();
+                  onSelectionModeChanged(target);
+                },
+                itemBuilder: (context, idx, selected) {
+                  final (icon, label) =
+                      _selectionSpec(NodeSelectionMode.values[idx]);
+                  final fg = selected ? scheme.primary : scheme.onSurfaceVariant;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(icon, size: 15.5, color: fg),
+                          const SizedBox(width: 5),
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 150),
+                            curve: Curves.easeOutCubic,
+                            style: TextStyle(
+                              fontFamily: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.fontFamily,
+                              fontSize: 12.5,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w600,
+                              color: fg,
+                            ),
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                  );
+                },
               ),
             ),
 
@@ -2174,69 +2251,6 @@ class UnifiedNodeShellCard extends StatelessWidget {
             ],
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _buildStrategyPill({
-    required ColorScheme scheme,
-    required bool isDark,
-    required Color cardBg,
-    required NodeSelectionMode mode,
-    required bool selected,
-  }) {
-    final (icon, label) = _selectionSpec(mode);
-    final fg = selected ? scheme.primary : scheme.onSurfaceVariant;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        if (selected) return;
-        HapticFeedback.selectionClick();
-        onSelectionModeChanged(mode);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-        height: 36,
-        decoration: BoxDecoration(
-          color: selected
-              ? (isDark ? scheme.primary.withValues(alpha: 0.18) : cardBg)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(11),
-          boxShadow: (selected && !isDark)
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.05),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  ),
-                ]
-              : const [],
-        ),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15.5, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -2392,8 +2406,11 @@ class UnifiedNodeShellCard extends StatelessWidget {
             ),
           ),
         ),
-        if (expanded)
-          Padding(
+        AxiomCollapsibleSection(
+          key: ValueKey<String>('region_${bucket.key}'),
+          expanded: expanded,
+          itemCount: bucket.items.length,
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -2455,6 +2472,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
               },
             ),
           ),
+        ),
       ],
     );
   }
@@ -2709,7 +2727,7 @@ class _GroupPickerSheetState extends State<GroupPickerSheet> {
 
 /// Unified equal-width 2-column (mobile) / 3-5 column (tablet/desktop) node & policy tile.
 /// Removes uninformative left protocol icons to maximize title room; uses 4-tier WCAG AA latency colors.
-class UnifiedNodeGridTile extends StatelessWidget {
+class UnifiedNodeGridTile extends StatefulWidget {
   const UnifiedNodeGridTile({
     super.key,
     this.width,
@@ -2742,31 +2760,40 @@ class UnifiedNodeGridTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<UnifiedNodeGridTile> createState() => _UnifiedNodeGridTileState();
+}
+
+class _UnifiedNodeGridTileState extends State<UnifiedNodeGridTile> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final upper = label.toUpperCase();
-    final isChained = memberNode?.isChained ?? false;
+    final reduceMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) == true;
+    final upper = widget.label.toUpperCase();
+    final isChained = widget.memberNode?.isChained ?? false;
 
     final String subLabel;
     final Color subColor;
-    if (customSubLabel != null && customSubLabel!.isNotEmpty) {
-      subLabel = customSubLabel!;
+    if (widget.customSubLabel != null && widget.customSubLabel!.isNotEmpty) {
+      subLabel = widget.customSubLabel!;
       subColor = isChained ? scheme.primary : scheme.onSurfaceVariant;
-    } else if (isAutoFastest) {
+    } else if (widget.isAutoFastest) {
       subLabel = tr('Auto · Lowest Ping');
       subColor = scheme.primary;
     } else if (isChained) {
       final base = trArgs('Chain · {proto}', {
-        'proto': memberNode!.protocol.displayName,
+        'proto': widget.memberNode!.protocol.displayName,
       });
-      subLabel = (sourceLabel != null && sourceLabel!.isNotEmpty)
-          ? '$sourceLabel · $base'
+      subLabel = (widget.sourceLabel != null && widget.sourceLabel!.isNotEmpty)
+          ? '${widget.sourceLabel} · $base'
           : base;
       subColor = scheme.primary;
-    } else if (memberNode != null) {
-      final cleaned = NodeDisplayCleaner.clean(memberNode!);
-      subLabel = cleaned.buildSubtitle(sourceLabel: sourceLabel);
+    } else if (widget.memberNode != null) {
+      final cleaned = NodeDisplayCleaner.clean(widget.memberNode!);
+      subLabel = cleaned.buildSubtitle(sourceLabel: widget.sourceLabel);
       subColor = scheme.onSurfaceVariant;
     } else if (upper == 'DIRECT') {
       subLabel = tr('Direct');
@@ -2774,7 +2801,7 @@ class UnifiedNodeGridTile extends StatelessWidget {
     } else if (upper.startsWith('REJECT')) {
       subLabel = tr('Block');
       subColor = scheme.error;
-    } else if (isPolicyGroup) {
+    } else if (widget.isPolicyGroup) {
       subLabel = tr('Policy Group');
       subColor = scheme.tertiary;
     } else {
@@ -2782,12 +2809,49 @@ class UnifiedNodeGridTile extends StatelessWidget {
       subColor = scheme.onSurfaceVariant;
     }
 
-    final restingFill = nestedInCard
+    final restingFill = widget.nestedInCard
         ? MifanSurfaceLevel.block.colorOf(scheme)
         : MifanSurfaceLevel.card.colorOf(scheme);
-    final bgColor = selected
+    final bgColor = widget.selected
         ? scheme.primary.withValues(alpha: isDark ? 0.22 : 0.11)
         : restingFill;
+
+    final Widget latencySlot;
+    if (widget.isTesting) {
+      latencySlot = const SizedBox(
+        key: ValueKey<String>('testing'),
+        width: 11,
+        height: 11,
+        child: CircularProgressIndicator(strokeWidth: 1.8),
+      );
+    } else if (widget.delayMs != null) {
+      latencySlot = Text(
+        formatLatency(widget.delayMs),
+        key: ValueKey<String>('delay_${widget.delayMs}'),
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: MifanTheme.latencyColor(widget.delayMs, context),
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      );
+    } else if (widget.memberNode != null) {
+      latencySlot = Text(
+        tr('N/A'),
+        key: const ValueKey<String>('na'),
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+        ),
+      );
+    } else {
+      latencySlot = const SizedBox.shrink(key: ValueKey<String>('empty'));
+    }
 
     final Widget tileBody = Column(
       mainAxisSize: MainAxisSize.max,
@@ -2797,13 +2861,13 @@ class UnifiedNodeGridTile extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (isAutoFastest) ...[
+            if (widget.isAutoFastest) ...[
               Padding(
                 padding: const EdgeInsets.only(top: 1.5),
                 child: Icon(
                   Icons.bolt_outlined,
                   size: 14,
-                  color: selected ? scheme.primary : scheme.onSurface,
+                  color: widget.selected ? scheme.primary : scheme.onSurface,
                 ),
               ),
               const SizedBox(width: 3),
@@ -2820,30 +2884,41 @@ class UnifiedNodeGridTile extends StatelessWidget {
             ],
             Expanded(
               child: Text(
-                label,
-                maxLines: spacious ? 3 : 2,
+                widget.label,
+                maxLines: widget.spacious ? 3 : 2,
                 softWrap: true,
-                overflow:
-                    spacious ? TextOverflow.visible : TextOverflow.ellipsis,
+                overflow: widget.spacious
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: spacious ? 14 : 13.5,
+                  fontSize: widget.spacious ? 14 : 13.5,
                   height: 1.26,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected ? scheme.primary : scheme.onSurface,
+                  fontWeight:
+                      widget.selected ? FontWeight.w700 : FontWeight.w600,
+                  color: widget.selected ? scheme.primary : scheme.onSurface,
                 ),
               ),
             ),
-            if (selected) ...[
-              const SizedBox(width: 5),
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.check_circle_rounded,
-                  size: 15,
-                  color: scheme.primary,
-                ),
+            AnimatedSwitcher(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 145),
+              transitionBuilder: (child, anim) => ScaleTransition(
+                scale: anim,
+                child: FadeTransition(opacity: anim, child: child),
               ),
-            ],
+              child: widget.selected
+                  ? Padding(
+                      key: const ValueKey<bool>(true),
+                      padding: const EdgeInsets.only(left: 5, top: 1),
+                      child: Icon(
+                        Icons.check_circle_rounded,
+                        size: 15,
+                        color: scheme.primary,
+                      ),
+                    )
+                  : const SizedBox.shrink(key: ValueKey<bool>(false)),
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -2862,63 +2937,62 @@ class UnifiedNodeGridTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            if (isTesting)
-              const SizedBox(
-                width: 11,
-                height: 11,
-                child: CircularProgressIndicator(strokeWidth: 1.8),
-              )
-            else if (delayMs != null)
-              Text(
-                formatLatency(delayMs),
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: MifanTheme.latencyColor(delayMs, context),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              )
-            else if (memberNode != null)
-              Text(
-                tr('N/A'),
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+            AnimatedSwitcher(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+                  child: child,
                 ),
               ),
+              child: latencySlot,
+            ),
           ],
         ),
       ],
     );
 
-    final card = Material(
-      color: bgColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: spacious ? 12 : 11,
-            vertical: spacious ? 10 : 8.5,
+    final card = AnimatedScale(
+      scale: (_pressed && !reduceMotion) ? 0.978 : 1.0,
+      duration: const Duration(milliseconds: 95),
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 155),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHighlightChanged: (v) {
+              if (_pressed != v) setState(() => _pressed = v);
+            },
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.spacious ? 12 : 11,
+                vertical: widget.spacious ? 10 : 8.5,
+              ),
+              child: tileBody,
+            ),
           ),
-          child: tileBody,
         ),
       ),
     );
 
-    if (width != null) {
+    if (widget.width != null) {
       return ConstrainedBox(
         constraints: BoxConstraints(
-          minWidth: width!,
-          maxWidth: width!,
+          minWidth: widget.width!,
+          maxWidth: widget.width!,
           minHeight: 60,
         ),
         child: card,
@@ -3266,9 +3340,13 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
             ),
           ),
         ),
-        if (expanded) ...[
-          const SizedBox(height: 8),
-          LayoutBuilder(
+        AxiomCollapsibleSection(
+          key: ValueKey<String>('region_${bucket.key}'),
+          expanded: expanded,
+          itemCount: bucket.items.length,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth;
               final cols = isSpacious
@@ -3335,7 +3413,8 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
               );
             },
           ),
-        ],
+          ),
+        ),
       ],
     );
   }
@@ -3379,6 +3458,7 @@ class DesktopPrecisionNodeCell extends StatefulWidget {
 
 class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -3409,6 +3489,9 @@ class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
         onTap: () {
           HapticFeedback.selectionClick();
           widget.onTap();
@@ -3418,16 +3501,23 @@ class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
           widget.onDoubleTap();
         },
         onSecondaryTapUp: (d) => widget.onContextMenu(d.globalPosition),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
+        child: AnimatedScale(
+          scale: (_pressed &&
+                  MediaQuery.maybeDisableAnimationsOf(context) != true)
+              ? 0.982
+              : 1.0,
+          duration: const Duration(milliseconds: 90),
           curve: Curves.easeOutCubic,
-          constraints: const BoxConstraints(minHeight: 62),
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: borderColor, width: borderWidth),
-          ),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 145),
+            curve: Curves.easeOutCubic,
+            constraints: const BoxConstraints(minHeight: 62),
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: borderColor, width: borderWidth),
+            ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -3525,35 +3615,54 @@ class _DesktopPrecisionNodeCellState extends State<DesktopPrecisionNodeCell> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  if (widget.isTesting)
-                    const SizedBox(
-                      width: 11,
-                      height: 11,
-                      child: CircularProgressIndicator(strokeWidth: 1.7),
-                    )
-                  else if (widget.delayMs != null)
-                    Text(
-                      formatLatency(widget.delayMs),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: MifanTheme.latencyColor(widget.delayMs, context),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    )
-                  else
-                    Text(
-                      tr('N/A'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: dk.ink3.withValues(alpha: 0.78),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 145),
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(
+                        scale:
+                            Tween<double>(begin: 0.90, end: 1.0).animate(anim),
+                        child: child,
                       ),
                     ),
+                    child: widget.isTesting
+                        ? const SizedBox(
+                            key: ValueKey<String>('testing'),
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(strokeWidth: 1.7),
+                          )
+                        : (widget.delayMs != null
+                            ? Text(
+                                formatLatency(widget.delayMs),
+                                key: ValueKey<String>('d_${widget.delayMs}'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: MifanTheme.latencyColor(
+                                    widget.delayMs,
+                                    context,
+                                  ),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              )
+                            : Text(
+                                tr('N/A'),
+                                key: const ValueKey<String>('na'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: dk.ink3.withValues(alpha: 0.78),
+                                ),
+                              )),
+                  ),
                 ],
               ),
             ],
           ),
+        ),
         ),
       ),
     );

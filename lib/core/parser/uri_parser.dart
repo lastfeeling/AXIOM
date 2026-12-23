@@ -27,6 +27,7 @@ class ShareUriParser {
         'hy2' || 'hysteria2' => _parseHysteria2(line, groupId),
         'tuic' => _parseTuic(line, groupId),
         'anytls' => _parseAnyTls(line, groupId),
+        'tsubasa' => _parseTsubasa(line, groupId),
         'wg' || 'wireguard' => _parseWireGuard(line, groupId),
         'socks' || 'socks5' => _parseSocks(line, groupId),
         'http' || 'https' => _parseHttp(line, groupId, scheme == 'https'),
@@ -460,6 +461,43 @@ class ShareUriParser {
     );
   }
 
+  static ProxyNode? _parseTsubasa(String line, String groupId) {
+    final uri = Uri.parse(line);
+    if (uri.host.isEmpty) return null;
+    final q = uri.queryParameters;
+    final port = uri.hasPort ? uri.port : 15300;
+    final password = uri.userInfo.isNotEmpty
+        ? Uri.decodeComponent(uri.userInfo).trim()
+        : (q['password'] ?? q['psk'] ?? '').trim();
+    final fec = q['fec'] == null ? true : _isTruthy(q['fec']);
+    final obfs = _isTruthy(q['obfs']);
+    final rawLook = (q['look'] ?? '').trim().toLowerCase();
+    final look = switch (rawLook) {
+      'none' || 'off' || '0' => '',
+      '' => obfs ? '' : 'quic',
+      _ => rawLook,
+    };
+    final lookName = (q['look_name'] ?? q['sni'] ?? '').trim();
+    final paths = (int.tryParse((q['paths'] ?? '').trim()) ?? 4).clamp(1, 16);
+    final hopSec = _parseDurationSeconds(q['hop'] ?? q['hop_interval']);
+
+    return ProxyNode(
+      id: generateId('n'),
+      groupId: groupId,
+      name: _decodeFragment(uri.fragment, '${uri.host}:$port'),
+      protocol: ProxyProtocol.tsubasa,
+      server: uri.host,
+      port: port,
+      password: password,
+      tsubasaFec: fec,
+      tsubasaObfs: obfs && look.isEmpty,
+      tsubasaLook: look,
+      tsubasaLookName: lookName,
+      tsubasaPaths: paths,
+      hopIntervalSec: hopSec,
+    );
+  }
+
   static (bool, String) _parseEchParam(String? raw) {
     if (raw == null || raw.trim().isEmpty) return (false, '');
     final s = raw.trim();
@@ -695,6 +733,20 @@ class ShareUriParser {
         };
         final qStr = params.isEmpty ? '' : '?${_encodeQuery(params)}';
         return 'anytls://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}$qStr#$frag';
+
+      case ProxyProtocol.tsubasa:
+        final lookVal = node.tsubasaLook.isEmpty ? 'none' : node.tsubasaLook;
+        final params = <String, String>{
+          'fec': node.tsubasaFec ? '1' : '0',
+          'look': lookVal,
+          if (node.tsubasaLook == 'quic' && node.tsubasaLookName.isNotEmpty)
+            'sni': node.tsubasaLookName,
+          if (node.tsubasaLook.isEmpty && node.tsubasaObfs) 'obfs': '1',
+          'paths': '${node.tsubasaPaths.clamp(1, 16)}',
+          if (node.hopIntervalSec != null && node.hopIntervalSec! > 0)
+            'hop': '${node.hopIntervalSec}s',
+        };
+        return 'tsubasa://${Uri.encodeComponent(node.password)}@$hostFormatted:${node.port}?${_encodeQuery(params)}#$frag';
 
       case ProxyProtocol.wireguard:
         final params = <String, String>{

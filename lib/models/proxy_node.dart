@@ -48,6 +48,11 @@ class ProxyNode {
     this.wgLocalAddresses = const [],
     this.wgReserved = const [],
     this.wgMtu,
+    this.tsubasaFec = true,
+    this.tsubasaObfs = false,
+    this.tsubasaLook = 'quic',
+    this.tsubasaLookName = '',
+    this.tsubasaPaths = 4,
     this.tlsFragment = false,
     this.tlsRecordFragment = false,
     this.echEnabled = false,
@@ -116,6 +121,13 @@ class ProxyNode {
   final List<String> wgLocalAddresses;
   final List<int> wgReserved;
   final int? wgMtu;
+
+  /// Tsubasa Wire-310 protocol options.
+  final bool tsubasaFec;
+  final bool tsubasaObfs;
+  final String tsubasaLook;
+  final String tsubasaLookName;
+  final int tsubasaPaths;
 
   /// Anti-censorship TLS options (sing-box v1.12+).
   final bool tlsFragment;
@@ -201,6 +213,11 @@ class ProxyNode {
     List<int>? wgReserved,
     int? wgMtu,
     bool clearWgMtu = false,
+    bool? tsubasaFec,
+    bool? tsubasaObfs,
+    String? tsubasaLook,
+    String? tsubasaLookName,
+    int? tsubasaPaths,
     bool? tlsFragment,
     bool? tlsRecordFragment,
     bool? echEnabled,
@@ -266,6 +283,11 @@ class ProxyNode {
       wgLocalAddresses: wgLocalAddresses ?? this.wgLocalAddresses,
       wgReserved: wgReserved ?? this.wgReserved,
       wgMtu: clearWgMtu ? null : (wgMtu ?? this.wgMtu),
+      tsubasaFec: tsubasaFec ?? this.tsubasaFec,
+      tsubasaObfs: tsubasaObfs ?? this.tsubasaObfs,
+      tsubasaLook: tsubasaLook ?? this.tsubasaLook,
+      tsubasaLookName: tsubasaLookName ?? this.tsubasaLookName,
+      tsubasaPaths: tsubasaPaths ?? this.tsubasaPaths,
       tlsFragment: tlsFragment ?? this.tlsFragment,
       tlsRecordFragment: tlsRecordFragment ?? this.tlsRecordFragment,
       echEnabled: echEnabled ?? this.echEnabled,
@@ -328,6 +350,11 @@ class ProxyNode {
         if (wgLocalAddresses.isNotEmpty) 'wgLocalAddresses': wgLocalAddresses,
         if (wgReserved.isNotEmpty) 'wgReserved': wgReserved,
         if (wgMtu != null) 'wgMtu': wgMtu,
+        if (!tsubasaFec) 'tsubasaFec': false,
+        if (tsubasaObfs) 'tsubasaObfs': true,
+        if (tsubasaLook != 'quic') 'tsubasaLook': tsubasaLook,
+        if (tsubasaLookName.isNotEmpty) 'tsubasaLookName': tsubasaLookName,
+        if (tsubasaPaths != 4) 'tsubasaPaths': tsubasaPaths,
         if (tlsFragment) 'tlsFragment': true,
         if (tlsRecordFragment) 'tlsRecordFragment': true,
         if (echEnabled) 'echEnabled': true,
@@ -415,6 +442,11 @@ class ProxyNode {
       wgLocalAddresses: wgAddrs,
       wgReserved: wgRes,
       wgMtu: (json['wgMtu'] as num?)?.toInt(),
+      tsubasaFec: json['tsubasaFec'] != false,
+      tsubasaObfs: json['tsubasaObfs'] == true,
+      tsubasaLook: json['tsubasaLook']?.toString() ?? 'quic',
+      tsubasaLookName: json['tsubasaLookName']?.toString() ?? '',
+      tsubasaPaths: ((json['tsubasaPaths'] as num?)?.toInt() ?? 4).clamp(1, 16),
       tlsFragment: json['tlsFragment'] == true,
       tlsRecordFragment: json['tlsRecordFragment'] == true,
       echEnabled: json['echEnabled'] == true,

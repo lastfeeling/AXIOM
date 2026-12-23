@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/app_settings.dart';
+import '../ui/motion_primitives.dart';
 
 /// FlClash-inspired 4-level surface elevation hierarchy:
 /// - Light: `page` (tone ~94) -> `card` (tone ~98) -> `block` (tone ~94) -> `inset` (tone ~90)
@@ -342,6 +344,15 @@ class MifanTheme {
       primaryTextTheme: baseTextTheme,
       scaffoldBackgroundColor: pageBg,
       dividerColor: subtleDivider,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: AxiomDesktopPageTransitionsBuilder(),
+          TargetPlatform.linux: AxiomDesktopPageTransitionsBuilder(),
+        },
+      ),
       scrollbarTheme: ScrollbarThemeData(
         thickness: const WidgetStatePropertyAll(6),
         radius: const Radius.circular(99),

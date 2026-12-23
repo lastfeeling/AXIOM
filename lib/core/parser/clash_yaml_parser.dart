@@ -64,6 +64,7 @@ class ClashYamlParser {
       'hysteria2' || 'hy2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
       'anytls' || 'any_tls' => ProxyProtocol.anytls,
+      'tsubasa' || 'tsubasa-tun' || 'tsubasa_tun' => ProxyProtocol.tsubasa,
       'wireguard' || 'wg' => ProxyProtocol.wireguard,
       'socks5' || 'socks' => ProxyProtocol.socks,
       'http' || 'https' => ProxyProtocol.http,
@@ -81,7 +82,9 @@ class ClashYamlParser {
     final rawPort = m['port'] ?? firstPeer?['port'];
     final port = (rawPort as num?)?.toInt() ??
         int.tryParse(rawPort?.toString() ?? '') ??
-        (protocol == ProxyProtocol.wireguard ? 51820 : 0);
+        (protocol == ProxyProtocol.wireguard
+            ? 51820
+            : (protocol == ProxyProtocol.tsubasa ? 15300 : 0));
     if (server.isEmpty || port <= 0) return null;
 
     final name = m['name']?.toString().trim().isNotEmpty == true
@@ -267,7 +270,7 @@ class ClashYamlParser {
       obfsPassword: m['obfs-password']?.toString() ?? '',
       serverPorts: m['ports']?.toString() ?? '',
       hopIntervalSec: _parseDurationSeconds(
-        m['hop-interval'] ?? m['hop_interval'],
+        m['hop-interval'] ?? m['hop_interval'] ?? m['hop'],
       ),
       congestionControl: m['congestion-controller']?.toString() ?? 'bbr',
       udpRelayMode: m['udp-relay-mode']?.toString() ?? 'native',
@@ -288,6 +291,21 @@ class ClashYamlParser {
       wgLocalAddresses: wgAddresses,
       wgReserved: wgReserved,
       wgMtu: wgMtu,
+      tsubasaFec: m['fec'] != false,
+      tsubasaObfs: m['obfs'] == true,
+      tsubasaLook: () {
+        final rawLook = m['look']?.toString().trim().toLowerCase() ?? '';
+        if (rawLook == 'none') return '';
+        if (rawLook.isNotEmpty) return rawLook;
+        return m['obfs'] == true ? '' : 'quic';
+      }(),
+      tsubasaLookName: _firstNonEmpty([
+            m['look-name'],
+            m['look_name'],
+            if (protocol == ProxyProtocol.tsubasa) m['sni'],
+          ]) ??
+          '',
+      tsubasaPaths: (_parseOptionalInt(m['paths']) ?? 4).clamp(1, 16),
       tlsFragment: tlsFragment,
       tlsRecordFragment: tlsRecordFragment,
       echEnabled: echEnabled,

@@ -6,6 +6,9 @@ on:
       sing_box_version:
         description: 'sing-box release version (without v)'
         default: '1.14.6'
+      tsubasa_ref:
+        description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
+        default: 'ca860c40641ed982b80ced9fae0519086a6876cb'
 
 jobs:
   build-windows:
@@ -14,7 +17,45 @@ jobs:
       - name: Checkout AXIOM
         uses: actions/checkout@v4
 
-      - name: Fetch sing-box.exe & 20 .srs rulesets
+      - name: Clone sing-box & tsubasa for Windows build
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "v${{ github.event.inputs.sing_box_version || '1.14.6' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git init tsubasa-tmp
+          Push-Location tsubasa-tmp
+          git remote add origin https://github.com/AFK-in-RL/tsubasa.git
+          git fetch --depth 1 origin "${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}"
+          git checkout FETCH_HEAD
+          Pop-Location
+          python scripts/patch_singbox_tsubasa.py sing-box-tmp ../tsubasa-tmp
+
+      - name: Set up Go matching patched sing-box/go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'sing-box-tmp/go.mod'
+          cache: false
+
+      - name: Build Windows sing-box.exe with native Tsubasa outbound
+        shell: pwsh
+        run: |
+          $env:GOTOOLCHAIN = 'local'
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          New-Item -ItemType Directory -Force -Path "tools/sing-box" | Out-Null
+          $outExe = (Resolve-Path "tools/sing-box").Path + "\sing-box.exe"
+          Push-Location sing-box-tmp
+          go mod tidy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tags = "with_tsubasa," + (Get-Content "release/DEFAULT_BUILD_TAGS_OTHERS" -Raw).Trim()
+          $ldflags = "-X 'github.com/sagernet/sing-box/constant.Version=${{ github.event.inputs.sing_box_version || '1.14.6' }}-tsubasa' -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid="
+          go build -trimpath -buildvcs=false -tags $tags -ldflags $ldflags -o $outExe ./cmd/sing-box
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Remove-Item -Recurse -Force sing-box-tmp, tsubasa-tmp
+          & $outExe version
+
+      - name: Fetch 20 .srs binary rulesets
         shell: pwsh
         run: |
           ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ github.event.inputs.sing_box_version || '1.14.6' }}"
@@ -38,6 +79,11 @@ jobs:
           flutter build windows --release
           $rel = "build/windows/x64/runner/Release"
           Copy-Item "tools/sing-box/sing-box.exe" "$rel/sing-box.exe" -Force
+          $verOut = (& "$rel/sing-box.exe" version | Out-String)
+          Write-Host $verOut
+          if ($verOut -notmatch "-tsubasa") {
+            throw "Expected Tsubasa-enabled sing-box.exe, got: $verOut"
+          }
           New-Item -ItemType Directory -Path "$rel/cores" -Force | Out-Null
           Set-Content -Path "$rel/cores/README.txt" -Value "Drop optional mihomo.exe or xray.exe into this folder to unlock additional cores in AXIOM Settings." -Encoding UTF8
 

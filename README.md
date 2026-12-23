@@ -29,10 +29,10 @@ Pre-built signed binaries are published on **[GitHub Releases](https://github.co
 
 | Platform | Package | Architecture | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | [`AXIOM-v1.0.17-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
-| **Windows 10 / 11** | [`AXIOM-v1.0.17-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
-| **Android 10+** | [`AXIOM-v1.0.17-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
-| **Android 10+** | [`AXIOM-v1.0.17-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
+| **Windows 10 / 11** | [`AXIOM-v1.0.19-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
+| **Windows 10 / 11** | [`AXIOM-v1.0.19-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
+| **Android 10+** | [`AXIOM-v1.0.19-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
+| **Android 10+** | [`AXIOM-v1.0.19-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
 
 Verify package integrity against `SHA256SUMS.txt` attached to each release.
 
@@ -57,7 +57,7 @@ Verify package integrity against `SHA256SUMS.txt` attached to each release.
   - **Disconnected Ephemeral Probing**: Spawns an isolated, TUN-free user-space `CommandServer` over loopback HTTP so concurrent `HTTP 204` latency checks work even while the VPN tunnel is disconnected.
 
 ### 3. Deterministic Routing, DNS &amp; Multi-Hop DAG Chains
-- **Multi-Protocol Support**: `VLESS` (XTLS-Vision &amp; REALITY), `VMess`, `Trojan`, `Shadowsocks` (AEAD &amp; 2022 Blake3), `Hysteria2` (Salamander QUIC), `TUIC v5`, `AnyTLS`, `WireGuard`, `SOCKS5`, and `HTTP/HTTPS`.
+- **Multi-Protocol Support**: `VLESS` (XTLS-Vision &amp; REALITY), `VMess`, `Trojan`, `Shadowsocks` (AEAD &amp; 2022 Blake3), `Hysteria2` (Salamander QUIC), `TUIC v5`, `AnyTLS`, `Tsubasa` (Wire-310 post-quantum + FEC/HARQ + multi-path QUIC camouflage), `WireGuard`, `SOCKS5`, and `HTTP/HTTPS`.
 - **Cycle-Checked Outbound Chains**: `ChainProxyValidator` enforces Directed Acyclic Graph (DAG) invariants across multi-hop `detour` topologies (`Client -> Entry Relay -> Exit Node -> Target`) and injects standalone chains into both Node Mode and Full Clash YAML profiles.
 - **Granular Policy Engine**: 32 built-in service routing categories backed by compiled `.srs` binary rule-sets (including dedicated per-service exit binding for AI developer endpoints such as **xAI / Grok**, OpenAI, Anthropic, Gemini, and Cursor), custom domain/CIDR/port/process/package rules, QUIC blocking, and split-horizon DoH / FakeIP DNS.
 - **Split-Route-Aware Service Unlock &amp; Traffic Analytics**: Symmetric Bento Exit IP &amp; customizable AI / streaming Service Unlock Quick Check (`ChatGPT`, `Claude`, `Gemini`, `Grok`, `Perplexity`, `Netflix`, `YouTube`, `TikTok`, `Max`, `Spotify`) routed through the live `mixedPort` policy engine, paired with failed connection diagnostics, one-tap quick routing rules, and persistent 30-day traffic rankings across Apps, Domains, and Nodes.

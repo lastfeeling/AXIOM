@@ -1034,6 +1034,25 @@ class SingBoxConfigCompiler {
         }
         _attachTls(out, node, defaultTls: true);
 
+      case ProxyProtocol.tsubasa:
+        out['password'] = node.password;
+        out['fec'] = node.tsubasaFec;
+        if (node.tsubasaLook.isNotEmpty) {
+          out['look'] = node.tsubasaLook;
+          final effectiveLookName = node.tsubasaLookName.trim().isNotEmpty
+              ? node.tsubasaLookName.trim()
+              : (node.sni.trim().isNotEmpty
+                  ? node.sni.trim()
+                  : 'www.cloudflare.com');
+          out['look_name'] = effectiveLookName;
+        } else if (node.tsubasaObfs) {
+          out['obfs'] = true;
+        }
+        out['paths'] = node.tsubasaPaths.clamp(1, 16);
+        if (node.hopIntervalSec != null && node.hopIntervalSec! > 0) {
+          out['hop'] = '${node.hopIntervalSec}s';
+        }
+
       case ProxyProtocol.wireguard:
         return compileWireGuardEndpoint(node, byId);
 

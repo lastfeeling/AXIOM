@@ -408,6 +408,17 @@ class ClashProviderResolver {
         if (n.minIdleSession != null) {
           m['min-idle-session'] = n.minIdleSession;
         }
+      case ProxyProtocol.tsubasa:
+        m['password'] = n.password;
+        m['fec'] = n.tsubasaFec;
+        m['look'] = n.tsubasaLook.isEmpty ? 'none' : n.tsubasaLook;
+        if (n.tsubasaLookName.isNotEmpty) {
+          m['look-name'] = n.tsubasaLookName;
+        }
+        if (n.tsubasaObfs) m['obfs'] = true;
+        m['paths'] = n.tsubasaPaths;
+        if (n.hopIntervalSec != null) m['hop'] = '${n.hopIntervalSec}s';
+        m['udp'] = true;
       case ProxyProtocol.wireguard:
         m['private-key'] = n.wgPrivateKey;
         m['public-key'] = n.wgPublicKey;

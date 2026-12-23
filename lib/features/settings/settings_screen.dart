@@ -358,7 +358,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ? Colors.white.withValues(alpha: 0.08)
                               : dk.sheetBg)
                           : Colors.transparent;
-                      return Container(
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 145),
+                        curve: Curves.easeOutCubic,
                         decoration: BoxDecoration(
                           color: fill,
                           borderRadius: BorderRadius.circular(8),
@@ -422,7 +424,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     },
                   ),
                 ),
-                Expanded(child: detailWidget),
+                Expanded(
+                  child: MediaQuery.maybeDisableAnimationsOf(context) == true
+                      ? detailWidget
+                      : AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 170),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, anim) {
+                            return FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.014),
+                                  end: Offset.zero,
+                                ).animate(anim),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: detailWidget,
+                        ),
+                ),
               ],
             ),
           ),

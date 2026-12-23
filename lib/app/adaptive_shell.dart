@@ -19,6 +19,7 @@ import '../ui/axiom_launch_actuator.dart';
 import '../ui/desktop_chrome.dart';
 import '../ui/liquid_glass/droplet_nav_bar.dart';
 import '../ui/liquid_glass/liquid_glass_widgets.dart';
+import '../ui/motion_primitives.dart';
 import 'providers.dart';
 
 enum _ShellTab { dashboard, subscriptions, routing, monitor, settings }
@@ -288,8 +289,9 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
                                 ],
                         ),
                         clipBehavior: Clip.antiAlias,
-                        child: IndexedStack(
+                        child: AxiomIndexedFadeStack(
                           index: safeDesktopIndex,
+                          axis: Axis.vertical,
                           children: [
                             _buildDesktopTabNavigator(
                               0,
@@ -385,8 +387,9 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
           return Scaffold(
             backgroundColor: Colors.transparent,
             extendBody: floatingBar,
-            body: IndexedStack(
+            body: AxiomIndexedFadeStack(
               index: safeMobileIdx,
+              axis: Axis.horizontal,
               children: mobilePages,
             ),
             bottomNavigationBar: DropletLiquidGlassNavBar(

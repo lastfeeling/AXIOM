@@ -152,50 +152,67 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: _searching
-            ? TextField(
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: tr('Search nodes, host, or protocol'),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                ),
-                onChanged: (v) => setState(() => _searchQuery = v),
-              )
-            : isWide
-                ? Text(tr('Nodes'))
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8.5),
-                          border: Border.all(
-                            color: scheme.onSurface.withValues(alpha: 0.09),
-                            width: 0.7,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.asset(
-                            'assets/images/axiom_logo.png',
-                            width: 28,
-                            height: 28,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      const Text(
-                        'AXIOM',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.4,
-                        ),
-                      ),
-                    ],
+        title: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 175),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              ...previousChildren,
+              if (currentChild != null) currentChild,
+            ],
+          ),
+          child: _searching
+              ? TextField(
+                  key: const ValueKey<String>('search_input'),
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    hintText: tr('Search nodes, host, or protocol'),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
                   ),
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                )
+              : isWide
+                  ? Text(
+                      tr('Nodes'),
+                      key: const ValueKey<String>('wide_title'),
+                    )
+                  : Row(
+                      key: const ValueKey<String>('brand_title'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8.5),
+                            border: Border.all(
+                              color: scheme.onSurface.withValues(alpha: 0.09),
+                              width: 0.7,
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.asset(
+                              'assets/images/axiom_logo.png',
+                              width: 28,
+                              height: 28,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        const Text(
+                          'AXIOM',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+        ),
         actions: [
           if (isWide && MediaQuery.sizeOf(context).width >= 900)
             Padding(
@@ -219,7 +236,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           else
             IconButton(
               tooltip: _searching ? tr('Close search') : tr('Search nodes'),
-              icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                transitionBuilder: (child, anim) => RotationTransition(
+                  turns: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  _searching ? Icons.close_rounded : Icons.search_rounded,
+                  key: ValueKey<bool>(_searching),
+                ),
+              ),
               onPressed: () {
                 setState(() {
                   _searching = !_searching;

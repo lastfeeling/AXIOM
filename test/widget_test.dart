@@ -2026,12 +2026,14 @@ rules:
     expect(find.byTooltip('Sort Nodes'), findsOneWidget);
     expect(find.text('Latency ^'), findsNothing);
     await tester.tap(find.text('Singapore'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
     // Region collapses cleanly while showing concise `Active` indicator if active
     expect(find.text('Singapore'), findsOneWidget);
     expect(find.text('Express 02'), findsNothing);
 
     await tester.tap(find.text('Singapore'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
     expect(find.text('Express 02'), findsOneWidget);
 

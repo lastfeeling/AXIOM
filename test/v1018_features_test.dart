@@ -972,11 +972,11 @@ rules:
       await tester.pumpAndSettle();
       // Specific-node custom rule -> US-AI-Dedicated-01
       expect(find.text('US-AI-Dedicated-01'), findsOneWidget);
-      // Live socket observed nodeName -> 新加坡-流媒体-02
+      // Live socket observed nodeName -> SG-Streaming-02 (Unicode escaped)
       expect(find.text('\u65b0\u52a0\u5761-\u6d41\u5a92\u4f53-02'), findsOneWidget);
-      // Auto Fastest urltest winner unwound via proxyGroups.now -> pro-香港-05 (Gemini & YouTube)
+      // Auto Fastest urltest winner unwound via proxyGroups.now -> pro-HK-05 (Gemini & YouTube)
       expect(find.text('pro-\u9999\u6e2f-05'), findsNWidgets(2));
-      // Direct custom rule -> 直连
+      // Direct custom rule -> localized Direct badge
       expect(find.text(tr('Direct')), findsOneWidget);
       await maybeCapturePng(
         tester,

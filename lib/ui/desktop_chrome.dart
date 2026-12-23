@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/theme.dart';
+import '../ui/motion_primitives.dart';
 
 /// Shared Architectural Inset-Sheet surface & hairline tokens for Windows / wide
 /// desktop (`width >= 720`), faithfully mirroring AXIOM's redesigned Desktop UI
@@ -271,6 +272,75 @@ class DesktopSegmentBar<T> extends StatelessWidget {
     final activeBg = dk.isDark
         ? Colors.white.withValues(alpha: 0.10)
         : dk.sheetBg;
+
+    if (expand && items.isNotEmpty) {
+      final selectedIdx = items.indexWhere((e) => e.value == selected);
+      final safeIdx = selectedIdx >= 0 ? selectedIdx : 0;
+      return AxiomSlidingSegmentedTrack(
+        count: items.length,
+        selectedIndex: safeIdx,
+        height: 26,
+        trackRadius: 8,
+        thumbRadius: 6,
+        trackPadding: 2,
+        gap: 2,
+        trackColor: dk.subtleBg,
+        thumbColor: activeBg,
+        trackBorder: Border.all(color: dk.border, width: 1),
+        thumbShadows: !dk.isDark
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.07),
+                  blurRadius: 2,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : const [],
+        onSelect: (idx) {
+          final target = items[idx].value;
+          if (target == selected) return;
+          HapticFeedback.selectionClick();
+          onChanged(target);
+        },
+        itemBuilder: (context, idx, isSelected) {
+          final item = items[idx];
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (item.icon != null) ...[
+                  Icon(
+                    item.icon,
+                    size: 12,
+                    color: isSelected ? dk.ink : dk.ink2,
+                  ),
+                  const SizedBox(width: 3),
+                ],
+                Flexible(
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 140),
+                    curve: Curves.easeOutCubic,
+                    style: TextStyle(
+                      fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+                      fontSize: 12,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color: isSelected ? dk.ink : dk.ink2,
+                    ),
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
 
     final children = <Widget>[
       for (final item in items)

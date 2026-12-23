@@ -53,6 +53,9 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
 
   bool get _isMorphOn => widget.isConnected || widget.isBusy;
 
+  double get _targetMorph =>
+      widget.isConnected ? 1.0 : (widget.isBusy ? 0.48 : 0.0);
+
   @override
   void initState() {
     super.initState();
@@ -60,9 +63,9 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
 
     _morphController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 470),
-      reverseDuration: const Duration(milliseconds: 390),
-      value: widget.isConnected ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 450),
+      reverseDuration: const Duration(milliseconds: 370),
+      value: _targetMorph,
     );
 
     _burstController = AnimationController(
@@ -70,10 +73,11 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
       duration: const Duration(milliseconds: 760),
     );
 
-    // 16.8s super-cycle aligns 2.8s comet/sonar (6x), 4.2s aurora (4x), 1.86s wave (9x)
+    // 8.4s post-ignition / wake cycle (3x 2.8s sonar/comet, 2x 4.2s aurora)
+    // that settles cleanly to 0% idle GPU once completed unless busy or hovered.
     _ambientController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 16800),
+      duration: const Duration(milliseconds: 8400),
     );
 
     _pressController = AnimationController(
@@ -82,8 +86,10 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
       reverseDuration: const Duration(milliseconds: 340),
     );
 
-    if (_isMorphOn) {
+    if (widget.isBusy) {
       _ambientController.repeat();
+    } else if (widget.isConnected) {
+      _ambientController.forward(from: 0.0);
     }
   }
 
@@ -92,19 +98,36 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
     final resumed = state == AppLifecycleState.resumed;
     if (resumed == _appResumed) return;
     _appResumed = resumed;
-    _syncAmbientTicker();
+    _syncAmbientTicker(wakeBurst: resumed && widget.isConnected);
   }
 
-  void _syncAmbientTicker() {
+  void _wakeAmbient() {
     final reduceMotion =
         mounted && MediaQuery.maybeDisableAnimationsOf(context) == true;
-    final shouldRun = _appResumed && !reduceMotion && _isMorphOn;
-    if (shouldRun) {
+    if (!_appResumed || reduceMotion || !_isMorphOn) return;
+    if (widget.isBusy) {
       if (!_ambientController.isAnimating) {
         _ambientController.repeat();
       }
-    } else if (_ambientController.isAnimating) {
-      _ambientController.stop();
+    } else if (!_ambientController.isAnimating) {
+      _ambientController.forward(from: 0.0);
+    }
+  }
+
+  void _syncAmbientTicker({bool wakeBurst = false}) {
+    final reduceMotion =
+        mounted && MediaQuery.maybeDisableAnimationsOf(context) == true;
+    final shouldAllow = _appResumed && !reduceMotion && _isMorphOn;
+    if (!shouldAllow) {
+      if (_ambientController.isAnimating) {
+        _ambientController.stop();
+      }
+      return;
+    }
+    if (widget.isBusy) {
+      _ambientController.repeat();
+    } else if (wakeBurst) {
+      _ambientController.forward(from: 0.0);
     }
   }
 
@@ -117,8 +140,6 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
   @override
   void didUpdateWidget(covariant AxiomLaunchActuator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final wasOn = oldWidget.isConnected || oldWidget.isBusy;
-    final nowOn = _isMorphOn;
     final reduceMotion =
         MediaQuery.maybeDisableAnimationsOf(context) == true;
 
@@ -126,16 +147,34 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
       _burstController.forward(from: 0.0);
     }
 
-    if (wasOn != nowOn) {
+    final target = _targetMorph;
+    if ((target - _morphController.value).abs() > 0.001 ||
+        oldWidget.isConnected != widget.isConnected ||
+        oldWidget.isBusy != widget.isBusy) {
       if (reduceMotion) {
-        _morphController.value = nowOn ? 1.0 : 0.0;
-      } else if (nowOn) {
-        _morphController.forward();
+        _morphController.value = target;
+      } else if (target >= 0.999) {
+        _morphController.animateTo(
+          1.0,
+          duration: const Duration(milliseconds: 440),
+        );
+      } else if (target <= 0.001) {
+        _morphController.animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 360),
+        );
       } else {
-        _morphController.reverse();
+        _morphController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 240),
+        );
       }
     }
-    _syncAmbientTicker();
+
+    final becameActive =
+        (!oldWidget.isConnected && widget.isConnected) ||
+        (oldWidget.isBusy && !widget.isBusy && widget.isConnected);
+    _syncAmbientTicker(wakeBurst: becameActive);
   }
 
   @override
@@ -195,95 +234,109 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
         ? Offset.zero
         : Offset(_pointerNorm.dx * 2.2, _pointerNorm.dy * 2.2);
 
-    return Semantics(
-      button: true,
-      toggled: widget.isConnected,
-      enabled: !widget.isBusy,
-      label: widget.isConnected ? tr('Disconnect') : tr('Connect'),
-      child: Tooltip(
-        message: widget.isConnected ? tr('Disconnect') : tr('Connect'),
-        waitDuration: const Duration(milliseconds: 500),
-        child: MouseRegion(
-          cursor: widget.isBusy
-              ? SystemMouseCursors.progress
-              : SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onHover: (e) => _handlePointerMove(e, dim),
-          onExit: (_) => _handlePointerExit(),
-          child: Focus(
-            child: Builder(
-              builder: (focusCtx) {
-                final hasFocus = Focus.of(focusCtx).hasFocus;
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: widget.isBusy
-                      ? null
-                      : (_) => _pressController.forward(),
-                  onTapUp: widget.isBusy
-                      ? null
-                      : (_) {
-                          _pressController.reverse();
-                          HapticFeedback.mediumImpact();
-                          widget.onToggle();
-                        },
-                  onTapCancel: () => _pressController.reverse(),
-                  child: SizedBox.square(
-                    dimension: dim,
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([
-                        _morphController,
-                        _burstController,
-                        _ambientController,
-                        _pressController,
-                      ]),
-                      builder: (context, _) {
-                        final rawMorph = _morphController.value;
-                        final isForward =
-                            _morphController.status == AnimationStatus.forward ||
-                                (_morphController.status ==
-                                        AnimationStatus.completed &&
-                                    _isMorphOn);
-                        final morph = reduceMotion
-                            ? rawMorph
-                            : (isForward
-                                ? _easeOutBack(rawMorph)
-                                : _easeOutCubic(rawMorph));
-                        final clampedMorph = morph.clamp(0.0, 1.0);
+    return RepaintBoundary(
+      child: Semantics(
+        button: true,
+        toggled: widget.isConnected,
+        enabled: !widget.isBusy,
+        label: widget.isConnected ? tr('Disconnect') : tr('Connect'),
+        child: Tooltip(
+          message: widget.isConnected ? tr('Disconnect') : tr('Connect'),
+          waitDuration: const Duration(milliseconds: 500),
+          child: MouseRegion(
+            cursor: widget.isBusy
+                ? SystemMouseCursors.progress
+                : SystemMouseCursors.click,
+            onEnter: (_) {
+              setState(() => _hovered = true);
+              _wakeAmbient();
+            },
+            onHover: (e) => _handlePointerMove(e, dim),
+            onExit: (_) => _handlePointerExit(),
+            child: Focus(
+              child: Builder(
+                builder: (focusCtx) {
+                  final hasFocus = Focus.of(focusCtx).hasFocus;
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: widget.isBusy
+                        ? null
+                        : (_) {
+                            _pressController.forward();
+                            _wakeAmbient();
+                          },
+                    onTapUp: widget.isBusy
+                        ? null
+                        : (_) {
+                            _pressController.reverse();
+                            HapticFeedback.mediumImpact();
+                            widget.onToggle();
+                          },
+                    onTapCancel: () => _pressController.reverse(),
+                    child: SizedBox.square(
+                      dimension: dim,
+                      child: AnimatedBuilder(
+                        animation: Listenable.merge([
+                          _morphController,
+                          _burstController,
+                          _ambientController,
+                          _pressController,
+                        ]),
+                        builder: (context, _) {
+                          final rawMorph = _morphController.value;
+                          final morph = reduceMotion
+                              ? rawMorph
+                              : (widget.isConnected
+                                  ? _easeOutBack(rawMorph)
+                                  : _easeOutCubic(rawMorph));
+                          final clampedMorph = morph.clamp(0.0, 1.0);
 
-                        final pressT = _pressController.value;
-                        final hoverScale =
-                            (_hovered && !reduceMotion) ? 1.035 : 1.0;
-                        final pressScale =
-                            1.0 - 0.12 * Curves.easeOutCubic.transform(pressT);
-                        final totalScale = hoverScale * pressScale;
+                          final pressT = _pressController.value;
+                          final hoverScale =
+                              (_hovered && !reduceMotion) ? 1.035 : 1.0;
+                          final pressScale =
+                              1.0 - 0.12 * Curves.easeOutCubic.transform(pressT);
+                          final totalScale = hoverScale * pressScale;
 
-                        final amb = _ambientController.value;
-                        // Settled live capsule wave when connected, morph finished, not hovered
-                        final isSettledActive = widget.isConnected &&
-                            !widget.isBusy &&
-                            rawMorph >= 0.999 &&
-                            !_hovered &&
-                            !reduceMotion;
+                          final amb = _ambientController.value;
+                          // Smoothly converge continuous ambient waves to 0% idle GPU at end of 8.4s cycle
+                          final dynamicEnergy = widget.isBusy
+                              ? 1.0
+                              : (_ambientController.isAnimating
+                                  ? (amb < 0.74
+                                      ? 1.0
+                                      : ((1.0 - amb) / 0.26).clamp(0.0, 1.0))
+                                  : 0.0);
 
-                        double leftScaleY = 1.0;
-                        double rightScaleY = 1.0;
-                        if (isSettledActive) {
-                          final waveCycle = (amb * 9.0) % 1.0;
-                          leftScaleY = _capsuleWaveA(waveCycle);
-                          rightScaleY = _capsuleWaveB(waveCycle);
-                        }
+                          final isSettledActive = widget.isConnected &&
+                              !widget.isBusy &&
+                              rawMorph >= 0.999 &&
+                              !_hovered &&
+                              !reduceMotion &&
+                              dynamicEnergy > 0.01;
 
-                        final radius = baseRadius +
-                            (activeRadius - baseRadius) * clampedMorph;
+                          double leftScaleY = 1.0;
+                          double rightScaleY = 1.0;
+                          if (isSettledActive) {
+                            final waveCycle = (amb * 5.0) % 1.0;
+                            leftScaleY =
+                                1.0 + (_capsuleWaveA(waveCycle) - 1.0) * dynamicEnergy;
+                            rightScaleY =
+                                1.0 + (_capsuleWaveB(waveCycle) - 1.0) * dynamicEnergy;
+                          }
 
-                        // Ambient breathing shadow strength
-                        final breathePhase =
-                            0.5 - 0.5 * math.cos(amb * 5.0 * math.pi * 2);
-                        final cometTurns =
-                            (amb * (widget.isBusy ? 16.0 : 6.0)) % 1.0;
-                        final auroraPhase = (amb * 4.0) % 1.0;
-                        final sonar1 = (amb * 6.0) % 1.0;
-                        final sonar2 = (sonar1 + 0.5) % 1.0;
+                          final radius = baseRadius +
+                              (activeRadius - baseRadius) * clampedMorph;
+
+                          // Ambient breathing shadow strength
+                          final breathePhase = (0.5 -
+                                  0.5 * math.cos(amb * 3.0 * math.pi * 2)) *
+                              dynamicEnergy;
+                          final cometTurns =
+                              (amb * (widget.isBusy ? 9.0 : 3.0)) % 1.0;
+                          final auroraPhase = (amb * 2.0) % 1.0;
+                          final sonar1 = (amb * 3.0) % 1.0;
+                          final sonar2 = (sonar1 + 0.5) % 1.0;
 
                         return Stack(
                           clipBehavior: Clip.none,
@@ -313,7 +366,7 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
 
                             // Layers 3 & 4: Continuous Sonar Halos + Dual Ignition Bursts
                             if (!reduceMotion &&
-                                (clampedMorph > 0.05 ||
+                                ((clampedMorph > 0.05 && dynamicEnergy > 0.01) ||
                                     _burstController.isAnimating))
                               Positioned.fill(
                                 child: IgnorePointer(
@@ -323,7 +376,7 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
                                       isDark: isDark,
                                       radius: activeRadius,
                                       activeOpacity: widget.isConnected
-                                          ? clampedMorph
+                                          ? clampedMorph * dynamicEnergy
                                           : 0.0,
                                       sonar1: sonar1,
                                       sonar2: sonar2,
@@ -371,6 +424,7 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
                                         auroraPhase: auroraPhase,
                                         breathePhase: breathePhase,
                                         cometTurns: cometTurns,
+                                        cometOpacity: dynamicEnergy,
                                         spotNorm: _pointerNorm,
                                         hovered: _hovered,
                                       ),
@@ -416,6 +470,7 @@ class _AxiomLaunchActuatorState extends State<AxiomLaunchActuator>
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -588,6 +643,7 @@ class _SquircleAuroraVesselPainter extends CustomPainter {
     required this.auroraPhase,
     required this.breathePhase,
     required this.cometTurns,
+    this.cometOpacity = 1.0,
     required this.spotNorm,
     required this.hovered,
   });
@@ -602,6 +658,7 @@ class _SquircleAuroraVesselPainter extends CustomPainter {
   final double auroraPhase;
   final double breathePhase;
   final double cometTurns;
+  final double cometOpacity;
   final Offset spotNorm;
   final bool hovered;
 
@@ -706,10 +763,11 @@ class _SquircleAuroraVesselPainter extends CustomPainter {
     }
 
     // 4. 1.5dp Rotating Fiber-Optic Squircle Perimeter Comet
-    if (fillProgress > 0.12) {
+    if (fillProgress > 0.12 && cometOpacity > 0.01) {
       final cometColor =
           (isMonochrome && isDark) ? const Color(0xFF09090B) : Colors.white;
       final startAngle = cometTurns * math.pi * 2;
+      final cometAlpha = fillProgress * cometOpacity;
       final cometStroke = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.6
@@ -721,8 +779,8 @@ class _SquircleAuroraVesselPainter extends CustomPainter {
           colors: [
             cometColor.withValues(alpha: 0.0),
             cometColor.withValues(alpha: 0.0),
-            cometColor.withValues(alpha: 0.22 * fillProgress),
-            cometColor.withValues(alpha: 0.88 * fillProgress),
+            cometColor.withValues(alpha: 0.22 * cometAlpha),
+            cometColor.withValues(alpha: 0.88 * cometAlpha),
             cometColor.withValues(alpha: 0.0),
           ],
           stops: const [0.0, 0.58, 0.78, 0.95, 1.0],
@@ -744,6 +802,7 @@ class _SquircleAuroraVesselPainter extends CustomPainter {
       old.auroraPhase != auroraPhase ||
       old.breathePhase != breathePhase ||
       old.cometTurns != cometTurns ||
+      old.cometOpacity != cometOpacity ||
       old.spotNorm != spotNorm ||
       old.hovered != hovered;
 }
@@ -988,7 +1047,7 @@ class _AxiomStatusBeaconState extends State<AxiomStatusBeacon>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2400),
+    duration: const Duration(milliseconds: 5400),
   );
   bool _appResumed = true;
 
@@ -996,25 +1055,33 @@ class _AxiomStatusBeaconState extends State<AxiomStatusBeacon>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.isConnected) {
+    if (widget.isBusy) {
       _controller.repeat();
+    } else if (widget.isConnected) {
+      _controller.forward(from: 0.0);
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
-    _syncTicker();
+    _syncTicker(wake: _appResumed && widget.isConnected);
   }
 
-  void _syncTicker() {
+  void _syncTicker({bool wake = false}) {
     final reduceMotion =
         mounted && MediaQuery.maybeDisableAnimationsOf(context) == true;
-    if (_appResumed && !reduceMotion && widget.isConnected) {
+    if (!_appResumed || reduceMotion || (!widget.isConnected && !widget.isBusy)) {
+      if (_controller.isAnimating) {
+        _controller.stop();
+        _controller.value = 0.0;
+      }
+      return;
+    }
+    if (widget.isBusy) {
       if (!_controller.isAnimating) _controller.repeat();
-    } else if (_controller.isAnimating) {
-      _controller.stop();
-      _controller.value = 0.0;
+    } else if (wake) {
+      _controller.forward(from: 0.0);
     }
   }
 
@@ -1027,8 +1094,9 @@ class _AxiomStatusBeaconState extends State<AxiomStatusBeacon>
   @override
   void didUpdateWidget(covariant AxiomStatusBeacon oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isConnected != widget.isConnected) {
-      _syncTicker();
+    if (oldWidget.isConnected != widget.isConnected ||
+        oldWidget.isBusy != widget.isBusy) {
+      _syncTicker(wake: !oldWidget.isConnected && widget.isConnected);
     }
   }
 
@@ -1046,35 +1114,43 @@ class _AxiomStatusBeaconState extends State<AxiomStatusBeacon>
         ? const Color(0xFF10B981)
         : (widget.isBusy ? const Color(0xFFF59E0B) : scheme.outline);
 
-    return SizedBox.square(
-      dimension: widget.size,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final p = _controller.value;
-          final spread = widget.isConnected && p < 0.72
-              ? 6.0 * Curves.easeOut.transform(p / 0.72)
-              : 0.0;
-          final ringAlpha = widget.isConnected && p < 0.72
-              ? 0.44 * (1.0 - Curves.easeOut.transform(p / 0.72))
-              : 0.0;
-          return DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: dotColor,
-              boxShadow: ringAlpha > 0.01
-                  ? [
-                      BoxShadow(
-                        color: const Color(0xFF10B981)
-                            .withValues(alpha: ringAlpha),
-                        spreadRadius: spread,
-                        blurRadius: 0,
-                      ),
-                    ]
-                  : const [],
-            ),
-          );
-        },
+    return RepaintBoundary(
+      child: SizedBox.square(
+        dimension: widget.size,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final raw = _controller.value;
+            final p = (raw * 3.0) % 1.0;
+            final activeAnim = _controller.isAnimating &&
+                (widget.isConnected || widget.isBusy);
+            final fadeTail = widget.isBusy
+                ? 1.0
+                : (raw < 0.72 ? 1.0 : ((1.0 - raw) / 0.28).clamp(0.0, 1.0));
+            final spread = activeAnim && p < 0.72
+                ? 6.0 * Curves.easeOut.transform(p / 0.72)
+                : 0.0;
+            final ringAlpha = activeAnim && p < 0.72
+                ? 0.44 * (1.0 - Curves.easeOut.transform(p / 0.72)) * fadeTail
+                : 0.0;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: dotColor,
+                boxShadow: ringAlpha > 0.01
+                    ? [
+                        BoxShadow(
+                          color: dotColor.withValues(alpha: ringAlpha),
+                          spreadRadius: spread,
+                          blurRadius: 0,
+                        ),
+                      ]
+                    : const [],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

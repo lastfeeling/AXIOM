@@ -162,6 +162,7 @@ class SingBoxJsonParser {
       'hysteria2' => ProxyProtocol.hysteria2,
       'tuic' => ProxyProtocol.tuic,
       'anytls' => ProxyProtocol.anytls,
+      'tsubasa' => ProxyProtocol.tsubasa,
       'socks' => ProxyProtocol.socks,
       'http' => ProxyProtocol.http,
       _ => null,
@@ -303,7 +304,7 @@ class SingBoxJsonParser {
       obfsType: obfsType,
       obfsPassword: obfsPass,
       serverPorts: serverPorts,
-      hopIntervalSec: _parseDurationSeconds(m['hop_interval']),
+      hopIntervalSec: _parseDurationSeconds(m['hop_interval'] ?? m['hop']),
       congestionControl: m['congestion_control']?.toString() ?? 'bbr',
       udpRelayMode: m['udp_relay_mode']?.toString() ?? 'native',
       idleSessionCheckInterval:
@@ -312,6 +313,16 @@ class SingBoxJsonParser {
       minIdleSession: (m['min_idle_session'] as num?)?.toInt(),
       plugin: m['plugin']?.toString() ?? '',
       pluginOpts: m['plugin_opts']?.toString() ?? '',
+      tsubasaFec: m['fec'] != false,
+      tsubasaObfs: m['obfs'] == true,
+      tsubasaLook: () {
+        final rawLook = m['look']?.toString().trim().toLowerCase() ?? '';
+        if (rawLook == 'none') return '';
+        if (rawLook.isNotEmpty) return rawLook;
+        return m['obfs'] == true ? '' : (protocol == ProxyProtocol.tsubasa ? '' : 'quic');
+      }(),
+      tsubasaLookName: m['look_name']?.toString() ?? '',
+      tsubasaPaths: ((m['paths'] as num?)?.toInt() ?? 4).clamp(1, 16),
       tlsFragment: tlsFragment,
       tlsRecordFragment: tlsRecordFragment,
       echEnabled: echEnabled,

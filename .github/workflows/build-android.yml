@@ -7,6 +7,9 @@ on:
       sing_box_version:
         description: 'sing-box tag to embed'
         default: 'v1.14.6'
+      tsubasa_ref:
+        description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
+        default: 'ca860c40641ed982b80ced9fae0519086a6876cb'
 
 jobs:
   build-android:
@@ -31,18 +34,26 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/libbox.aar
-          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-v3
+          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-tsubasa-${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}-v1
 
-      - name: Clone sing-box for libbox build
+      - name: Clone sing-box & tsubasa and apply AXIOM native Tsubasa overlay
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git init tsubasa-tmp
+          cd tsubasa-tmp
+          git remote add origin https://github.com/AFK-in-RL/tsubasa.git
+          git fetch --depth 1 origin "${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}"
+          git checkout FETCH_HEAD
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/patch_singbox_tsubasa.py sing-box-tmp ../tsubasa-tmp
 
-      - name: Set up Go matching sing-box/go.mod
+      - name: Set up Go matching patched sing-box/go.mod
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: 'sing-box-tmp/go.mod'
+          cache: false
 
       - name: Build libbox.aar if cache miss
         if: steps.cache-libbox.outputs.cache-hit != 'true'
@@ -55,13 +66,15 @@ jobs:
           fi
           export ANDROID_NDK_HOME="$NDK_DIR"
           cd sing-box-tmp
+          export GOTOOLCHAIN=local
+          go mod tidy
           make lib_install
           gomobile init
           go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm,android/amd64
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE"
-          rm -rf sing-box-tmp
+          rm -rf sing-box-tmp tsubasa-tmp
           go clean -cache -modcache || true
 
       - name: Download curated MetaCubeX .srs rulesets

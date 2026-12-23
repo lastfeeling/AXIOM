@@ -4815,7 +4815,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         final shouldAdd = group.isFullProfile
             ? !existingNames.contains(candidate.name)
             : ((candidate.protocol == ProxyProtocol.anytls ||
-                    candidate.protocol == ProxyProtocol.wireguard) &&
+                    candidate.protocol == ProxyProtocol.wireguard ||
+                    candidate.protocol == ProxyProtocol.tsubasa) &&
                 !existingKeys.contains(key));
         if (shouldAdd) {
           addedNodes.add(candidate);
