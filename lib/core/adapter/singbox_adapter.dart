@@ -25,7 +25,16 @@ class WindowsUacRequiredException implements Exception {
 /// - Windows: Native Win32 `DesktopBridge` (`CREATE_NO_WINDOW` + `JobObject` + WinINet System Proxy + UAC TUN)
 /// - macOS/Linux/Test fallback: Dart `Process.start`
 class SingBoxCoreAdapter implements ProxyCoreAdapter {
-  SingBoxCoreAdapter({this.desktopBinaryPath, this.ephemeralInstance = false});
+  SingBoxCoreAdapter({
+    this.desktopBinaryPath,
+    this.ephemeralInstance = false,
+    this.startupTimeout = const Duration(milliseconds: 5200),
+    this.probeTcpPortOverride,
+    this.probeClashApiOverride,
+    this.enableSystemProxyOverride,
+    this.disableSystemProxyOverride,
+    this.stopNativeProcessOverride,
+  });
 
   static const _methodChannel = MethodChannel('app.mifan.client/vpn_control');
   static const _statusChannel = EventChannel('app.mifan.client/vpn_status');
@@ -89,6 +98,17 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
   final String? desktopBinaryPath;
   final bool ephemeralInstance;
+  final Duration startupTimeout;
+  final Future<bool> Function(int port, Duration timeout)? probeTcpPortOverride;
+  final Future<bool> Function(int port, String secret, Duration timeout)?
+      probeClashApiOverride;
+  final Future<bool> Function(int port)? enableSystemProxyOverride;
+  final Future<void> Function()? disableSystemProxyOverride;
+  final Future<void> Function(bool ephemeral)? stopNativeProcessOverride;
+
+  /// True when the latest `start()` verified the Clash control API endpoint during startup.
+  /// False when local tunnel port was verified ready while telemetry API remained degraded.
+  bool lastStartControlApiReady = true;
 
   final _stateController = StreamController<VpnConnectionState>.broadcast();
   final _logController = StreamController<CoreLogEntry>.broadcast();
@@ -98,6 +118,130 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   StreamSubscription<DesktopNativeEvent>? _windowsEventSub;
   Process? _desktopProcess;
   bool _usingNativeWindowsRunner = false;
+  bool _suppressNativeExitEvent = false;
+  int _startGeneration = 0;
+
+  static Future<bool> _defaultProbeTcpPort(int port, Duration timeout) async {
+    Socket? sock;
+    try {
+      sock = await Socket.connect('127.0.0.1', port, timeout: timeout);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      sock?.destroy();
+    }
+  }
+
+  /// Bounded readiness verifier shared by Windows native runner and desktop fallback.
+  /// Enforces a strict wall-clock [startupTimeout], bounds every single probe to the
+  /// remaining time budget, always closes temporary HTTP clients, and distinguishes
+  /// required inbound takeover readiness from optional telemetry API degradation.
+  Future<({bool tunnelReady, bool apiReady})> _verifyDesktopStartupReadiness({
+    required CoreStartRequest request,
+    required bool Function() isProcessAlive,
+  }) async {
+    final requireInboundPort = !ephemeralInstance && request.mixedPort > 0;
+    final hasApiPort = request.clashApiPort > 0;
+    if (!requireInboundPort && !hasApiPort) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      return (tunnelReady: isProcessAlive(), apiReady: true);
+    }
+
+    final sw = Stopwatch()..start();
+    final probe = (hasApiPort && probeClashApiOverride == null)
+        ? ClashApiClient(
+            port: request.clashApiPort,
+            secret: request.clashSecret,
+          )
+        : null;
+
+    bool inboundReady = !requireInboundPort;
+    bool apiReady = !hasApiPort;
+    Duration? inboundReadySince;
+
+    try {
+      while (sw.elapsed < startupTimeout) {
+        if (!isProcessAlive()) {
+          throw StateError(
+            tr('sing-box core exited unexpectedly after startup; check live logs'),
+          );
+        }
+
+        final remaining = startupTimeout - sw.elapsed;
+        if (remaining <= Duration.zero) break;
+        final singleBudget = remaining < const Duration(milliseconds: 650)
+            ? remaining
+            : const Duration(milliseconds: 650);
+
+        if (!inboundReady) {
+          final tcpProbe = probeTcpPortOverride ?? _defaultProbeTcpPort;
+          inboundReady = await tcpProbe(request.mixedPort, singleBudget);
+          if (inboundReady) {
+            inboundReadySince = sw.elapsed;
+          }
+        }
+
+        if (!apiReady && sw.elapsed < startupTimeout) {
+          final remForApi = startupTimeout - sw.elapsed;
+          if (remForApi > Duration.zero) {
+            final apiBudget = remForApi < const Duration(milliseconds: 800)
+                ? remForApi
+                : const Duration(milliseconds: 800);
+            if (probeClashApiOverride != null) {
+              apiReady = await probeClashApiOverride!(
+                request.clashApiPort,
+                request.clashSecret,
+                apiBudget,
+              );
+            } else if (probe != null) {
+              apiReady = await probe.ping(timeout: apiBudget);
+            }
+          }
+        }
+
+        // Fast exit as soon as both tunnel inbound and control API are healthy.
+        if (inboundReady && apiReady) {
+          return (tunnelReady: true, apiReady: true);
+        }
+
+        // In System Proxy / Local Port mode, if the local proxy inbound port is already
+        // confirmed listening and only the telemetry API is slow/degraded past 1.5s grace,
+        // allow tunnel startup to succeed and let telemetry retry in background.
+        if (requireInboundPort &&
+            inboundReady &&
+            request.takeoverMode != InboundTakeoverMode.tun &&
+            inboundReadySince != null &&
+            (sw.elapsed - inboundReadySince) >=
+                const Duration(milliseconds: 1500)) {
+          return (tunnelReady: true, apiReady: false);
+        }
+
+        final remAfter = startupTimeout - sw.elapsed;
+        if (remAfter <= Duration.zero) break;
+        final sleepDur = remAfter < const Duration(milliseconds: 120)
+            ? remAfter
+            : const Duration(milliseconds: 120);
+        await Future<void>.delayed(sleepDur);
+      }
+    } finally {
+      probe?.close();
+    }
+
+    if (!isProcessAlive()) {
+      throw StateError(
+        tr('sing-box core exited unexpectedly after startup; check live logs'),
+      );
+    }
+
+    // At deadline: in non-TUN proxy mode, verified inbound port alone qualifies as degraded-telemetry ready;
+    // in TUN or ephemeral-URLTest mode, control API readiness is mandatory.
+    final tunnelOk = requireInboundPort &&
+            request.takeoverMode != InboundTakeoverMode.tun
+        ? inboundReady
+        : (inboundReady && apiReady);
+    return (tunnelReady: tunnelOk, apiReady: apiReady);
+  }
 
   @override
   CoreEngineType get engineType => CoreEngineType.singBox;
@@ -279,6 +423,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
 
     // Prefer native Win32 hidden JobObject process runner when available (ZERO console flash!)
     if (Platform.isWindows && WindowsDesktopBridge.isNativeAvailable) {
+      final sessionGen = ++_startGeneration;
       if (!ephemeralInstance) {
         _windowsEventSub ??= WindowsDesktopBridge.events.listen((ev) {
           if (ev.action == 'coreLog' && ev.payload.isNotEmpty) {
@@ -288,6 +433,7 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
                 : (low.contains('warn') ? 'warn' : 'info');
             _emitLog(lv, ev.payload);
           } else if (ev.action == 'coreExited') {
+            if (_suppressNativeExitEvent) return;
             _usingNativeWindowsRunner = false;
             _emitLog(
               'warn',
@@ -321,48 +467,14 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
       }
       _usingNativeWindowsRunner = true;
 
-      // Wait until sing-box Clash API actually binds on loopback (~1.1-1.8s on Windows).
-      if (request.clashApiPort > 0) {
-        final probe = ClashApiClient(
-          port: request.clashApiPort,
-          secret: request.clashSecret,
-        );
-        for (int i = 0; i < 28; i++) {
-          if (!_usingNativeWindowsRunner) {
-            throw StateError(
-              tr('sing-box core exited unexpectedly after startup; check live logs'),
-            );
-          }
-          if (await probe.ping()) break;
-          await Future<void>.delayed(const Duration(milliseconds: 140));
-        }
-      } else {
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-      }
-
-      if (!ephemeralInstance) {
-        if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
-          final proxyOk = await WindowsDesktopBridge.enableSystemProxy(
-            port: request.mixedPort,
-          );
-          _emitLog(
-            proxyOk ? 'info' : 'warn',
-            proxyOk
-                ? trArgs(
-                    'Windows system proxy enabled -> 127.0.0.1:{port}',
-                    {'port': request.mixedPort},
-                  )
-                : tr('Failed to configure Windows system proxy; check system permissions'),
-          );
-        } else {
-          await WindowsDesktopBridge.disableSystemProxy();
-        }
-      }
-      _emitState(VpnConnectionState.connected);
-      return;
+      return completeWindowsNativePostSpawn(
+        request: request,
+        sessionGen: sessionGen,
+      );
     }
 
     // Fallback for macOS / Linux / headless VM tests
+    final sessionGen = ++_startGeneration;
     _emitLog(
       'info',
       trArgs('Starting desktop sing-box core: {exe}', {'exe': exe}),
@@ -387,27 +499,131 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
         code == 0 ? 'info' : 'error',
         trArgs('sing-box process exited (code={code})', {'code': code}),
       );
-      if (_desktopProcess == proc) {
+      if (_desktopProcess == proc && sessionGen == _startGeneration) {
         _desktopProcess = null;
         _emitState(VpnConnectionState.disconnected);
       }
     });
 
-    if (request.clashApiPort > 0) {
-      final probe = ClashApiClient(
-        port: request.clashApiPort,
-        secret: request.clashSecret,
+    late final ({bool tunnelReady, bool apiReady}) readiness;
+    try {
+      readiness = await _verifyDesktopStartupReadiness(
+        request: request,
+        isProcessAlive: () =>
+            _desktopProcess == proc && sessionGen == _startGeneration,
       );
-      for (int i = 0; i < 28; i++) {
-        if (_desktopProcess == null) break;
-        if (await probe.ping()) break;
-        await Future<void>.delayed(const Duration(milliseconds: 140));
-      }
-    } else {
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+    } catch (_) {
+      await _stopDesktopInternal(clearSystemProxy: false);
+      _emitState(VpnConnectionState.error);
+      rethrow;
     }
-    if (_desktopProcess != null) {
-      _emitState(VpnConnectionState.connected);
+
+    if (!readiness.tunnelReady || sessionGen != _startGeneration) {
+      await _stopDesktopInternal(clearSystemProxy: false);
+      _emitState(
+        sessionGen != _startGeneration
+            ? VpnConnectionState.disconnected
+            : VpnConnectionState.error,
+      );
+      if (sessionGen != _startGeneration) return;
+      throw StateError(
+        tr('Core startup timed out before local proxy ports became ready; check live logs or port conflict'),
+      );
+    }
+
+    lastStartControlApiReady = readiness.apiReady;
+    if (!readiness.apiReady && !ephemeralInstance) {
+      _emitLog(
+        'warn',
+        tr('Local proxy tunnel is ready, but control API is temporarily unavailable; retrying telemetry in background'),
+      );
+    }
+    _emitState(VpnConnectionState.connected);
+  }
+
+  /// Verifies readiness and applies Windows system proxy after native child spawn.
+  /// Exposed for deterministic unit testing of timeout, cancellation, and proxy-write failure rollbacks.
+  Future<void> completeWindowsNativePostSpawn({
+    required CoreStartRequest request,
+    int? sessionGen,
+  }) async {
+    final activeGen = sessionGen ?? (++_startGeneration);
+    _usingNativeWindowsRunner = true;
+
+    late final ({bool tunnelReady, bool apiReady}) readiness;
+    try {
+      readiness = await _verifyDesktopStartupReadiness(
+        request: request,
+        isProcessAlive: () =>
+            _usingNativeWindowsRunner && activeGen == _startGeneration,
+      );
+    } catch (_) {
+      await _stopNativeRunnerOnly();
+      _emitState(VpnConnectionState.error);
+      rethrow;
+    }
+
+    if (activeGen != _startGeneration) {
+      await _stopNativeRunnerOnly();
+      _emitState(VpnConnectionState.disconnected);
+      return;
+    }
+
+    if (!readiness.tunnelReady) {
+      await _stopNativeRunnerOnly();
+      _emitState(VpnConnectionState.error);
+      throw StateError(
+        tr('Core startup timed out before local proxy ports became ready; check live logs or port conflict'),
+      );
+    }
+
+    lastStartControlApiReady = readiness.apiReady;
+    if (!ephemeralInstance) {
+      if (request.takeoverMode == InboundTakeoverMode.systemProxy) {
+        final enableFn = enableSystemProxyOverride ??
+            ((int port) => WindowsDesktopBridge.enableSystemProxy(port: port));
+        final proxyOk = await enableFn(request.mixedPort);
+        if (!proxyOk) {
+          await _stopNativeRunnerOnly();
+          _emitState(VpnConnectionState.error);
+          throw StateError(
+            tr('Failed to configure Windows system proxy; check system permissions'),
+          );
+        }
+        _emitLog(
+          'info',
+          trArgs(
+            'Windows system proxy enabled -> 127.0.0.1:{port}',
+            {'port': request.mixedPort},
+          ),
+        );
+      } else {
+        final disableFn =
+            disableSystemProxyOverride ?? WindowsDesktopBridge.disableSystemProxy;
+        await disableFn();
+      }
+    }
+
+    if (!readiness.apiReady && !ephemeralInstance) {
+      _emitLog(
+        'warn',
+        tr('Local proxy tunnel is ready, but control API is temporarily unavailable; retrying telemetry in background'),
+      );
+    }
+    _emitState(VpnConnectionState.connected);
+  }
+
+  Future<void> _stopNativeRunnerOnly() async {
+    if (!_usingNativeWindowsRunner && stopNativeProcessOverride == null) return;
+    _usingNativeWindowsRunner = false;
+    _suppressNativeExitEvent = true;
+    try {
+      final stopFn = stopNativeProcessOverride ??
+          ((bool eph) => WindowsDesktopBridge.stopCoreProcess(ephemeral: eph));
+      await stopFn(ephemeralInstance);
+      await Future<void>.delayed(Duration.zero);
+    } finally {
+      _suppressNativeExitEvent = false;
     }
   }
 
@@ -429,12 +645,16 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   }
 
   Future<void> _stopDesktopInternal({required bool clearSystemProxy}) async {
-    if (clearSystemProxy && !ephemeralInstance && Platform.isWindows) {
-      await WindowsDesktopBridge.disableSystemProxy();
+    ++_startGeneration;
+    if (clearSystemProxy && !ephemeralInstance) {
+      if (disableSystemProxyOverride != null) {
+        await disableSystemProxyOverride!();
+      } else if (Platform.isWindows) {
+        await WindowsDesktopBridge.disableSystemProxy();
+      }
     }
-    if (_usingNativeWindowsRunner) {
-      _usingNativeWindowsRunner = false;
-      await WindowsDesktopBridge.stopCoreProcess(ephemeral: ephemeralInstance);
+    if (_usingNativeWindowsRunner || stopNativeProcessOverride != null) {
+      await _stopNativeRunnerOnly();
     }
     final proc = _desktopProcess;
     _desktopProcess = null;

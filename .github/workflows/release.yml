@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.19). Leave blank to auto-read from pubspec.yaml'
+        description: 'Release tag (e.g. v1.0.20). Leave blank to auto-read from pubspec.yaml'
         required: false
         default: ''
       sing_box_version:
@@ -69,13 +69,11 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
-          - **Native Tsubasa (Wire-310) Direct Outbound Support**: Embeds native \`tsubasa\` outbound tunneling directly into both Windows \`sing-box.exe\` and Android \`libbox.aar\` — featuring X25519 + ML-KEM-768 post-quantum handshakes, adaptive FEC + HARQ loss recovery, Chrome QUIC wire camouflage (\`look = "quic"\`), multi-path UDP socket striping (\`VpnService.protect\` & physical NIC anti-loop aware), reliable multiplexed TCP/UDP streams, \`tsubasa://\` URI import/export, Clash YAML & \`sing-box\` JSON parsing, and full Node Editor controls.
-          - **Choreographed UI Motion & GPU Idle Power Convergence**:
-            - Smooth height-and-opacity accordion expand/collapse for regional node buckets across mobile and desktop (zero layout cost while collapsed).
-            - Physical sliding pill indicators (\`AnimatedPositioned\`) across Dashboard routing bars, selection strategy strips, and desktop segmented rails.
-            - Directional fade-through continuity across top-level navigation tabs and desktop Master-Detail settings panes while preserving scroll state.
-            - Staged Launch Actuator choreography distinguishing active handshaking (\`Connecting\`) from settled tunneling (\`Connected\`), paired with \`RepaintBoundary\` isolation and automatic post-ignition convergence to 0% idle GPU wakeups.
-            - Platform-native page transitions (Android Predictive Back & Windows horizontal shared-axis glide), damped desktop modal scale-fade entrances, smooth telemetry/probe value crossfades, and tactile node-tile press feedback.
+          - **Trustworthy Connection State Machine & Proxy Takeover Verification**: Enforces a bounded wall-clock startup deadline, verifies both local proxy inbound listeners and Clash control API readiness, rolls back child processes and reports explicit errors when ports or Windows system proxy writes fail, and guards every async transition with monotonic session epochs so mid-connect cancellation or rapid node switches never leave stale proxy state.
+          - **Preview-Only Group Switching & One-Tap Real URL Latency Testing**: Decouples the currently viewed group from the active connection target so browsing another group never hijacks the selected node or interrupts an active tunnel; streamlines latency testing to a single one-tap HTTP 204 URL test across mobile and desktop toolbars.
+          - **Viewport-Virtualized Large Node Grids & Large-Font Accessibility**: Replaces eager multi-column \`IntrinsicHeight\` trees with \`TextScaler\`-aware deterministic tile extents and lazy \`SliverGrid.builder\` / \`DecoratedSliver\` virtualization (rendering 2,500+ node buckets with <36 mounted viewport tiles and zero overflow up to 1.5x font scaling), paired with \`Expando\` O(1) pre-indexed node search.
+          - **Background Isolate Compilation & Unified Session Traffic Accounting**: Moves full profile compilation and \`jsonEncode\` off the UI isolate via \`Isolate.run()\`, and calibrates cumulative session upload/download totals directly against authoritative kernel \`/connections\` counters across foreground, tray, and monitor views.
+          - **Native Tsubasa (Wire-310) Direct Outbound Support**: Embeds native \`tsubasa\` outbound tunneling directly into both Windows \`sing-box.exe\` and Android \`libbox.aar\`.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

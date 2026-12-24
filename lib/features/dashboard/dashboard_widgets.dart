@@ -51,8 +51,9 @@ class HeroConnectionCard extends ConsumerWidget {
     final isConnected = ui.connectionState == VpnConnectionState.connected;
     final isBusy = ui.connectionState == VpnConnectionState.connecting ||
         ui.connectionState == VpnConnectionState.disconnecting;
-    final group = ui.activeGroup;
-    final nodeCount = ui.activeGroupNodes.length;
+    final group = ui.connectionGroup;
+    final isPreviewingOther = ui.isPreviewingOtherGroup;
+    final nodeCount = ui.connectionGroupNodes.length;
     final selectionMode = ui.effectiveNodeSelectionMode;
     final activeNode = ui.activeNode;
     final cleanedActive =
@@ -79,9 +80,10 @@ class HeroConnectionCard extends ConsumerWidget {
       });
     } else if (cleanedActive != null) {
       activeTitle = isSpacious ? activeNode!.name : cleanedActive.fullCleanTitle;
-      activeSubtitle = isSpacious
+      final baseSub = isSpacious
           ? activeNode!.protocol.displayName
           : cleanedActive.heroSubtitle;
+      activeSubtitle = isPreviewingOther ? '$groupLabel · $baseSub' : baseSub;
     } else {
       activeTitle = tr('No Node Selected');
       activeSubtitle = trArgs('{group} · {count} nodes', {
@@ -809,42 +811,50 @@ class _ExpressiveHeroCard extends StatelessWidget {
                                 },
                               ),
                             )
-                          : Row(
-                              children: [
-                                Text(
-                                  '↑ 0.0 KB/s',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: scheme.onSurfaceVariant
-                                        .withValues(alpha: 0.72),
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '↑ 0.0 KB/s',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(alpha: 0.72),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 1,
+                                      height: 11,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.10),
+                                    ),
+                                    Text(
+                                      '↓ 0.0 KB/s',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(alpha: 0.72),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                Container(
-                                  width: 1,
-                                  height: 11,
-                                  margin: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  color: scheme.onSurface
-                                      .withValues(alpha: 0.10),
-                                ),
-                                Text(
-                                  '↓ 0.0 KB/s',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: scheme.onSurfaceVariant
-                                        .withValues(alpha: 0.72),
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                     ),
                   ],
@@ -994,6 +1004,9 @@ class _HeroBentoTwinStrip extends StatelessWidget {
       );
     }
 
+    final mobileTileHeight =
+        (MediaQuery.textScalerOf(context).scale(29.0) + 33.0)
+            .clamp(62.0, 128.0);
     return LiquidGlassCard(
       liquidGlass: liquidGlass,
       borderRadius: radius,
@@ -1003,7 +1016,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
         behavior: HitTestBehavior.translucent,
         onLongPress: onLongPress,
         child: SizedBox(
-          height: 62,
+          height: mobileTileHeight,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
             child: child,
@@ -1861,7 +1874,7 @@ class UnifiedNodeShellCard extends StatelessWidget {
   final String packageSummary;
   final double? quotaRatio;
   final bool showStrategyStrip;
-  final NodeSelectionMode selectionMode;
+  final NodeSelectionMode? selectionMode;
   final ValueChanged<NodeSelectionMode> onSelectionModeChanged;
   final VoidCallback onOpenPicker;
   final ValueChanged<NodeSortMode> onSortSelected;
@@ -2164,8 +2177,11 @@ class UnifiedNodeShellCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
               child: AxiomSlidingSegmentedTrack(
                 count: NodeSelectionMode.values.length,
-                selectedIndex:
-                    NodeSelectionMode.values.indexOf(selectionMode).clamp(0, 2),
+                selectedIndex: selectionMode == null
+                    ? null
+                    : NodeSelectionMode.values
+                        .indexOf(selectionMode!)
+                        .clamp(0, 2),
                 height: 36,
                 trackRadius: 14,
                 thumbRadius: 11,
@@ -2261,150 +2277,15 @@ class UnifiedNodeShellCard extends StatelessWidget {
     required RegionalNodeBucket bucket,
     required bool expanded,
   }) {
-    final hasActive = selectedNodeId != null &&
-        bucket.items.any((item) => item.node.id == selectedNodeId);
-    final fastest = bucket.fastestLatencyMs;
-    final fastestNode = bucket.fastestNode;
-    final fastestColor = fastest != null && fastest > 0
-        ? MifanTheme.latencyColor(fastest, context)
-        : null;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            onToggleRegion?.call(bucket.key);
-          },
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 46),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        if (bucket.countryCode.isNotEmpty) ...[
-                          CountryFlagIcon(
-                            countryCode: bucket.countryCode,
-                            width: 20,
-                            height: 14,
-                            borderRadius: 3,
-                          ),
-                          const SizedBox(width: 9),
-                        ],
-                        Flexible(
-                          child: Text(
-                            tr(bucket.regionName),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${bucket.items.length}',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        if (!expanded && hasActive) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              tr('Active'),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  if (fastest != null && fastest > 0 && fastestColor != null)
-                    (expanded &&
-                            fastestNode != null &&
-                            onPickFastestNode != null)
-                        ? Material(
-                            color: fastestColor.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(8),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                onPickFastestNode!(fastestNode);
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                child: Text(
-                                  trArgs('Fastest {ms}', {
-                                    'ms': formatLatency(fastest),
-                                  }),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: fastestColor,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                        : Text(
-                            trArgs('Best {ms}', {
-                              'ms': formatLatency(fastest),
-                            }),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: fastestColor,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                  const SizedBox(width: 4),
-                  AnimatedRotation(
-                    turns: expanded ? 0.0 : 0.5,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      Icons.keyboard_arrow_up_rounded,
-                      size: 20,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        _buildRegionHeaderOnly(
+          context: context,
+          scheme: scheme,
+          bucket: bucket,
+          expanded: expanded,
         ),
         AxiomCollapsibleSection(
           key: ValueKey<String>('region_${bucket.key}'),
@@ -2416,6 +2297,10 @@ class UnifiedNodeShellCard extends StatelessWidget {
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
                 final isSpacious = nodeListLayout == NodeListLayout.spacious;
+                final tileExtent = UnifiedNodeGridTile.preferredExtent(
+                  context,
+                  spacious: isSpacious,
+                );
                 final cols = isSpacious
                     ? 1
                     : (w >= 980
@@ -2429,7 +2314,10 @@ class UnifiedNodeShellCard extends StatelessWidget {
                     children: [
                       for (var i = 0; i < bucket.items.length; i++) ...[
                         if (i > 0) const SizedBox(height: gap),
-                        _buildRegionalTile(bucket.items[i], true),
+                        SizedBox(
+                          height: tileExtent,
+                          child: _buildRegionalTile(bucket.items[i], true),
+                        ),
                       ],
                     ],
                   );
@@ -2457,7 +2345,8 @@ class UnifiedNodeShellCard extends StatelessWidget {
                     }
                   }
                   rows.add(
-                    IntrinsicHeight(
+                    SizedBox(
+                      height: tileExtent,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: rowChildren,
@@ -2510,6 +2399,309 @@ class UnifiedNodeShellCard extends StatelessWidget {
         onNodeContextMenu!(d.globalPosition, node);
       },
       child: tile,
+    );
+  }
+
+  static const int kLazySliverBucketThreshold = 36;
+
+  bool get hasLargeExpandedBucket => buckets.any(
+        (b) =>
+            expandedRegions.contains(b.key) &&
+            b.items.length > kLazySliverBucketThreshold,
+      );
+
+  /// Viewport-virtualized Sliver equivalent of [UnifiedNodeShellCard] when an
+  /// expanded regional bucket contains a large number of nodes (`> 36`), so even
+  /// a 10,000-node bucket builds only visible viewport tiles inside the 20dp card.
+  Widget buildLazyCardSliver({
+    required BuildContext context,
+    required double hPad,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final cardBg = MifanSurfaceLevel.card.colorOf(scheme);
+    final dividerColor = scheme.onSurface.withValues(alpha: 0.08);
+    final isSpacious = nodeListLayout == NodeListLayout.spacious;
+    final tileExtent =
+        UnifiedNodeGridTile.preferredExtent(context, spacious: isSpacious);
+    final innerWidth =
+        (MediaQuery.sizeOf(context).width - hPad * 2 - 24).clamp(160.0, 4000.0);
+    final cols = isSpacious
+        ? 1
+        : (innerWidth >= 980
+            ? 5
+            : (innerWidth >= 720 ? 4 : (innerWidth >= 500 ? 3 : 2)));
+
+    final cardSlivers = <Widget>[
+      // Shell Header + Quota + Strategy Strip (reuses exact widget with empty buckets)
+      SliverToBoxAdapter(
+        child: UnifiedNodeShellCard(
+          activeGroup: activeGroup,
+          nodeCount: nodeCount,
+          groupCount: groupCount,
+          hasAnyLatency: hasAnyLatency,
+          isTestingLatency: isTestingLatency,
+          packageSummary: packageSummary,
+          quotaRatio: quotaRatio,
+          showStrategyStrip: showStrategyStrip,
+          selectionMode: selectionMode,
+          onSelectionModeChanged: onSelectionModeChanged,
+          onOpenPicker: onOpenPicker,
+          onSortSelected: onSortSelected,
+          onQuickSpeedTest: onQuickSpeedTest,
+          buckets: const [],
+        ),
+      ),
+    ];
+
+    if (buckets.isNotEmpty) {
+      cardSlivers.add(
+        SliverToBoxAdapter(
+          child: Divider(height: 0.6, thickness: 0.6, color: dividerColor),
+        ),
+      );
+      for (var i = 0; i < buckets.length; i++) {
+        final bucket = buckets[i];
+        final expanded = expandedRegions.contains(bucket.key);
+        if (i > 0) {
+          cardSlivers.add(
+            SliverToBoxAdapter(
+              child: Divider(
+                height: 0.6,
+                thickness: 0.6,
+                indent: 14,
+                endIndent: 14,
+                color: dividerColor,
+              ),
+            ),
+          );
+        }
+        if (bucket.items.length <= kLazySliverBucketThreshold) {
+          cardSlivers.add(
+            SliverToBoxAdapter(
+              child: _buildRegionSection(
+                context: context,
+                scheme: scheme,
+                bucket: bucket,
+                expanded: expanded,
+              ),
+            ),
+          );
+        } else {
+          cardSlivers.add(
+            SliverToBoxAdapter(
+              child: _buildRegionHeaderOnly(
+                context: context,
+                scheme: scheme,
+                bucket: bucket,
+                expanded: expanded,
+              ),
+            ),
+          );
+          if (expanded) {
+            cardSlivers.add(
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                sliver: cols == 1
+                    ? SliverFixedExtentList.builder(
+                        itemExtent: tileExtent + 8.0,
+                        itemCount: bucket.items.length,
+                        itemBuilder: (context, idx) => Padding(
+                          padding: const EdgeInsets.only(bottom: 8.0),
+                          child: _buildRegionalTile(bucket.items[idx], true),
+                        ),
+                      )
+                    : SliverGrid.builder(
+                        gridDelegate:
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
+                          mainAxisExtent: tileExtent,
+                          crossAxisSpacing: 8.0,
+                          mainAxisSpacing: 8.0,
+                        ),
+                        itemCount: bucket.items.length,
+                        itemBuilder: (context, idx) =>
+                            _buildRegionalTile(bucket.items[idx], false),
+                      ),
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: hPad),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        sliver: SliverMainAxisGroup(slivers: cardSlivers),
+      ),
+    );
+  }
+
+  Widget _buildRegionHeaderOnly({
+    required BuildContext context,
+    required ColorScheme scheme,
+    required RegionalNodeBucket bucket,
+    required bool expanded,
+  }) {
+    final hasActive = selectedNodeId != null &&
+        bucket.items.any((item) => item.node.id == selectedNodeId);
+    final fastest = bucket.fastestLatencyMs;
+    final fastestNode = bucket.fastestNode;
+    final fastestColor = fastest != null && fastest > 0
+        ? MifanTheme.latencyColor(fastest, context)
+        : null;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onToggleRegion?.call(bucket.key);
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 46),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (bucket.countryCode.isNotEmpty) ...[
+                        CountryFlagIcon(
+                          countryCode: bucket.countryCode,
+                          width: 20,
+                          height: 14,
+                          borderRadius: 3,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          tr(bucket.regionName),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        flex: 1,
+                        child: Text(
+                          '${bucket.items.length}',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      if (!expanded && hasActive) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          flex: 0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              tr('Active'),
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (fastest != null && fastest > 0 && fastestColor != null)
+                  (expanded &&
+                          fastestNode != null &&
+                          onPickFastestNode != null)
+                      ? Material(
+                          color: fastestColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              onPickFastestNode!(fastestNode);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                trArgs('Fastest {ms}', {
+                                  'ms': formatLatency(fastest),
+                                }),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: fastestColor,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : Text(
+                          trArgs('Best {ms}', {
+                            'ms': formatLatency(fastest),
+                          }),
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: fastestColor,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: expanded ? 0.0 : 0.5,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.keyboard_arrow_up_rounded,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -2758,6 +2950,19 @@ class UnifiedNodeGridTile extends StatefulWidget {
   final bool nestedInCard;
   final bool spacious;
   final VoidCallback? onTap;
+
+  /// Deterministic text-scale-aware height eliminating `IntrinsicHeight` passes
+  /// while guaranteeing zero text clipping across `0.8x`–`2.0x` font scaling.
+  static double preferredExtent(
+    BuildContext context, {
+    bool spacious = false,
+  }) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final titleLines = spacious ? 3 : 2;
+    final scaledText =
+        scaler.scale(13.5 * 1.35 * titleLines + 11.5 * 1.36);
+    return (scaledText + (spacious ? 27.0 : 25.0)).ceilToDouble();
+  }
 
   @override
   State<UnifiedNodeGridTile> createState() => _UnifiedNodeGridTileState();
@@ -3023,7 +3228,7 @@ class DesktopNodeControlStrip extends StatelessWidget {
   final bool showRoutingAndStrategy;
   final RoutingPreset routingPreset;
   final ValueChanged<RoutingPreset> onRoutingPresetChanged;
-  final NodeSelectionMode selectionMode;
+  final NodeSelectionMode? selectionMode;
   final ValueChanged<NodeSelectionMode> onSelectionModeChanged;
   final NodeSortMode sortMode;
   final ValueChanged<NodeSortMode> onSortSelected;
@@ -3349,6 +3554,7 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
             child: LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth;
+              final cellExtent = DesktopPrecisionNodeCell.preferredExtent(context);
               final cols = isSpacious
                   ? 1
                   : (w >= 960
@@ -3364,34 +3570,9 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
                   if (col > 0) cells.add(const SizedBox(width: gap));
                   final idx = start + col;
                   if (idx < bucket.items.length) {
-                    final cleaned = bucket.items[idx];
-                    final node = cleaned.node;
-                    final srcLabel = node.sourceId != null
-                        ? sourceNamesById[node.sourceId]
-                        : null;
-                    final sub = isSpacious
-                        ? (srcLabel != null && srcLabel.isNotEmpty
-                            ? '$srcLabel · ${node.protocol.displayName}'
-                            : node.protocol.displayName)
-                        : cleaned.buildSubtitle(sourceLabel: srcLabel);
-
                     cells.add(
                       Expanded(
-                        child: DesktopPrecisionNodeCell(
-                          title: isSpacious
-                              ? node.name
-                              : cleaned.regionalShortTitle,
-                          subtitle: sub,
-                          delayMs: node.latencyMs ?? node.tcpPingMs,
-                          selected: node.id == selectedNodeId,
-                          connectedActive:
-                              isConnected && node.id == selectedNodeId,
-                          isChained: node.isChained,
-                          isTesting: testingNodeIds.contains(node.id),
-                          onTap: () => onSelectNode(node),
-                          onDoubleTap: () => onDoubleTapNode(node),
-                          onContextMenu: (pos) => onNodeContextMenu(pos, node),
-                        ),
+                        child: _buildDesktopCell(bucket.items[idx], isSpacious),
                       ),
                     );
                   } else {
@@ -3399,7 +3580,8 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
                   }
                 }
                 rows.add(
-                  IntrinsicHeight(
+                  SizedBox(
+                    height: cellExtent,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: cells,
@@ -3416,6 +3598,201 @@ class DesktopPrecisionNodeMatrix extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDesktopCell(CleanedNodeDisplay cleaned, bool isSpacious) {
+    final node = cleaned.node;
+    final srcLabel =
+        node.sourceId != null ? sourceNamesById[node.sourceId] : null;
+    final sub = isSpacious
+        ? (srcLabel != null && srcLabel.isNotEmpty
+            ? '$srcLabel · ${node.protocol.displayName}'
+            : node.protocol.displayName)
+        : cleaned.buildSubtitle(sourceLabel: srcLabel);
+
+    return DesktopPrecisionNodeCell(
+      title: isSpacious ? node.name : cleaned.regionalShortTitle,
+      subtitle: sub,
+      delayMs: node.latencyMs ?? node.tcpPingMs,
+      selected: node.id == selectedNodeId,
+      connectedActive: isConnected && node.id == selectedNodeId,
+      isChained: node.isChained,
+      isTesting: testingNodeIds.contains(node.id),
+      onTap: () => onSelectNode(node),
+      onDoubleTap: () => onDoubleTapNode(node),
+      onContextMenu: (pos) => onNodeContextMenu(pos, node),
+    );
+  }
+
+  /// Emits viewport-virtualized Slivers directly into Desktop's [CustomScrollView]
+  /// so large regional buckets (`> 36` nodes, up to 10,000+) only instantiate
+  /// visible cells via [SliverGrid.builder], while small buckets keep smooth
+  /// [AxiomCollapsibleSection] animations.
+  List<Widget> buildSlivers(BuildContext context) {
+    final dk = AxiomDesktopColors.of(context);
+    final isSpacious = nodeListLayout == NodeListLayout.spacious;
+    final cellExtent = DesktopPrecisionNodeCell.preferredExtent(context);
+    // Desktop workspace has 248dp left sidebar + 24dp*2 horizontal padding
+    final availW =
+        (MediaQuery.sizeOf(context).width - 248.0 - 48.0).clamp(240.0, 4000.0);
+    final cols = isSpacious
+        ? 1
+        : (availW >= 960 ? 4 : (availW >= 680 ? 3 : (availW >= 440 ? 2 : 1)));
+    const gap = 10.0;
+
+    final slivers = <Widget>[];
+    for (var i = 0; i < buckets.length; i++) {
+      final bucket = buckets[i];
+      final expanded = expandedRegions.contains(bucket.key);
+      final topPad = i == 0 ? 16.0 : 18.0;
+      if (bucket.items.length <= UnifiedNodeShellCard.kLazySliverBucketThreshold) {
+        slivers.add(
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(24, topPad, 24, 0),
+            sliver: SliverToBoxAdapter(
+              child: _buildBucket(context, dk, bucket, isSpacious),
+            ),
+          ),
+        );
+      } else {
+        slivers.add(
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(24, topPad, 24, 0),
+            sliver: SliverToBoxAdapter(
+              child: _buildDesktopBucketHeaderOnly(context, dk, bucket, expanded),
+            ),
+          ),
+        );
+        if (expanded) {
+          slivers.add(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+              sliver: SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  mainAxisExtent: cellExtent,
+                  crossAxisSpacing: gap,
+                  mainAxisSpacing: gap,
+                ),
+                itemCount: bucket.items.length,
+                itemBuilder: (context, idx) =>
+                    _buildDesktopCell(bucket.items[idx], isSpacious),
+              ),
+            ),
+          );
+        }
+      }
+    }
+    return slivers;
+  }
+
+  Widget _buildDesktopBucketHeaderOnly(
+    BuildContext context,
+    AxiomDesktopColors dk,
+    RegionalNodeBucket bucket,
+    bool expanded,
+  ) {
+    final fastest = bucket.fastestLatencyMs;
+    final fastestNode = bucket.fastestNode;
+    final fastestColor = fastest != null && fastest > 0
+        ? MifanTheme.latencyColor(fastest, context)
+        : null;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => onToggleRegion(bucket.key),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+        child: Row(
+          children: [
+            if (bucket.countryCode.isNotEmpty) ...[
+              CountryFlagIcon(
+                countryCode: bucket.countryCode,
+                width: 19,
+                height: 13.5,
+                borderRadius: 3,
+              ),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              tr(bucket.regionName),
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: dk.ink,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${bucket.items.length}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: dk.ink3,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const Spacer(),
+            AnimatedRotation(
+              turns: expanded ? 0.0 : 0.5,
+              duration: const Duration(milliseconds: 160),
+              child: Icon(
+                Icons.keyboard_arrow_up_rounded,
+                size: 18,
+                color: dk.ink3,
+              ),
+            ),
+            if (fastest != null &&
+                fastest > 0 &&
+                fastestColor != null &&
+                fastestNode != null) ...[
+              const SizedBox(width: 10),
+              Material(
+                color: dk.subtleBg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(7),
+                  side: BorderSide(color: dk.border, width: 1),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onPickFastestNode(fastestNode),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3.5,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${tr('Fastest')} ',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: dk.ink2,
+                          ),
+                        ),
+                        Text(
+                          formatLatency(fastest),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: fastestColor,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -3450,6 +3827,12 @@ class DesktopPrecisionNodeCell extends StatefulWidget {
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
   final ValueChanged<Offset> onContextMenu;
+
+  static double preferredExtent(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final scaledText = scaler.scale(13.0 * 1.42 + 11.5 * 1.42);
+    return (scaledText + 34.0).clamp(68.0, 220.0).ceilToDouble();
+  }
 
   @override
   State<DesktopPrecisionNodeCell> createState() =>

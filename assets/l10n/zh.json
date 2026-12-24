@@ -957,5 +957,8 @@
   "{label} updated ({count})": "{label}已更新 ({count})",
   "{n}d ago": "{n} 天前",
   "{n}h ago": "{n} 小时前",
-  "{n}m ago": "{n} 分钟前"
+  "{n}m ago": "{n} 分钟前",
+  "Core startup timed out before local proxy ports became ready; check live logs or port conflict": "内核启动超时，本地代理端口未就绪，请检查监控日志或端口占用",
+  "Local proxy tunnel is ready, but control API is temporarily unavailable; retrying telemetry in background": "本地代理隧道已就绪，控制接口暂未响应，正在后台重试遥测连接",
+  "Use Profile": "启用配置"
 }

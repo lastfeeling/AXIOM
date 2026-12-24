@@ -41,6 +41,118 @@ import '../models/routing_config.dart';
 import '../models/subscription_group.dart';
 import '../models/telemetry.dart';
 
+/// Immutable, isolate-sendable input snapshot for background `sing-box` compilation
+/// and JSON serialization (runs off the UI isolate via `Isolate.run`).
+class BackgroundCompileJob {
+  const BackgroundCompileJob({
+    required this.group,
+    required this.isFullProfileJob,
+    required this.activeNode,
+    required this.allNodes,
+    required this.groupNodes,
+    required this.routing,
+    required this.settings,
+    required this.rulesetPaths,
+    required this.clashSecret,
+    required this.includeTun,
+    required this.isAndroid,
+    required this.useAutoFastest,
+    required this.probePort,
+  });
+
+  final SubscriptionGroup group;
+  final bool isFullProfileJob;
+  final ProxyNode? activeNode;
+  final List<ProxyNode> allNodes;
+  final List<ProxyNode> groupNodes;
+  final RoutingAndDnsConfig routing;
+  final AppSettings settings;
+  final RulesetPaths rulesetPaths;
+  final String clashSecret;
+  final bool includeTun;
+  final bool isAndroid;
+  final bool useAutoFastest;
+  final int probePort;
+}
+
+/// Pure serialized output returned from [executeBackgroundCompileJob].
+class CompiledConfigPayload {
+  const CompiledConfigPayload({
+    required this.configJson,
+    required this.clashApiPort,
+    required this.clashSecret,
+    required this.mixedPort,
+    required this.probePort,
+  });
+
+  final String configJson;
+  final int clashApiPort;
+  final String clashSecret;
+  final int mixedPort;
+  final int probePort;
+}
+
+/// Pure top-level compiler + JSON encoder suitable for `Isolate.run(...)`.
+CompiledConfigPayload executeBackgroundCompileJob(BackgroundCompileJob job) {
+  late final CompiledSingBoxConfig compiled;
+  if (job.isFullProfileJob) {
+    final extraChainedNodes = job.allNodes
+        .where((n) => n.groupId == job.group.id && n.isChained)
+        .toList();
+    final allNodesById = {for (final n in job.allNodes) n.id: n};
+    if (job.group.rawFormat == RawProfileFormat.clashYaml) {
+      compiled = FullClashProfileCompiler.compile(
+        yamlText: job.group.rawContent!,
+        routing: job.routing,
+        settings: job.settings,
+        rulesetPaths: job.rulesetPaths,
+        clashSecret: job.clashSecret,
+        includeTun: job.includeTun,
+        isAndroid: job.isAndroid,
+        selectedGroupOverrides: job.group.selectedGroupOverrides,
+        extraChainedNodes: extraChainedNodes,
+        allNodesById: allNodesById,
+        probePort: job.probePort,
+      );
+    } else {
+      compiled = SingBoxConfigCompiler.compileRawSingBoxProfile(
+        rawJson: job.group.rawContent!,
+        routing: job.routing,
+        settings: job.settings,
+        clashSecret: job.clashSecret,
+        includeTun: job.includeTun,
+        isAndroid: job.isAndroid,
+        selectedGroupOverrides: job.group.selectedGroupOverrides,
+        extraChainedNodes: extraChainedNodes,
+        allNodesById: allNodesById,
+        probePort: job.probePort,
+      );
+    }
+  } else {
+    compiled = SingBoxConfigCompiler.compileNodeMode(
+      activeNode: job.activeNode!,
+      allNodes: job.allNodes,
+      groupNodes: job.groupNodes,
+      routing: job.routing,
+      settings: job.settings,
+      rulesetPaths: job.rulesetPaths,
+      clashSecret: job.clashSecret,
+      includeTun: job.includeTun,
+      isAndroid: job.isAndroid,
+      useAutoFastest: job.useAutoFastest,
+      probePort: job.probePort,
+    );
+  }
+
+  return CompiledConfigPayload(
+    configJson: jsonEncode(compiled.configMap),
+    clashApiPort: compiled.clashApiPort,
+    clashSecret: compiled.clashSecret,
+    mixedPort: compiled.mixedPort,
+    probePort: compiled.probePort,
+  );
+}
+
 class BatchUpdateProgress {
   const BatchUpdateProgress({
     required this.total,
@@ -292,6 +404,38 @@ class AppUiState {
 
   List<ProxyNode> get activeGroupNodes => nodesForGroup(activeGroup.id);
 
+  /// The group that owns the currently selected connection target (may differ
+  /// from [activeGroup] while the user is merely previewing another group).
+  SubscriptionGroup get connectionGroup {
+    final visible = visibleGroups;
+    final id = data.settings.selectedNodeId;
+    if (id != null && id != kAutoFastestNodeId) {
+      for (final n in data.nodes) {
+        if (n.id == id && !n.hiddenByFilter) {
+          for (final g in visible) {
+            if (g.id == n.groupId) return g;
+          }
+        }
+      }
+    }
+    final connGrpId = data.settings.connectionGroupId;
+    if (connGrpId != null) {
+      for (final g in visible) {
+        if (g.id == connGrpId &&
+            (g.isFullProfile || nodesForGroup(g.id).isNotEmpty)) {
+          return g;
+        }
+      }
+    }
+    return activeGroup;
+  }
+
+  List<ProxyNode> get connectionGroupNodes => nodesForGroup(connectionGroup.id);
+
+  /// True when the Dashboard node list is currently previewing a group other than
+  /// the one owning the active/selected connection target.
+  bool get isPreviewingOtherGroup => activeGroup.id != connectionGroup.id;
+
   NodeSelectionMode get effectiveNodeSelectionMode {
     if (data.settings.selectedNodeId == kAutoFastestNodeId &&
         data.settings.nodeSelectionMode == NodeSelectionMode.manual) {
@@ -301,21 +445,19 @@ class AppUiState {
   }
 
   bool get isAutoFastestSelected =>
-      !activeGroup.isFullProfile &&
+      !connectionGroup.isFullProfile &&
       effectiveNodeSelectionMode == NodeSelectionMode.auto &&
-      activeGroupNodes.length >= 2;
+      connectionGroupNodes.length >= 2;
 
   ProxyNode? get activeNode {
     final id = data.settings.selectedNodeId;
     if (id != null && id != kAutoFastestNodeId) {
       for (final n in data.nodes) {
-        if (n.id == id && n.groupId == activeGroup.id) return n;
-      }
-      for (final n in data.nodes) {
-        if (n.id == id) return n;
+        if (n.id == id && !n.hiddenByFilter) return n;
       }
     }
-    final groupNodes = activeGroupNodes;
+    if (connectionGroup.isFullProfile) return null;
+    final groupNodes = connectionGroupNodes;
     return groupNodes.isNotEmpty ? groupNodes.first : null;
   }
 
@@ -331,7 +473,7 @@ class AppUiState {
   }
 
   String _computeActiveDisplayNodeName() {
-    final group = activeGroup;
+    final group = connectionGroup;
     if (!group.isFullProfile) {
       if (isAutoFastestSelected) {
         if (connectionState == VpnConnectionState.connected) {
@@ -645,6 +787,74 @@ class AppStateNotifier extends Notifier<AppUiState> {
   String _lastTrayStatus = '';
   String? _runningGroupId;
   int? _activeProbePort;
+  int _connectSessionEpoch = 0;
+  bool _connectCancelled = false;
+
+  // Authoritative kernel session traffic baseline & smooth inter-poll integrator
+  int? _kernelBaselineUp;
+  int? _kernelBaselineDown;
+  int _lastRawKernelUp = 0;
+  int _lastRawKernelDown = 0;
+  int _authoritativeSessionUp = 0;
+  int _authoritativeSessionDown = 0;
+  int _interpolatedDeltaUp = 0;
+  int _interpolatedDeltaDown = 0;
+  DateTime? _lastTrafficRateTickAt;
+
+  bool _isSessionEpochCurrent(int epoch) =>
+      !_connectCancelled && epoch == _connectSessionEpoch;
+
+  void _resetSessionTrafficCounters({bool preserveBaseline = false}) {
+    if (!preserveBaseline) {
+      _kernelBaselineUp = null;
+      _kernelBaselineDown = null;
+      _lastRawKernelUp = 0;
+      _lastRawKernelDown = 0;
+      _authoritativeSessionUp = 0;
+      _authoritativeSessionDown = 0;
+    }
+    _interpolatedDeltaUp = 0;
+    _interpolatedDeltaDown = 0;
+    _lastTrafficRateTickAt = null;
+  }
+
+  /// Calibrates session totals against authoritative kernel counters (`GET/WS /connections`).
+  /// Handles fresh sessions (`baseline = 0`) as well as core restarts (`raw < _lastRawKernel`).
+  void _applyAuthoritativeKernelTotals(
+    int rawUp,
+    int rawDown, {
+    bool captureInitialBaseline = false,
+  }) {
+    if (rawUp < 0 || rawDown < 0) return;
+    if (_kernelBaselineUp == null || _kernelBaselineDown == null) {
+      _kernelBaselineUp = captureInitialBaseline ? rawUp : 0;
+      _kernelBaselineDown = captureInitialBaseline ? rawDown : 0;
+    } else if (rawUp < _lastRawKernelUp || rawDown < _lastRawKernelDown) {
+      // Kernel process restarted mid-session; rebase so cumulative total stays monotonic.
+      _kernelBaselineUp = rawUp - _authoritativeSessionUp;
+      _kernelBaselineDown = rawDown - _authoritativeSessionDown;
+    }
+    _lastRawKernelUp = rawUp;
+    _lastRawKernelDown = rawDown;
+    final nextUp = rawUp - (_kernelBaselineUp ?? 0);
+    final nextDown = rawDown - (_kernelBaselineDown ?? 0);
+    _authoritativeSessionUp = nextUp > 0 ? nextUp : 0;
+    _authoritativeSessionDown = nextDown > 0 ? nextDown : 0;
+    _interpolatedDeltaUp = 0;
+    _interpolatedDeltaDown = 0;
+    _lastTrafficRateTickAt = DateTime.now();
+
+    final prev = state.traffic;
+    if (prev.totalUpBytes != _authoritativeSessionUp ||
+        prev.totalDownBytes != _authoritativeSessionDown) {
+      state = state.copyWith(
+        traffic: prev.copyWith(
+          totalUpBytes: _authoritativeSessionUp,
+          totalDownBytes: _authoritativeSessionDown,
+        ),
+      );
+    }
+  }
 
   bool get _isAppForeground => _effectiveForeground;
 
@@ -1229,7 +1439,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         mixedPort: port,
         allowLan: allowLan,
         routingPreset: state.data.routing.preset.name,
-        isFullProfile: state.activeGroup.isFullProfile,
+        isFullProfile: state.connectionGroup.isFullProfile,
         tunServiceRunning: state.windowsTunServiceRunning,
         trayGroups: trayGroups,
       ),
@@ -1237,7 +1447,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   List<Map<String, dynamic>> _buildWindowsTrayGroups() {
-    final group = state.activeGroup;
+    final group = state.connectionGroup;
     if (group.isFullProfile) {
       final structure = ProfileStructureParser.parse(group);
       final selectable = structure.policyGroups
@@ -1267,7 +1477,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       ];
     }
 
-    final nodes = state.activeGroupNodes;
+    final nodes = state.connectionGroupNodes;
     if (nodes.isEmpty) return const [];
     final selMode = state.effectiveNodeSelectionMode;
     final activeId = state.activeNode?.id;
@@ -1345,10 +1555,16 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (adapter == null) return;
 
     _stateSub = adapter.stateStream.listen((vpnState) {
+      if (_connectCancelled &&
+          (vpnState == VpnConnectionState.connected ||
+              vpnState == VpnConnectionState.connecting)) {
+        return;
+      }
       state = state.copyWith(connectionState: vpnState);
       if (vpnState == VpnConnectionState.disconnected) {
         _runningGroupId = null;
         _activeProbePort = null;
+        _resetSessionTrafficCounters();
         _detachTelemetryStreams();
         _stopSmartPatrolTimer();
         _cancelExitIpProbe();
@@ -1543,7 +1759,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (_connectInFlight != null) {
       return _connectInFlight!;
     }
-    final fut = _connectSerialized();
+    _connectCancelled = false;
+    final epoch = ++_connectSessionEpoch;
+    final fut = _connectSerialized(epoch);
     _connectInFlight = fut;
     try {
       await fut;
@@ -1554,13 +1772,33 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
-  Future<void> _connectSerialized() async {
+  static bool _shouldUseBackgroundCompileIsolate() {
+    // Under Flutter's FakeAsync widget-test binding, real OS Isolates execute outside
+    // the fake clock zone. Run inline during widget tests, and in a real background
+    // Isolate in production and standalone Dart VM tests.
+    final bindingName = WidgetsBinding.instance.runtimeType.toString();
+    if (bindingName.contains('TestWidgetsFlutterBinding') ||
+        bindingName.contains('AutomatedTestWidgetsFlutterBinding') ||
+        bindingName.contains('LiveTestWidgetsFlutterBinding')) {
+      return false;
+    }
+    return true;
+  }
+
+  @visibleForTesting
+  static Future<CompiledConfigPayload> compileConfigInBackgroundIsolate(
+    BackgroundCompileJob job,
+  ) {
+    return Isolate.run(() => executeBackgroundCompileJob(job));
+  }
+
+  Future<void> _connectSerialized(int sessionEpoch) async {
     state = state.copyWith(clearError: true);
     final adapter = _coreAdapter;
-    if (adapter == null) return;
+    if (adapter == null || !_isSessionEpochCurrent(sessionEpoch)) return;
 
     try {
-      final group = state.activeGroup;
+      final group = state.connectionGroup;
       final settings = state.data.settings;
       final routing = state.data.routing;
       final rulesetPaths = _rulesetPaths ?? const RulesetPaths();
@@ -1571,49 +1809,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final probePort = await _allocateFreeLoopbackPort(
         avoidPorts: {settings.mixedPort, settings.clashApiPort},
       );
+      if (!_isSessionEpochCurrent(sessionEpoch)) return;
 
-      late final CompiledSingBoxConfig compiled;
-      late final String displayName;
-
-      if (group.isFullProfile &&
+      final bool isFullProfileJob = group.isFullProfile &&
           group.rawContent != null &&
-          group.rawContent!.trim().isNotEmpty) {
-        displayName = state.activeDisplayNodeName;
-        final extraChainedNodes = state.data.nodes
-            .where((n) => n.groupId == group.id && n.isChained)
-            .toList();
-        final allNodesById = {for (final n in state.data.nodes) n.id: n};
-        if (group.rawFormat == RawProfileFormat.clashYaml) {
-          compiled = FullClashProfileCompiler.compile(
-            yamlText: group.rawContent!,
-            routing: routing,
-            settings: settings,
-            rulesetPaths: rulesetPaths,
-            clashSecret: clashSecret,
-            includeTun: includeTun,
-            isAndroid: isAndroid,
-            selectedGroupOverrides: group.selectedGroupOverrides,
-            extraChainedNodes: extraChainedNodes,
-            allNodesById: allNodesById,
-            probePort: probePort,
-          );
-        } else {
-          compiled = SingBoxConfigCompiler.compileRawSingBoxProfile(
-            rawJson: group.rawContent!,
-            routing: routing,
-            settings: settings,
-            clashSecret: clashSecret,
-            includeTun: includeTun,
-            isAndroid: isAndroid,
-            selectedGroupOverrides: group.selectedGroupOverrides,
-            extraChainedNodes: extraChainedNodes,
-            allNodesById: allNodesById,
-            probePort: probePort,
-          );
-        }
-      } else {
-        final node = state.activeNode;
-        if (node == null) {
+          group.rawContent!.trim().isNotEmpty;
+      ProxyNode? activeNode;
+      if (!isFullProfileJob) {
+        activeNode = state.activeNode;
+        if (activeNode == null) {
           state = state.copyWith(
             lastError: tr(
               'No nodes in current group; please import a subscription or add a node',
@@ -1621,25 +1825,35 @@ class AppStateNotifier extends Notifier<AppUiState> {
           );
           return;
         }
-        final useAutoFastest = state.isAutoFastestSelected;
-        displayName = useAutoFastest ? tr('Auto (Lowest Latency)') : node.name;
-        compiled = SingBoxConfigCompiler.compileNodeMode(
-          activeNode: node,
-          allNodes: state.data.nodes,
-          groupNodes: state.activeGroupNodes,
-          routing: routing,
-          settings: settings,
-          rulesetPaths: rulesetPaths,
-          clashSecret: clashSecret,
-          includeTun: includeTun,
-          isAndroid: isAndroid,
-          useAutoFastest: useAutoFastest,
-          probePort: probePort,
-        );
       }
 
-      final configJson = jsonEncode(compiled.configMap);
-      state = state.copyWith(lastCompiledConfigJson: configJson);
+      final useAutoFastest = state.isAutoFastestSelected;
+      final displayName = isFullProfileJob
+          ? state.activeDisplayNodeName
+          : (useAutoFastest ? tr('Auto (Lowest Latency)') : activeNode!.name);
+
+      final compileJob = BackgroundCompileJob(
+        group: group,
+        isFullProfileJob: isFullProfileJob,
+        activeNode: activeNode,
+        allNodes: state.data.nodes,
+        groupNodes: state.connectionGroupNodes,
+        routing: routing,
+        settings: settings,
+        rulesetPaths: rulesetPaths,
+        clashSecret: clashSecret,
+        includeTun: includeTun,
+        isAndroid: isAndroid,
+        useAutoFastest: useAutoFastest,
+        probePort: probePort,
+      );
+
+      final payload = _shouldUseBackgroundCompileIsolate()
+          ? await Isolate.run(() => executeBackgroundCompileJob(compileJob))
+          : executeBackgroundCompileJob(compileJob);
+
+      if (!_isSessionEpochCurrent(sessionEpoch)) return;
+      state = state.copyWith(lastCompiledConfigJson: payload.configJson);
 
       _appendLog(
         CoreLogEntry(
@@ -1658,11 +1872,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
       await adapter.start(
         CoreStartRequest(
-          configJson: configJson,
-          clashApiPort: compiled.clashApiPort,
-          clashSecret: compiled.clashSecret,
-          mixedPort: compiled.mixedPort,
-          probePort: compiled.probePort,
+          configJson: payload.configJson,
+          clashApiPort: payload.clashApiPort,
+          clashSecret: payload.clashSecret,
+          mixedPort: payload.mixedPort,
+          probePort: payload.probePort,
           groupId: group.id,
           takeoverMode: settings.takeoverMode,
           perAppConfig: routing.perAppConfig,
@@ -1670,17 +1884,27 @@ class AppStateNotifier extends Notifier<AppUiState> {
         ),
       );
 
+      // If user clicked Disconnect while adapter.start() was probing, immediately roll back!
+      if (!_isSessionEpochCurrent(sessionEpoch)) {
+        await adapter.stop();
+        state = state.copyWith(connectionState: VpnConnectionState.disconnected);
+        _syncWindowsTray();
+        return;
+      }
+
       _clashApi?.close();
       _clashApi = ClashApiClient(
-        port: compiled.clashApiPort,
-        secret: compiled.clashSecret,
+        port: payload.clashApiPort,
+        secret: payload.clashSecret,
       );
       _runningGroupId = group.id;
-      _activeProbePort = compiled.probePort > 0 ? compiled.probePort : null;
+      _activeProbePort = payload.probePort > 0 ? payload.probePort : null;
+      _resetSessionTrafficCounters();
       _trafficStats?.resetSessionTracking();
       _smartFailover.reset();
       _smartFailover.markSwitched();
       state = state.copyWith(
+        traffic: const TrafficSnapshot(),
         clearExitIp: true,
         isProbingExitIp: false,
         clearExitIpError: true,
@@ -1688,10 +1912,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
         isProbingUnlocks: false,
       );
       _syncWindowsTray();
-      unawaited(_attachTelemetryStreams());
+      final apiAlreadyVerified =
+          adapter is SingBoxCoreAdapter && adapter.lastStartControlApiReady;
+      unawaited(
+        _attachTelemetryStreams(alreadyVerifiedReady: apiAlreadyVerified),
+      );
       _syncSmartPatrolTimer();
       _scheduleAutoUpdateOnConnected();
     } on WindowsUacRequiredException {
+      if (!_isSessionEpochCurrent(sessionEpoch)) return;
       _appendLog(
         CoreLogEntry(
           timestamp: DateTime.now(),
@@ -1702,7 +1931,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         ),
       );
       final relaunched = await WindowsDesktopBridge.relaunchAsAdmin();
-      if (!relaunched) {
+      if (!relaunched && _isSessionEpochCurrent(sessionEpoch)) {
         state = state.copyWith(
           connectionState: VpnConnectionState.disconnected,
           lastError: tr(
@@ -1712,6 +1941,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         _syncWindowsTray();
       }
     } catch (e) {
+      if (!_isSessionEpochCurrent(sessionEpoch)) return;
       state = state.copyWith(
         connectionState: VpnConnectionState.error,
         lastError: e.toString(),
@@ -1728,6 +1958,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> disconnect() async {
+    _connectCancelled = true;
+    ++_connectSessionEpoch;
+    _connectInFlight = null;
+
     final prevApi = _clashApi;
     if (prevApi != null && _trafficStats != null) {
       try {
@@ -1739,6 +1973,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
     _runningGroupId = null;
     _activeProbePort = null;
+    _resetSessionTrafficCounters();
     _detachTelemetryStreams();
     _stopSmartPatrolTimer();
     _cancelExitIpProbe();
@@ -1764,21 +1999,25 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _syncWindowsTray();
   }
 
-  Future<void> _attachTelemetryStreams() async {
+  Future<void> _attachTelemetryStreams({
+    bool alreadyVerifiedReady = false,
+  }) async {
     _detachTelemetryStreams();
     final gen = ++_telemetryGen;
     final api = _clashApi;
     if (api == null || !_isAppForeground) return;
 
-    // Wait up to 3s for Clash API controller to become responsive
-    bool ready = false;
-    for (int i = 0; i < 10; i++) {
-      if (await api.ping()) {
-        ready = true;
-        break;
+    bool ready = alreadyVerifiedReady;
+    if (!ready) {
+      // Wait up to 3s for Clash API controller to become responsive
+      for (int i = 0; i < 10; i++) {
+        if (await api.ping()) {
+          ready = true;
+          break;
+        }
+        if (gen != _telemetryGen || !_isAppForeground) return;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
       }
-      if (gen != _telemetryGen || !_isAppForeground) return;
-      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
     if (gen != _telemetryGen || !_isAppForeground) return;
     if (!ready) {
@@ -1791,10 +2030,19 @@ class AppStateNotifier extends Notifier<AppUiState> {
           ),
         ),
       );
+      // Bounded background retry when local tunnel started with degraded telemetry API
+      Future<void>.delayed(const Duration(seconds: 4), () {
+        if (gen == _telemetryGen &&
+            _isAppForeground &&
+            state.connectionState == VpnConnectionState.connected &&
+            _trafficSub == null) {
+          unawaited(_attachTelemetryStreams());
+        }
+      });
       return;
     }
 
-    // Load proxy groups immediately and sync leaf node name to Android notification
+    // Load proxy groups & calibrate authoritative session traffic counters immediately
     try {
       final groups = await api.getProxyGroups();
       if (gen != _telemetryGen || !_isAppForeground) return;
@@ -1804,6 +2052,17 @@ class AppStateNotifier extends Notifier<AppUiState> {
           state.activeDisplayNodeName,
         ),
       );
+    } catch (_) {}
+
+    try {
+      final snap = await api.fetchConnectionsSnapshotWithTotals();
+      if (gen != _telemetryGen || !_isAppForeground) return;
+      if (snap.connections.isNotEmpty) {
+        _ingestUsageConnections(snap.connections);
+      }
+      if (snap.totalUp != null && snap.totalDown != null) {
+        _applyAuthoritativeKernelTotals(snap.totalUp!, snap.totalDown!);
+      }
     } catch (_) {}
 
     if (gen != _telemetryGen || !_isAppForeground) return;
@@ -1825,9 +2084,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
         if (pair.$1 > 0 || pair.$2 > 0) {
           _pendingUsageDeltaSample = true;
         }
+        final now = DateTime.now();
+        final prevTick = _lastTrafficRateTickAt;
+        _lastTrafficRateTickAt = now;
+        final dtSec = prevTick == null
+            ? 1.0
+            : (now.difference(prevTick).inMilliseconds / 1000.0)
+                .clamp(0.15, 2.5);
+        _interpolatedDeltaUp += (pair.$1 * dtSec).round();
+        _interpolatedDeltaDown += (pair.$2 * dtSec).round();
+
         final prev = state.traffic;
-        final nextTotalUp = prev.totalUpBytes + pair.$1;
-        final nextTotalDown = prev.totalDownBytes + pair.$2;
+        final nextTotalUp = _authoritativeSessionUp + _interpolatedDeltaUp;
+        final nextTotalDown =
+            _authoritativeSessionDown + _interpolatedDeltaDown;
         final rateChanged =
             pair.$1 != prev.upBytesPerSec || pair.$2 != prev.downBytesPerSec;
 
@@ -1881,11 +2151,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
         if (!_isAppForeground || _monitorScreenWatchers <= 0) return;
         _pendingUsageDeltaSample = false;
         _ingestUsageConnections(snap.connections);
+        _applyAuthoritativeKernelTotals(snap.totalUp, snap.totalDown);
         state = state.copyWith(
           connections: snap.connections,
           traffic: state.traffic.copyWith(
-            totalUpBytes: snap.totalUp,
-            totalDownBytes: snap.totalDown,
+            totalUpBytes: _authoritativeSessionUp,
+            totalDownBytes: _authoritativeSessionDown,
           ),
         );
       },
@@ -1928,10 +2199,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _usageSampleInFlight = true;
     _pendingUsageDeltaSample = false;
     try {
-      final list = await api.fetchConnectionsSnapshot();
+      final snap = await api.fetchConnectionsSnapshotWithTotals();
       if (_isAppForeground &&
           state.connectionState == VpnConnectionState.connected) {
-        _ingestUsageConnections(list);
+        _ingestUsageConnections(snap.connections);
+        if (snap.totalUp != null && snap.totalDown != null) {
+          _applyAuthoritativeKernelTotals(snap.totalUp!, snap.totalDown!);
+        }
       }
     } finally {
       _usageSampleInFlight = false;
@@ -2438,9 +2712,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
   void _syncSmartPatrolTimer() {
     final shouldRun = state.connectionState == VpnConnectionState.connected &&
         _isAppForeground &&
-        !state.activeGroup.isFullProfile &&
+        !state.connectionGroup.isFullProfile &&
         state.effectiveNodeSelectionMode == NodeSelectionMode.smart &&
-        state.activeGroupNodes.length >= 2 &&
+        state.connectionGroupNodes.length >= 2 &&
         _clashApi != null;
     if (!shouldRun) {
       _stopSmartPatrolTimer();
@@ -2457,18 +2731,18 @@ class AppStateNotifier extends Notifier<AppUiState> {
         state.isTestingLatency ||
         !_isAppForeground ||
         state.connectionState != VpnConnectionState.connected ||
-        state.activeGroup.isFullProfile ||
+        state.connectionGroup.isFullProfile ||
         state.effectiveNodeSelectionMode != NodeSelectionMode.smart) {
       return;
     }
     final api = _clashApi;
     final current = state.activeNode;
-    final groupNodes = state.activeGroupNodes;
+    final groupNodes = state.connectionGroupNodes;
     if (api == null || current == null || groupNodes.length < 2) return;
 
     _smartPatrolInFlight = true;
     try {
-      final groupId = state.activeGroup.id;
+      final groupId = state.connectionGroup.id;
       final testUrl = state.data.settings.urlTestUrl;
       final timeoutMs = state.data.settings.urlTestTimeoutMs.clamp(2500, 6000);
 
@@ -2488,7 +2762,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
       if (!decision.switched || decision.targetNode == null) return;
       if (state.connectionState != VpnConnectionState.connected ||
-          state.activeGroup.id != groupId ||
+          state.connectionGroup.id != groupId ||
           state.effectiveNodeSelectionMode != NodeSelectionMode.smart) {
         return;
       }
@@ -2515,7 +2789,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       }).toList();
 
       final nextSettings = state.data.settings.copyWith(
-        selectedGroupId: best.groupId,
+        connectionGroupId: best.groupId,
         selectedNodeId: best.id,
         nodeSelectionMode: NodeSelectionMode.smart,
       );
@@ -2713,37 +2987,81 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
   // ==================== Group & Node Management ====================
 
+  /// Switches the currently viewed/previewed group in Dashboard & Routing without
+  /// overwriting an existing node selection in another group or interrupting an
+  /// active connection. Selecting a node (or strategy/policy) inside the previewed
+  /// group commits that group as the new connection target.
   Future<void> selectGroup(String groupId) async {
-    final prevGroupId = state.data.settings.selectedGroupId;
-    final groupNodes = state.nodesForGroup(groupId);
-    final currentMode = state.effectiveNodeSelectionMode;
-    final nextSelectedId = (currentMode == NodeSelectionMode.auto &&
-            groupNodes.length >= 2)
-        ? kAutoFastestNodeId
-        : (groupNodes.isNotEmpty ? groupNodes.first.id : null);
-    final nextSettings = state.data.settings.copyWith(
-      selectedGroupId: groupId,
-      selectedNodeId: nextSelectedId,
-      clearSelectedNode: nextSelectedId == null,
-    );
-    await _persist(state.data.copyWith(settings: nextSettings));
-    _smartFailover.reset();
+    final targetGroup =
+        state.data.groups.where((g) => g.id == groupId).firstOrNull;
+    if (targetGroup == null) return;
 
-    if (state.connectionState == VpnConnectionState.connected &&
-        groupId != prevGroupId) {
-      final targetGroup = state.activeGroup;
-      final canConnectNewGroup = (targetGroup.isFullProfile &&
-              (targetGroup.rawContent?.trim().isNotEmpty ?? false)) ||
-          groupNodes.isNotEmpty;
-      if (canConnectNewGroup) {
-        await connect();
-        return;
-      }
+    final prevConnGroup = state.connectionGroup;
+    final prevSelectedNodeId = state.data.settings.selectedNodeId;
+    final hasValidSelectedNode = prevSelectedNodeId != null &&
+        prevSelectedNodeId != kAutoFastestNodeId &&
+        state.data.nodes.any(
+          (n) => n.id == prevSelectedNodeId && !n.hiddenByFilter,
+        );
+    final hasValidAutoGroup = prevSelectedNodeId == kAutoFastestNodeId &&
+        !prevConnGroup.isFullProfile &&
+        state.nodesForGroup(prevConnGroup.id).isNotEmpty;
+    final hasValidFullProfile = prevConnGroup.isFullProfile &&
+        (prevConnGroup.rawContent?.trim().isNotEmpty ?? false);
+    final hasExistingTarget =
+        hasValidSelectedNode || hasValidAutoGroup || hasValidFullProfile;
+
+    late final AppSettings nextSettings;
+    if (hasExistingTarget) {
+      // Preview-only group switch: preserve current connection target & active node!
+      nextSettings = state.data.settings.copyWith(
+        selectedGroupId: groupId,
+        connectionGroupId: prevConnGroup.id,
+      );
+    } else {
+      // Initial bootstrap when nothing valid was selected yet
+      final groupNodes = state.nodesForGroup(groupId);
+      final currentMode = state.effectiveNodeSelectionMode;
+      final nextSelectedId = targetGroup.isFullProfile
+          ? null
+          : ((currentMode == NodeSelectionMode.auto && groupNodes.length >= 2)
+              ? kAutoFastestNodeId
+              : (groupNodes.isNotEmpty ? groupNodes.first.id : null));
+      nextSettings = state.data.settings.copyWith(
+        selectedGroupId: groupId,
+        connectionGroupId: groupId,
+        selectedNodeId: nextSelectedId,
+        clearSelectedNode: nextSelectedId == null,
+      );
     }
+
+    await _persist(state.data.copyWith(settings: nextSettings));
     _syncSmartPatrolTimer();
   }
 
-  /// Switches Dashboard node selection strategy (`manual` / `auto` / `smart`).
+  /// Explicitly commits a Full Profile group as the active connection target
+  /// (and reloads the tunnel if already connected to another group).
+  Future<void> activateFullProfileGroup(String groupId) async {
+    final targetGroup =
+        state.data.groups.where((g) => g.id == groupId).firstOrNull;
+    if (targetGroup == null || !targetGroup.isFullProfile) return;
+    final prevConnId = state.connectionGroup.id;
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: groupId,
+      connectionGroupId: groupId,
+      clearSelectedNode: true,
+    );
+    await _persist(state.data.copyWith(settings: nextSettings));
+    _stopSmartPatrolTimer();
+    if (state.connectionState == VpnConnectionState.connected &&
+        prevConnId != groupId) {
+      await connect();
+    }
+    _syncWindowsTray();
+  }
+
+  /// Switches Dashboard node selection strategy (`manual` / `auto` / `smart`)
+  /// for the currently viewed [activeGroup], committing it as the connection group.
   Future<void> setNodeSelectionMode(NodeSelectionMode mode) async {
     final group = state.activeGroup;
     final groupNodes = state.activeGroupNodes;
@@ -2757,21 +3075,27 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final wasAutoMode =
         state.effectiveNodeSelectionMode == NodeSelectionMode.auto;
 
-    // Resolve concrete node when leaving `auto` (urltest) mode
-    ProxyNode? concrete = state.activeNode;
-    if (state.data.settings.selectedNodeId == kAutoFastestNodeId &&
-        groupNodes.isNotEmpty) {
-      final autoGroup = state.proxyGroups
-          .where((g) => g.name == kAutoFastestOutboundTag)
-          .firstOrNull;
-      if (autoGroup != null && autoGroup.now.isNotEmpty) {
-        concrete = groupNodes.where((n) => n.tag == autoGroup.now).firstOrNull;
+    // Resolve concrete node inside the viewed group
+    ProxyNode? concrete = state.activeNode?.groupId == group.id
+        ? state.activeNode
+        : null;
+    if (concrete == null && groupNodes.isNotEmpty) {
+      if (state.data.settings.selectedNodeId == kAutoFastestNodeId &&
+          state.connectionGroup.id == group.id) {
+        final autoGroup = state.proxyGroups
+            .where((g) => g.name == kAutoFastestOutboundTag)
+            .firstOrNull;
+        if (autoGroup != null && autoGroup.now.isNotEmpty) {
+          concrete =
+              groupNodes.where((n) => n.tag == autoGroup.now).firstOrNull;
+        }
       }
       concrete ??= groupNodes.first;
     }
 
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: group.id,
+      connectionGroupId: group.id,
       selectedNodeId: concrete?.id,
       clearSelectedNode: concrete == null,
       nodeSelectionMode: mode,
@@ -2788,7 +3112,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     if (state.connectionState == VpnConnectionState.connected &&
         concrete != null) {
       if (wasAutoMode || _runningGroupId != group.id || _clashApi == null) {
-        // Leaving `auto` reloads core without the background `urltest` outbound.
+        // Leaving `auto` or switching group reloads core cleanly.
         await connect();
       } else {
         try {
@@ -2814,6 +3138,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final hasMultiple = state.activeGroupNodes.length >= 2;
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: group.id,
+      connectionGroupId: group.id,
       selectedNodeId: hasMultiple
           ? kAutoFastestNodeId
           : (state.activeGroupNodes.isNotEmpty
@@ -2855,6 +3180,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
             : NodeSelectionMode.manual;
     final nextSettings = state.data.settings.copyWith(
       selectedGroupId: target.groupId,
+      connectionGroupId: target.groupId,
       selectedNodeId: target.id,
       nodeSelectionMode: nextMode,
     );
@@ -2868,7 +3194,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     // Hot-switch node via Clash API if same group in Node Mode; otherwise reload core smoothly!
     if (state.connectionState == VpnConnectionState.connected) {
       if (wasAutoMode ||
-          state.activeGroup.isFullProfile ||
+          state.connectionGroup.isFullProfile ||
           _runningGroupId != target.groupId ||
           _clashApi == null) {
         await connect();
@@ -2900,9 +3226,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   /// Selects a member inside a Full Profile policy group.
-  /// Works OFFLINE (persisting selection to apply on next connect) AND hot-switches live when connected!
+  /// Commits the viewed Full Profile as the active connection target, works OFFLINE,
+  /// and hot-switches or reloads live when connected!
   Future<void> selectClashGroupProxy(String groupName, String targetName) async {
     final activeGrp = state.activeGroup;
+    final prevConnId = state.connectionGroup.id;
     final nextOverrides = <String, String>{
       ...activeGrp.selectedGroupOverrides,
       groupName: targetName,
@@ -2912,23 +3240,36 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final nextGroups = state.data.groups
         .map((g) => g.id == updatedGroup.id ? updatedGroup : g)
         .toList();
-    await _persist(state.data.copyWith(groups: nextGroups));
+    final nextSettings = state.data.settings.copyWith(
+      selectedGroupId: activeGrp.id,
+      connectionGroupId: activeGrp.id,
+      clearSelectedNode: true,
+    );
+    await _persist(
+      state.data.copyWith(groups: nextGroups, settings: nextSettings),
+    );
 
-    final api = _clashApi;
-    if (state.connectionState == VpnConnectionState.connected && api != null) {
-      try {
-        final effectiveTarget =
-            targetName == 'DIRECT' ? 'direct' : targetName;
-        await api.selectProxy(groupName, effectiveTarget);
-        final groups = await api.getProxyGroups();
-        state = state.copyWith(proxyGroups: groups);
-        unawaited(
-          SingBoxCoreAdapter.updateAndroidActiveNodeName(
-            state.activeDisplayNodeName,
-          ),
-        );
-        scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
-      } catch (_) {}
+    if (state.connectionState == VpnConnectionState.connected) {
+      if (_runningGroupId != activeGrp.id || prevConnId != activeGrp.id) {
+        await connect();
+        return;
+      }
+      final api = _clashApi;
+      if (api != null) {
+        try {
+          final effectiveTarget =
+              targetName == 'DIRECT' ? 'direct' : targetName;
+          await api.selectProxy(groupName, effectiveTarget);
+          final groups = await api.getProxyGroups();
+          state = state.copyWith(proxyGroups: groups);
+          unawaited(
+            SingBoxCoreAdapter.updateAndroidActiveNodeName(
+              state.activeDisplayNodeName,
+            ),
+          );
+          scheduleExitIpRefresh(delay: const Duration(milliseconds: 900));
+        } catch (_) {}
+      }
     }
     _syncWindowsTray();
   }
@@ -4866,8 +5207,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         final ms = batch[n.id];
         if (ms == null) return n;
         return isUrlTest
-            ? n.copyWith(latencyMs: ms, lastTestedAt: now)
-            : n.copyWith(tcpPingMs: ms, lastTestedAt: now);
+            ? n.copyWith(latencyMs: ms, clearTcpPing: true, lastTestedAt: now)
+            : n.copyWith(tcpPingMs: ms, clearLatency: true, lastTestedAt: now);
       }).toList();
       state = state.copyWith(data: state.data.copyWith(nodes: updated));
     }

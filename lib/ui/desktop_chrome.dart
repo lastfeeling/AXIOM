@@ -262,7 +262,7 @@ class DesktopSegmentBar<T> extends StatelessWidget {
   });
 
   final List<({T value, String label, IconData? icon})> items;
-  final T selected;
+  final T? selected;
   final ValueChanged<T> onChanged;
   final bool expand;
 
@@ -274,8 +274,10 @@ class DesktopSegmentBar<T> extends StatelessWidget {
         : dk.sheetBg;
 
     if (expand && items.isNotEmpty) {
-      final selectedIdx = items.indexWhere((e) => e.value == selected);
-      final safeIdx = selectedIdx >= 0 ? selectedIdx : 0;
+      final selectedIdx = selected == null
+          ? -1
+          : items.indexWhere((e) => e.value == selected);
+      final int? safeIdx = selectedIdx >= 0 ? selectedIdx : null;
       return AxiomSlidingSegmentedTrack(
         count: items.length,
         selectedIndex: safeIdx,

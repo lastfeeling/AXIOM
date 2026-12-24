@@ -2526,9 +2526,19 @@ rules:
     await notifier.connect();
     expect(fakeAdapter.startedNodeNames, ['SG-01']);
 
-    // Switching group while connected reloads core immediately onto Group 2!
+    // Switching group while connected is preview-only: keeps SG-01 active without interrupting tunnel!
     await notifier.selectGroup('g2');
+    expect(fakeAdapter.startedNodeNames, ['SG-01']);
+    expect(liveContainer.read(appStateProvider).activeGroup.id, 'g2');
+    expect(liveContainer.read(appStateProvider).connectionGroup.id, 'g1');
+    expect(liveContainer.read(appStateProvider).isPreviewingOtherGroup, isTrue);
+    expect(liveContainer.read(appStateProvider).activeNode?.id, 'n1');
+
+    // Explicitly selecting a node in Group 2 commits Group 2 and reloads core onto JP-01!
+    await notifier.selectNode('n2');
     expect(fakeAdapter.startedNodeNames, ['SG-01', 'JP-01']);
+    expect(liveContainer.read(appStateProvider).connectionGroup.id, 'g2');
+    expect(liveContainer.read(appStateProvider).isPreviewingOtherGroup, isFalse);
     expect(liveContainer.read(appStateProvider).activeNode?.id, 'n2');
 
     // Selecting a node belonging to Group 1 while running Group 2 reloads core immediately onto SG-01!

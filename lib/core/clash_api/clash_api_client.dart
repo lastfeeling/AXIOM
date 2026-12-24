@@ -46,14 +46,16 @@ class ClashApiClient {
     _sharedHttpClient = null;
   }
 
-  /// Checks if the Clash API controller is alive.
-  Future<bool> ping() async {
+  /// Checks if the Clash API controller is alive within [timeout].
+  Future<bool> ping({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
     try {
       final req = await _httpClient
           .getUrl(Uri.parse('$_baseHttp/version'))
-          .timeout(const Duration(seconds: 2));
+          .timeout(timeout);
       _headers.forEach(req.headers.set);
-      final res = await req.close().timeout(const Duration(seconds: 2));
+      final res = await req.close().timeout(timeout);
       await res.drain<void>();
       return res.statusCode == 200;
     } catch (_) {
@@ -172,6 +174,15 @@ class ClashApiClient {
 
   /// Fetches a single snapshot of active connections from `GET /connections`.
   Future<List<ActiveConnection>> fetchConnectionsSnapshot() async {
+    final res = await fetchConnectionsSnapshotWithTotals();
+    return res.connections;
+  }
+
+  /// Fetches active connections along with authoritative kernel session totals
+  /// (`uploadTotal` / `downloadTotal`). Returns `null` totals on request failure
+  /// so callers can distinguish network/API errors from genuine zero traffic.
+  Future<({List<ActiveConnection> connections, int? totalUp, int? totalDown})>
+      fetchConnectionsSnapshotWithTotals() async {
     try {
       final req = await _httpClient
           .getUrl(Uri.parse('$_baseHttp/connections'))
@@ -180,20 +191,33 @@ class ClashApiClient {
       final res = await req.close().timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) {
         await res.drain<void>();
-        return const [];
+        return (connections: const <ActiveConnection>[], totalUp: null, totalDown: null);
       }
       final body =
           await utf8.decodeStream(res).timeout(const Duration(seconds: 3));
       final map = jsonDecode(body);
-      if (map is! Map || map['connections'] is! List) return const [];
-      final rawList = map['connections'] as List;
-      return [
-        for (final item in rawList)
-          if (item is Map)
-            ActiveConnection.fromClashJson(Map<String, dynamic>.from(item)),
-      ];
+      if (map is! Map) {
+        return (connections: const <ActiveConnection>[], totalUp: null, totalDown: null);
+      }
+      final rawList = map['connections'];
+      final connections = rawList is List
+          ? <ActiveConnection>[
+              for (final item in rawList)
+                if (item is Map)
+                  ActiveConnection.fromClashJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+            ]
+          : const <ActiveConnection>[];
+      final upRaw = map['uploadTotal'];
+      final downRaw = map['downloadTotal'];
+      return (
+        connections: connections,
+        totalUp: upRaw is num ? upRaw.toInt() : null,
+        totalDown: downRaw is num ? downRaw.toInt() : null,
+      );
     } catch (_) {
-      return const [];
+      return (connections: const <ActiveConnection>[], totalUp: null, totalDown: null);
     }
   }
 

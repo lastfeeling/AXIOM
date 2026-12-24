@@ -254,7 +254,7 @@ class AxiomSlidingSegmentedTrack extends StatelessWidget {
   });
 
   final int count;
-  final int selectedIndex;
+  final int? selectedIndex;
   final double height;
   final double trackRadius;
   final double thumbRadius;
@@ -273,7 +273,9 @@ class AxiomSlidingSegmentedTrack extends StatelessWidget {
     if (count <= 0) return const SizedBox.shrink();
     final reduceMotion =
         MediaQuery.maybeDisableAnimationsOf(context) == true;
-    final clampedIndex = selectedIndex.clamp(0, count - 1);
+    final hasSelection =
+        selectedIndex != null && selectedIndex! >= 0 && selectedIndex! < count;
+    final clampedIndex = hasSelection ? selectedIndex!.clamp(0, count - 1) : 0;
 
     return Container(
       padding: EdgeInsets.all(trackPadding),
@@ -293,25 +295,26 @@ class AxiomSlidingSegmentedTrack extends StatelessWidget {
             height: height,
             child: Stack(
               children: [
-                AnimatedPositioned(
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : const Duration(milliseconds: 195),
-                  curve: Curves.easeOutCubic,
-                  left: thumbLeft,
-                  top: 0,
-                  bottom: 0,
-                  width: slotWidth,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: thumbColor,
-                        borderRadius: BorderRadius.circular(thumbRadius),
-                        boxShadow: thumbShadows,
+                if (hasSelection)
+                  AnimatedPositioned(
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 195),
+                    curve: Curves.easeOutCubic,
+                    left: thumbLeft,
+                    top: 0,
+                    bottom: 0,
+                    width: slotWidth,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: thumbColor,
+                          borderRadius: BorderRadius.circular(thumbRadius),
+                          boxShadow: thumbShadows,
+                        ),
                       ),
                     ),
                   ),
-                ),
                 Row(
                   children: [
                     for (var i = 0; i < count; i++) ...[
@@ -328,7 +331,7 @@ class AxiomSlidingSegmentedTrack extends StatelessWidget {
                                 child: itemBuilder(
                                   context,
                                   i,
-                                  i == clampedIndex,
+                                  hasSelection && i == clampedIndex,
                                 ),
                               ),
                             ),

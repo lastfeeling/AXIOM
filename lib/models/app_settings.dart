@@ -249,6 +249,7 @@ class AppSettings {
     this.autoCheckUpdates = false,
     this.ignoredUpdateVersion,
     this.selectedGroupId = 'default',
+    this.connectionGroupId,
     this.selectedNodeId,
     this.nodeSelectionMode = NodeSelectionMode.manual,
     this.dashboardNodesCollapsed = false,
@@ -299,6 +300,7 @@ class AppSettings {
   final bool autoCheckUpdates;
   final String? ignoredUpdateVersion;
   final String selectedGroupId;
+  final String? connectionGroupId;
   final String? selectedNodeId;
   final NodeSelectionMode nodeSelectionMode;
   final bool dashboardNodesCollapsed;
@@ -369,6 +371,8 @@ class AppSettings {
     String? ignoredUpdateVersion,
     bool clearIgnoredUpdateVersion = false,
     String? selectedGroupId,
+    String? connectionGroupId,
+    bool clearConnectionGroup = false,
     String? selectedNodeId,
     bool clearSelectedNode = false,
     NodeSelectionMode? nodeSelectionMode,
@@ -440,6 +444,9 @@ class AppSettings {
           ? null
           : (ignoredUpdateVersion ?? this.ignoredUpdateVersion),
       selectedGroupId: selectedGroupId ?? this.selectedGroupId,
+      connectionGroupId: clearConnectionGroup
+          ? null
+          : (connectionGroupId ?? this.connectionGroupId),
       selectedNodeId:
           clearSelectedNode ? null : (selectedNodeId ?? this.selectedNodeId),
       nodeSelectionMode: nodeSelectionMode ?? this.nodeSelectionMode,
@@ -494,6 +501,7 @@ class AppSettings {
         'autoCheckUpdates': autoCheckUpdates,
         'ignoredUpdateVersion': ignoredUpdateVersion,
         'selectedGroupId': selectedGroupId,
+        if (connectionGroupId != null) 'connectionGroupId': connectionGroupId,
         'selectedNodeId': selectedNodeId,
         'nodeSelectionMode': nodeSelectionMode.name,
         'dashboardNodesCollapsed': dashboardNodesCollapsed,
@@ -578,6 +586,7 @@ class AppSettings {
       autoCheckUpdates: json['autoCheckUpdates'] == true,
       ignoredUpdateVersion: json['ignoredUpdateVersion']?.toString(),
       selectedGroupId: json['selectedGroupId']?.toString() ?? 'default',
+      connectionGroupId: json['connectionGroupId']?.toString(),
       selectedNodeId: json['selectedNodeId']?.toString(),
       nodeSelectionMode: json['nodeSelectionMode'] != null
           ? NodeSelectionMode.fromString(json['nodeSelectionMode']?.toString())
