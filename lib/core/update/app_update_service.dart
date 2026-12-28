@@ -494,6 +494,52 @@ class AppUpdateService {
     );
   }
 
+  /// Computes the lowercase 64-char hex SHA-256 hash of [file] on Windows
+  /// via `Get-FileHash` using an environment variable (avoiding PowerShell 5.1
+  /// `-Command` trailing-argument concatenation).
+  static Future<String?> computeWindowsFileSha256(File file) async {
+    if (!Platform.isWindows) return null;
+    final hashRes = await Process.run(
+      'powershell.exe',
+      const [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'(Get-FileHash -LiteralPath $env:AXIOM_HASH_FILE -Algorithm SHA256).Hash',
+      ],
+      environment: {'AXIOM_HASH_FILE': file.path},
+    );
+    if (hashRes.exitCode != 0) return null;
+    final actual = hashRes.stdout.toString().trim().toLowerCase();
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(actual) ? actual : null;
+  }
+
+  /// Extracts a `.zip` archive into [destinationDir] on Windows via `Expand-Archive`
+  /// using environment variables so paths with spaces or special characters never break `-Command`.
+  static Future<void> extractWindowsZipArchive({
+    required File zipFile,
+    required Directory destinationDir,
+  }) async {
+    final extractRes = await Process.run(
+      'powershell.exe',
+      const [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'Expand-Archive -LiteralPath $env:AXIOM_ZIP_SRC -DestinationPath $env:AXIOM_ZIP_DST -Force',
+      ],
+      environment: {
+        'AXIOM_ZIP_SRC': zipFile.path,
+        'AXIOM_ZIP_DST': destinationDir.path,
+      },
+    );
+    if (extractRes.exitCode != 0) {
+      throw FormatException(
+        'Failed to extract portable archive: ${extractRes.stderr}',
+      );
+    }
+  }
+
   /// Verifies SHA-256 on Windows via `Get-FileHash`, stages extraction if `.zip`,
   /// and spawns a detached PowerShell self-updater that swaps files after `AXIOM.exe` exits.
   static Future<void> stageAndSpawnWindowsUpdater({
@@ -508,15 +554,8 @@ class AppUpdateService {
 
     // 1. Verify SHA-256 integrity if checksum was published
     if (expectedSha256 != null && expectedSha256.trim().isNotEmpty) {
-      final hashRes = await Process.run('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '(Get-FileHash -LiteralPath \$args[0] -Algorithm SHA256).Hash',
-        packageFile.path,
-      ]);
-      final actual = hashRes.stdout.toString().trim().toLowerCase();
-      if (hashRes.exitCode != 0 || actual != expectedSha256.toLowerCase()) {
+      final actual = await computeWindowsFileSha256(packageFile);
+      if (actual == null || actual != expectedSha256.trim().toLowerCase()) {
         try {
           await packageFile.delete();
         } catch (_) {}
@@ -532,15 +571,33 @@ class AppUpdateService {
       '${tempDir.path}${Platform.pathSeparator}_axiom_updater_$version.ps1',
     );
 
+    final escapedPkg = packageFile.path.replaceAll("'", "''");
+    final escapedDst = appDir.replaceAll("'", "''");
+    final escapedExe = currentExe.replaceAll("'", "''");
+
     if (isSetupExe) {
+      final dirArg = appDir.replaceAll('"', '');
+      final setupArgs =
+          '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS "/DIR=$dirArg"'
+              .replaceAll("'", "''");
       final ps = '''
 \$ErrorActionPreference = 'SilentlyContinue'
-for (\$i = 0; \$i -lt 40; \$i++) {
+for (\$i = 0; \$i -lt 50; \$i++) {
   if (-not (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)) { break }
   Start-Sleep -Milliseconds 300
 }
-Start-Process -FilePath '${packageFile.path.replaceAll("'", "''")}' -ArgumentList '/SILENT /NORESTART /CLOSEAPPLICATIONS' -Wait
-Start-Process -FilePath '${currentExe.replaceAll("'", "''")}'
+\$svc = Get-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
+\$wasSvcRunning = (\$svc -ne \$null -and \$svc.Status -eq 'Running')
+if (\$wasSvcRunning) {
+  Stop-Service -Name 'AXIOMTunService' -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+}
+Start-Process -FilePath '$escapedPkg' -ArgumentList '$setupArgs' -Wait
+if (\$wasSvcRunning) {
+  Start-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
+}
+Start-Process -FilePath '$escapedExe'
+Remove-Item -LiteralPath '$escapedPkg' -Force
 Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
 ''';
       await scriptFile.writeAsString(ps, flush: true);
@@ -554,19 +611,10 @@ Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
       }
       await stageDir.create(recursive: true);
 
-      final extractRes = await Process.run('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Expand-Archive -LiteralPath \$args[0] -DestinationPath \$args[1] -Force',
-        packageFile.path,
-        stageDir.path,
-      ]);
-      if (extractRes.exitCode != 0) {
-        throw FormatException(
-          'Failed to extract portable archive: ${extractRes.stderr}',
-        );
-      }
+      await extractWindowsZipArchive(
+        zipFile: packageFile,
+        destinationDir: stageDir,
+      );
 
       // Locate extracted root containing AXIOM.exe (handles flat zip or single top-level folder)
       String sourceRoot = stageDir.path;
@@ -594,8 +642,6 @@ Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
 
       final escapedSrc = sourceRoot.replaceAll("'", "''");
       final escapedStage = stageDir.path.replaceAll("'", "''");
-      final escapedDst = appDir.replaceAll("'", "''");
-      final escapedExe = currentExe.replaceAll("'", "''");
 
       final ps = '''
 \$ErrorActionPreference = 'SilentlyContinue'
@@ -615,6 +661,7 @@ if (\$wasSvcRunning) {
   Start-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
 }
 Start-Process -FilePath '$escapedExe'
+Remove-Item -LiteralPath '$escapedPkg' -Force
 Remove-Item -LiteralPath '$escapedStage' -Recurse -Force
 Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
 ''';

@@ -186,7 +186,10 @@ class _AppUpdateModalBodyState extends ConsumerState<_AppUpdateModalBody> {
         _downloading = false;
         _isError = true;
         _statusMessage = trArgs('Download failed: {err}', {
-          'err': e.toString().replaceFirst('Exception: ', ''),
+          'err': e
+              .toString()
+              .replaceFirst(RegExp(r'^[A-Za-z]*Exception:\s*'), '')
+              .replaceFirst(RegExp(r'^[A-Za-z]*Error:\s*'), ''),
         });
       });
     }

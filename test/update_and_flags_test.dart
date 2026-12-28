@@ -108,6 +108,22 @@ void main() {
       final cleared = roundTrip.copyWith(clearIgnoredUpdateVersion: true);
       expect(cleared.ignoredUpdateVersion, isNull);
     });
+
+    test('computes real Windows SHA-256 hash cleanly even for paths with spaces', () async {
+      if (!Platform.isWindows) return;
+      final tmp = await Directory.systemTemp.createTemp('axiom hash test ');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final f = File('${tmp.path}${Platform.pathSeparator}sample pkg.bin');
+      await f.writeAsBytes(utf8.encode('axiom-sha256-verify'), flush: true);
+      // SHA-256("axiom-sha256-verify") = 71d9979f43499d5f2e6e5e2d4535b9a85ac0fe9cf43ae870076401d93d5fd171
+      final actual = await AppUpdateService.computeWindowsFileSha256(f);
+      expect(
+        actual,
+        '71d9979f43499d5f2e6e5e2d4535b9a85ac0fe9cf43ae870076401d93d5fd171',
+      );
+    });
   });
 
   group('CountryFlagIcon full 4:3 SVG coverage', () {
