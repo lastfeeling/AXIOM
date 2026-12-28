@@ -543,8 +543,31 @@ class AppUpdateService {
     }
   }
 
-  /// Verifies SHA-256 on Windows via `Get-FileHash`, stages extraction if `.zip`,
-  /// and spawns a detached PowerShell self-updater that swaps files after `AXIOM.exe` exits.
+  /// Detects whether AXIOM was registered as a per-user (`HKCU`) Inno Setup install.
+  static Future<bool> _isCurrentUserInnoInstall() async {
+    if (!Platform.isWindows) return true;
+    try {
+      final res = await Process.run('reg.exe', const [
+        'query',
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9A3E5F12-7B44-4E8D-9C21-4F8A21D9E601}_is1',
+      ]);
+      if (res.exitCode == 0) return true;
+      final lmRes = await Process.run('reg.exe', const [
+        'query',
+        r'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9A3E5F12-7B44-4E8D-9C21-4F8A21D9E601}_is1',
+      ]);
+      if (lmRes.exitCode == 0) return false;
+    } catch (_) {}
+    final exeLower = Platform.resolvedExecutable.toLowerCase();
+    return !exeLower.contains(r'\program files');
+  }
+
+  static String _escapeBatchValue(String value) => value.replaceAll('%', '%%');
+
+  /// Verifies SHA-256 in pure Dart, stages extraction if `.zip`, and spawns a
+  /// detached `cmd.exe /d /c` updater script (note: `powershell.exe` exits
+  /// immediately under Win32 `DETACHED_PROCESS` with null stdin, whereas
+  /// `cmd.exe` executes reliably without flashing a console window).
   static Future<void> stageAndSpawnWindowsUpdater({
     required File packageFile,
     required bool isSetupExe,
@@ -570,44 +593,45 @@ class AppUpdateService {
     final appDir = File(currentExe).parent.path;
     final currentPid = pid;
     final tempDir = await getTemporaryDirectory();
+    final safeVer = version.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     final scriptFile = File(
-      '${tempDir.path}${Platform.pathSeparator}_axiom_updater_$version.ps1',
+      '${tempDir.path}${Platform.pathSeparator}_axiom_updater_$safeVer.cmd',
     );
 
-    final escapedPkg = packageFile.path.replaceAll("'", "''");
-    final escapedDst = appDir.replaceAll("'", "''");
-    final escapedExe = currentExe.replaceAll("'", "''");
+    final escPkg = _escapeBatchValue(packageFile.path);
+    final escDst = _escapeBatchValue(appDir);
+    final escExe = _escapeBatchValue(currentExe);
 
     if (isSetupExe) {
-      final dirArg = appDir.replaceAll('"', '');
-      final setupArgs =
-          '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS "/DIR=$dirArg"'
-              .replaceAll("'", "''");
-      final ps = '''
-\$ErrorActionPreference = 'SilentlyContinue'
-for (\$i = 0; \$i -lt 50; \$i++) {
-  if (-not (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 300
-}
-\$svc = Get-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
-\$wasSvcRunning = (\$svc -ne \$null -and \$svc.Status -eq 'Running')
-if (\$wasSvcRunning) {
-  Stop-Service -Name 'AXIOMTunService' -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 600
-}
-Start-Process -FilePath '$escapedPkg' -ArgumentList '$setupArgs' -Wait
-if (\$wasSvcRunning) {
-  Start-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
-}
-Start-Process -FilePath '$escapedExe'
-Remove-Item -LiteralPath '$escapedPkg' -Force
-Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
+      final perUser = await _isCurrentUserInnoInstall();
+      final scopeFlag = perUser ? '/CURRENTUSER' : '/ALLUSERS';
+      final bat = '''@echo off\r
+chcp 65001 >nul\r
+setlocal\r
+for /L %%i in (1,1,45) do (\r
+  tasklist /FI "PID eq $currentPid" /NH 2>nul | find "$currentPid" >nul\r
+  if errorlevel 1 goto :wait_done\r
+  ping -n 2 127.0.0.1 >nul\r
+)\r
+:wait_done\r
+set "SVC_WAS_RUNNING=0"\r
+sc query AXIOMTunService 2>nul | find "RUNNING" >nul\r
+if not errorlevel 1 (\r
+  set "SVC_WAS_RUNNING=1"\r
+  net stop AXIOMTunService >nul 2>&1\r
+  ping -n 2 127.0.0.1 >nul\r
+)\r
+"$escPkg" /SILENT /NORESTART /CLOSEAPPLICATIONS $scopeFlag "/DIR=$escDst"\r
+if "%SVC_WAS_RUNNING%"=="1" net start AXIOMTunService >nul 2>&1\r
+start "" "$escExe"\r
+del /f /q "$escPkg" >nul 2>&1\r
+del /f /q "%~f0" >nul 2>&1\r
 ''';
-      await scriptFile.writeAsString(ps, flush: true);
+      await scriptFile.writeAsString(bat, flush: true);
     } else {
       // Pre-extract portable zip before closing AXIOM so corrupt archives fail safely
       final stageDir = Directory(
-        '${tempDir.path}${Platform.pathSeparator}axiom_stage_$version',
+        '${tempDir.path}${Platform.pathSeparator}axiom_stage_$safeVer',
       );
       if (await stageDir.exists()) {
         await stageDir.delete(recursive: true);
@@ -643,46 +667,44 @@ Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
         );
       }
 
-      final escapedSrc = sourceRoot.replaceAll("'", "''");
-      final escapedStage = stageDir.path.replaceAll("'", "''");
+      final escSrc = _escapeBatchValue(sourceRoot);
+      final escStage = _escapeBatchValue(stageDir.path);
 
-      final ps = '''
-\$ErrorActionPreference = 'SilentlyContinue'
-for (\$i = 0; \$i -lt 50; \$i++) {
-  if (-not (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 300
-}
-\$svc = Get-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
-\$wasSvcRunning = (\$svc -ne \$null -and \$svc.Status -eq 'Running')
-if (\$wasSvcRunning) {
-  Stop-Service -Name 'AXIOMTunService' -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 600
-}
-Start-Sleep -Milliseconds 400
-Copy-Item -Path '$escapedSrc\\*' -Destination '$escapedDst' -Recurse -Force
-if (\$wasSvcRunning) {
-  Start-Service -Name 'AXIOMTunService' -ErrorAction SilentlyContinue
-}
-Start-Process -FilePath '$escapedExe'
-Remove-Item -LiteralPath '$escapedPkg' -Force
-Remove-Item -LiteralPath '$escapedStage' -Recurse -Force
-Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force
+      final bat = '''@echo off\r
+chcp 65001 >nul\r
+setlocal\r
+for /L %%i in (1,1,45) do (\r
+  tasklist /FI "PID eq $currentPid" /NH 2>nul | find "$currentPid" >nul\r
+  if errorlevel 1 goto :wait_done\r
+  ping -n 2 127.0.0.1 >nul\r
+)\r
+:wait_done\r
+set "SVC_WAS_RUNNING=0"\r
+sc query AXIOMTunService 2>nul | find "RUNNING" >nul\r
+if not errorlevel 1 (\r
+  set "SVC_WAS_RUNNING=1"\r
+  net stop AXIOMTunService >nul 2>&1\r
+  ping -n 2 127.0.0.1 >nul\r
+)\r
+ping -n 2 127.0.0.1 >nul\r
+robocopy "$escSrc" "$escDst" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul 2>&1\r
+if "%SVC_WAS_RUNNING%"=="1" net start AXIOMTunService >nul 2>&1\r
+start "" "$escExe"\r
+del /f /q "$escPkg" >nul 2>&1\r
+rmdir /s /q "$escStage" >nul 2>&1\r
+del /f /q "%~f0" >nul 2>&1\r
 ''';
-      await scriptFile.writeAsString(ps, flush: true);
+      await scriptFile.writeAsString(bat, flush: true);
     }
 
-    await Process.start(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptFile.path,
-      ],
+    await spawnDetachedWindowsBatch(scriptFile);
+  }
+
+  /// Launches a `.cmd` script via `cmd.exe /d /c` in [ProcessStartMode.detached].
+  static Future<Process> spawnDetachedWindowsBatch(File batchFile) {
+    return Process.start(
+      'cmd.exe',
+      ['/d', '/c', batchFile.path],
       mode: ProcessStartMode.detached,
     );
   }

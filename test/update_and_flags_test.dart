@@ -124,6 +124,30 @@ void main() {
         '71d9979f43499d5f2e6e5e2d4535b9a85ac0fe9cf43ae870076401d93d5fd171',
       );
     });
+
+    test('spawns detached Windows batch updater reliably without console stdin', () async {
+      if (!Platform.isWindows) return;
+      final tmp = await Directory.systemTemp.createTemp('axiom_bat_test_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final marker = File('${tmp.path}${Platform.pathSeparator}ran.txt');
+      final bat = File('${tmp.path}${Platform.pathSeparator}upd.cmd');
+      await bat.writeAsString(
+        '@echo off\r\nchcp 65001 >nul\r\necho OK>"${marker.path}"\r\n',
+        flush: true,
+      );
+      await AppUpdateService.spawnDetachedWindowsBatch(bat);
+      var exists = false;
+      for (int i = 0; i < 30; i++) {
+        if (await marker.exists()) {
+          exists = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(exists, isTrue);
+    });
   });
 
   group('CountryFlagIcon full 4:3 SVG coverage', () {
