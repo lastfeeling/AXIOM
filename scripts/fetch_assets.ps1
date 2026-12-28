@@ -47,24 +47,48 @@ if (-not (Test-Path $winExe)) {
 & $winExe version
 
 Write-Output "=== 2. Fetching comprehensive MetaCubeX/meta-rules-dat (sing) binary .srs rule-sets ==="
-$base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo"
 $entries = Get-Content $ManifestPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") }
 Write-Output "Manifest entries: $($entries.Count)"
 
-$downloaded = 0
-$cached = 0
+$missingEntries = @()
 foreach ($entry in $entries) {
   $parts = $entry -split '/', 2
-  $geoType = $parts[0]
-  $name = $parts[1]
-  $fileName = "$geoType-$name.srs"
-  $url = "$base/$geoType/$name.srs"
-  $dest = Join-Path $RulesetDir $fileName
+  $dest = Join-Path $RulesetDir "$($parts[0])-$($parts[1]).srs"
   if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 32) {
-    Download-File $url $dest
-    $downloaded++
+    $missingEntries += $entry
+  }
+}
+
+$downloaded = 0
+$cached = $entries.Count - $missingEntries.Count
+
+if ($missingEntries.Count -gt 0) {
+  $tmpRepo = Join-Path $env:TEMP "axiom_meta_rules_$([guid]::NewGuid().ToString('N').Substring(0,8))"
+  Write-Output "Cloning MetaCubeX/meta-rules-dat@sing in a single pack -> $tmpRepo"
+  & git clone --depth 1 --single-branch --branch sing https://github.com/MetaCubeX/meta-rules-dat.git $tmpRepo
+  if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $tmpRepo "geo"))) {
+    foreach ($entry in $missingEntries) {
+      $parts = $entry -split '/', 2
+      $src = Join-Path $tmpRepo "geo\$($parts[0])\$($parts[1]).srs"
+      $dest = Join-Path $RulesetDir "$($parts[0])-$($parts[1]).srs"
+      if (Test-Path $src) {
+        Copy-Item -Force $src $dest
+        $downloaded++
+      } else {
+        throw "Ruleset missing in MetaCubeX/meta-rules-dat@sing: $entry"
+      }
+    }
+    Remove-Item -Recurse -Force $tmpRepo -ErrorAction SilentlyContinue
   } else {
-    $cached++
+    Remove-Item -Recurse -Force $tmpRepo -ErrorAction SilentlyContinue
+    Write-Output "Fallback to jsDelivr CDN for missing rulesets..."
+    $cdnBase = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo"
+    foreach ($entry in $missingEntries) {
+      $parts = $entry -split '/', 2
+      $dest = Join-Path $RulesetDir "$($parts[0])-$($parts[1]).srs"
+      Download-File "$cdnBase/$($parts[0])/$($parts[1]).srs" $dest
+      $downloaded++
+    }
   }
 }
 Write-Output "Rulesets ready: $downloaded downloaded, $cached cached ($($entries.Count) total)"
