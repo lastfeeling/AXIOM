@@ -70,6 +70,22 @@ class ServiceBrandIcon extends StatelessWidget {
     return ServiceBrandIcon._spec(key: key, spec: spec, size: size);
   }
 
+  /// Official Tailscale 3x3 dot-matrix vector brand badge.
+  factory ServiceBrandIcon.tailscale({
+    Key? key,
+    double size = 26,
+  }) {
+    return ServiceBrandIcon._spec(
+      key: key,
+      size: size,
+      spec: const _BrandSpec(
+        slug: 'tailscale',
+        brandColor: Color(0xFF18181B),
+        darkBrandColor: Color(0xFFF4F4F5),
+      ),
+    );
+  }
+
   /// Resolves the genuine official brand icon for an [UnlockServiceId] probe target.
   factory ServiceBrandIcon.forUnlockService({
     Key? key,
@@ -372,6 +388,14 @@ class ServiceBrandIcon extends StatelessWidget {
     }
     if (hasSub(['cloudflare'])) {
       return _specForCategory(BuiltInRuleCategory.cloudflareAndScholar);
+    }
+    if (domainIs(['tailscale.com', 'ts.net']) ||
+        hasSub(['tailscale', 'headscale'])) {
+      return const _BrandSpec(
+        slug: 'tailscale',
+        brandColor: Color(0xFF18181B),
+        darkBrandColor: Color(0xFFF4F4F5),
+      );
     }
     if (hasSub(['apple', 'icloud', 'mzstatic', 'itunes'])) {
       return _specForCategory(BuiltInRuleCategory.appleGlobal);

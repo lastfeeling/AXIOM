@@ -82,6 +82,7 @@ class SettingsNavRow extends StatelessWidget {
   const SettingsNavRow({
     super.key,
     this.icon,
+    this.leading,
     required this.title,
     this.trailingValue,
     this.trailingWidget,
@@ -92,6 +93,7 @@ class SettingsNavRow extends StatelessWidget {
   });
 
   final IconData? icon;
+  final Widget? leading;
   final String title;
   final String? trailingValue;
   final Widget? trailingWidget;
@@ -118,7 +120,10 @@ class SettingsNavRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
-              if (icon != null) ...[
+              if (leading != null) ...[
+                SizedBox(width: 24, child: Center(child: leading!)),
+                const SizedBox(width: 14),
+              ] else if (icon != null) ...[
                 SizedBox(
                   width: 24,
                   child: Icon(icon, size: 21, color: iconColor),
@@ -176,12 +181,14 @@ class SettingsSwitchRow extends StatelessWidget {
   const SettingsSwitchRow({
     super.key,
     this.icon,
+    this.leading,
     required this.title,
     required this.value,
     required this.onChanged,
   });
 
   final IconData? icon;
+  final Widget? leading;
   final String title;
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -200,7 +207,10 @@ class SettingsSwitchRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
           child: Row(
             children: [
-              if (icon != null) ...[
+              if (leading != null) ...[
+                SizedBox(width: 24, child: Center(child: leading!)),
+                const SizedBox(width: 14),
+              ] else if (icon != null) ...[
                 SizedBox(
                   width: 24,
                   child: Icon(icon, size: 21, color: scheme.onSurfaceVariant),
@@ -331,8 +341,9 @@ Future<T?> showSettingsOptionSheet<T>(
   );
 }
 
-class _SubscreenShell extends StatelessWidget {
-  const _SubscreenShell({
+class SettingsSubscreenShell extends StatelessWidget {
+  const SettingsSubscreenShell({
+    super.key,
     required this.title,
     required this.embedded,
     required this.children,
@@ -398,6 +409,8 @@ class _SubscreenShell extends StatelessWidget {
     );
   }
 }
+
+typedef _SubscreenShell = SettingsSubscreenShell;
 
 Future<void> _editIntDialog(
   BuildContext context, {

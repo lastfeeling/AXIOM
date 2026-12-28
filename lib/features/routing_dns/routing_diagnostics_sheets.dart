@@ -65,6 +65,7 @@ class _RuleTesterSheetState extends ConsumerState<RuleTesterSheet> {
             activeGroup: ui.activeGroup,
             allNodes: ui.data.nodes,
             activeNodeDisplayName: ui.activeDisplayNodeName,
+            tailscale: ui.data.settings.tailscale,
             portOverride: portOverride,
             network: _network,
             isAndroid: Platform.isAndroid,

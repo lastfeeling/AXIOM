@@ -39,8 +39,12 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   static const _methodChannel = MethodChannel('app.mifan.client/vpn_control');
   static const _statusChannel = EventChannel('app.mifan.client/vpn_status');
   static final _deepLinkController = StreamController<String>.broadcast();
+  static final _tailscaleAuthUrlController =
+      StreamController<String?>.broadcast();
 
   static Stream<String> get androidDeepLinkStream => _deepLinkController.stream;
+  static Stream<String?> get androidTailscaleAuthUrlStream =>
+      _tailscaleAuthUrlController.stream;
 
   static Future<String?> consumeAndroidInitialDeepLink() async {
     if (!Platform.isAndroid) return null;
@@ -302,6 +306,13 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
             if (msg != null && msg.trim().isNotEmpty) {
               _deepLinkController.add(msg.trim());
             }
+            return;
+          }
+          if (status == 'tailscale_auth') {
+            final cleaned = msg?.trim() ?? '';
+            _tailscaleAuthUrlController.add(
+              cleaned.isNotEmpty ? cleaned : null,
+            );
             return;
           }
           if (msg != null && msg.isNotEmpty) {
@@ -840,6 +851,73 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
             {'url': url},
           ) ??
           false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens an `http://` or `https://` URL in the system default browser across Android & Windows.
+  static Future<bool> openExternalUrl(String url) async {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    if (Platform.isAndroid) {
+      return openAndroidExternalUrl(trimmed);
+    }
+    try {
+      if (Platform.isWindows) {
+        final res = await Process.run(
+          'rundll32',
+          ['url.dll,FileProtocolHandler', trimmed],
+        );
+        return res.exitCode == 0;
+      }
+      if (Platform.isMacOS) {
+        final res = await Process.run('open', [trimmed]);
+        return res.exitCode == 0;
+      }
+      if (Platform.isLinux) {
+        final res = await Process.run('xdg-open', [trimmed]);
+        return res.exitCode == 0;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  static Future<String?> getAndroidTailscaleAuthUrl() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final raw = await _methodChannel.invokeMethod<String>(
+        'getTailscaleAuthUrl',
+      );
+      final trimmed = raw?.trim();
+      return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Deletes persisted `tsnet` node keys (`tailscale/` directory) on Android or Desktop.
+  static Future<bool> clearTailscaleStateDirectory() async {
+    if (Platform.isAndroid) {
+      try {
+        return await _methodChannel.invokeMethod<bool>('clearTailscaleState') ??
+            false;
+      } catch (_) {
+        return false;
+      }
+    }
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory(
+        '${support.path}${Platform.pathSeparator}runtime${Platform.pathSeparator}tailscale',
+      );
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      return true;
     } catch (_) {
       return false;
     }

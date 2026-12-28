@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:yaml/yaml.dart';
 
+import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
@@ -48,6 +49,7 @@ class RuleMatchSimulator {
     required SubscriptionGroup activeGroup,
     required List<ProxyNode> allNodes,
     required String activeNodeDisplayName,
+    TailscaleConfig tailscale = const TailscaleConfig(),
     int? portOverride,
     String network = 'tcp',
     bool isAndroid = false,
@@ -150,10 +152,56 @@ class RuleMatchSimulator {
       }
     }
 
-    // 3. Always-first Private / Loopback IP guard (`ip_is_private: true`)
+    // 3. Always-first Tailscale Mesh / Remote Subnets & Private LAN guard
     final effectiveIp = parsed.ip ??
         (hostIps.isNotEmpty ? InternetAddress.tryParse(hostIps.first) : null);
-    if (effectiveIp != null && _isPrivateOrLoopbackIp(effectiveIp)) {
+    if (tailscale.enabled) {
+      final tsCidrs = <String>[
+        ...TailscaleConfig.kMeshIpv4Cidrs,
+        ...TailscaleConfig.kMeshIpv6Cidrs,
+        ...tailscale.normalizedExtraSubnetCidrs,
+      ];
+      if (effectiveIp != null &&
+          tsCidrs.any((c) => ipMatchesCidr(effectiveIp, c))) {
+        return RuleSimulationResult(
+          normalizedTarget: parsed.value,
+          targetKind: parsed.kind,
+          port: parsed.port,
+          network: normNetwork.toUpperCase(),
+          action: RuleActionType.proxy,
+          matchedRuleTitle: 'Tailscale',
+          matchedDetail: effectiveIp.address,
+          outboundLabel: 'Tailscale (${TailscaleConfig.kEndpointTag})',
+          dnsLabel: parsed.kind == 'domain'
+              ? 'MagicDNS (${TailscaleConfig.kDnsServerTag})'
+              : tr('Not Applicable (Direct IP / Process)'),
+          staticHostIps: hostIps,
+        );
+      }
+      if (parsed.kind == 'domain' &&
+          _domainMatchesSuffixList(
+            parsed.value,
+            tailscale.normalizedMagicDnsSuffixes,
+          )) {
+        return RuleSimulationResult(
+          normalizedTarget: parsed.value,
+          targetKind: parsed.kind,
+          port: parsed.port,
+          network: normNetwork.toUpperCase(),
+          action: RuleActionType.proxy,
+          matchedRuleTitle: 'Tailscale MagicDNS',
+          matchedDetail: parsed.value,
+          outboundLabel: 'Tailscale (${TailscaleConfig.kEndpointTag})',
+          dnsLabel: 'MagicDNS (${TailscaleConfig.kDnsServerTag})',
+          staticHostIps: hostIps,
+        );
+      }
+    }
+    final hasTsExit =
+        tailscale.enabled && tailscale.normalizedExitNode.isNotEmpty;
+    if ((!hasTsExit || tailscale.exitNodeAllowLanAccess) &&
+        effectiveIp != null &&
+        _isPrivateOrLoopbackIp(effectiveIp)) {
       return buildResult(
         action: RuleActionType.direct,
         ruleTitle: tr('Private LAN'),

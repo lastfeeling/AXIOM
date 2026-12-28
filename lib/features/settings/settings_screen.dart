@@ -10,11 +10,22 @@ import '../../core/utils/formatters.dart';
 import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import '../../ui/desktop_chrome.dart';
+import '../../ui/icons/service_brand_icons.dart';
 import '../connections_logs/connections_logs_screen.dart';
 import '../theme/theme_screen.dart';
 import 'settings_subscreens.dart';
+import 'tailscale_settings_screen.dart';
 
-enum _SettingsPane { theme, network, core, resources, desktop, backup, about }
+enum _SettingsPane {
+  theme,
+  network,
+  tailscale,
+  core,
+  resources,
+  desktop,
+  backup,
+  about,
+}
 
 /// FlClash Tools-inspired minimalist grouped Settings screen:
 /// - Mobile (`width < 720`): clean grouped rows pushing sub-screens.
@@ -157,6 +168,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onTap: () => pushPage(const NetworkSettingsScreen()),
                   ),
                   SettingsNavRow(
+                    leading: ServiceBrandIcon.tailscale(size: 24),
+                    title: 'Tailscale',
+                    trailingValue: TailscaleSettingsScreen.statusLabel(ui),
+                    onTap: () => pushPage(const TailscaleSettingsScreen()),
+                  ),
+                  SettingsNavRow(
                     icon: Icons.memory_rounded,
                     title: tr('Core & Rules'),
                     trailingValue: 'sing-box',
@@ -268,6 +285,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         trailing: null,
       ),
       (
+        pane: _SettingsPane.tailscale,
+        icon: Icons.hub_outlined,
+        title: 'Tailscale',
+        trailing: settings.tailscale.enabled
+            ? Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: (ui.tailscaleAuthUrl != null &&
+                          ui.tailscaleAuthUrl!.isNotEmpty)
+                      ? scheme.tertiary
+                      : const Color(0xFF10B981),
+                  shape: BoxShape.circle,
+                ),
+              )
+            : null,
+      ),
+      (
         pane: _SettingsPane.core,
         icon: Icons.memory_rounded,
         title: tr('Core & Rules'),
@@ -309,6 +344,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: switch (activePane) {
         _SettingsPane.theme => const ThemeScreen(embedded: true),
         _SettingsPane.network => const NetworkSettingsScreen(embedded: true),
+        _SettingsPane.tailscale =>
+          const TailscaleSettingsScreen(embedded: true),
         _SettingsPane.core => const CoreSettingsScreen(embedded: true),
         _SettingsPane.resources =>
           const ResourcesSettingsScreen(embedded: true),

@@ -461,6 +461,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         uidPackagesCache.clear()
         synchronized(recentFailureLogs) { recentFailureLogs.clear() }
         AxiomVpnIpc.clearRecentVpnLogs(this)
+        AxiomVpnIpc.publishTailscaleAuthUrl(this, null)
         emitState("connecting", "Starting sing-box VPN tunnel...")
 
         try {
@@ -593,6 +594,21 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     val entry = runCatching { messageList.next() }.getOrNull() ?: continue
                     val msg = entry.message?.trim() ?: continue
                     if (msg.isEmpty()) continue
+                    val authIdx = msg.indexOf("Waiting for authentication:", ignoreCase = true)
+                    if (authIdx >= 0) {
+                        val urlPart = msg.substring(authIdx + "Waiting for authentication:".length)
+                            .trim()
+                            .trimEnd(']', ')', '"', ',', '.', ';')
+                        if (urlPart.startsWith("http://") || urlPart.startsWith("https://")) {
+                            AxiomVpnIpc.publishTailscaleAuthUrl(this@MifanVpnService, urlPart)
+                        }
+                    } else if (msg.contains("tailscale", ignoreCase = true) &&
+                        msg.contains("updated ", ignoreCase = true) &&
+                        msg.contains(" routes", ignoreCase = true) &&
+                        msg.contains(" hosts", ignoreCase = true)
+                    ) {
+                        AxiomVpnIpc.publishTailscaleAuthUrl(this@MifanVpnService, "__READY__")
+                    }
                     val lvlInt = entry.level
                     val isWarnOrErr = lvlInt <= 3 ||
                         msg.contains("ERROR", ignoreCase = true) ||
@@ -870,8 +886,17 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
     override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {}
-    override fun sendNotification(notification: LibboxNotification?) {}
-    override fun cancelNotification(identifier: String?, typeID: Int) {}
+    override fun sendNotification(notification: LibboxNotification?) {
+        val openUrl = notification?.openURL?.trim() ?: ""
+        if (openUrl.startsWith("http://") || openUrl.startsWith("https://")) {
+            AxiomVpnIpc.publishTailscaleAuthUrl(this, openUrl)
+        }
+    }
+    override fun cancelNotification(identifier: String?, typeID: Int) {
+        if (identifier == "tailscale-authentication") {
+            AxiomVpnIpc.publishTailscaleAuthUrl(this, "__READY__")
+        }
+    }
     override fun registerMyInterface(name: String?) {}
     override fun usePlatformBridge(): Boolean = false
     override fun createBridge(options: BridgeOptions?): BridgeSession = error("bridge unsupported")
@@ -935,6 +960,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         unregisterScreenReceiver()
         disconnectStatusClient()
         stopCoreObjectsOnly()
+        AxiomVpnIpc.publishTailscaleAuthUrl(this, null)
         if (notify) {
             emitState("disconnected", "VPN tunnel disconnected")
         }

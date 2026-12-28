@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../core/clash_api/service_unlock_prober.dart';
 import '../core/l10n/app_i18n.dart';
+import 'tailscale_config.dart';
 
 export '../core/l10n/app_i18n.dart' show AppLanguage;
+export 'tailscale_config.dart';
 
 enum CoreEngineType {
   singBox,
@@ -262,6 +264,7 @@ class AppSettings {
     this.webdavRemotePath = 'AXIOM/axiom_sync.json',
     this.webdavAutoSync = false,
     this.webdavLastSyncAt,
+    this.tailscale = const TailscaleConfig(),
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
   final AppLanguage language;
@@ -313,6 +316,7 @@ class AppSettings {
   final String webdavRemotePath;
   final bool webdavAutoSync;
   final DateTime? webdavLastSyncAt;
+  final TailscaleConfig tailscale;
 
   bool get hasWebDavConfigured => webdavUrl.trim().isNotEmpty;
 
@@ -386,6 +390,7 @@ class AppSettings {
     String? webdavRemotePath,
     bool? webdavAutoSync,
     DateTime? webdavLastSyncAt,
+    TailscaleConfig? tailscale,
   }) {
     final LiquidGlassMode nextGlassMode;
     if (liquidGlassMode != null) {
@@ -461,6 +466,7 @@ class AppSettings {
       webdavRemotePath: webdavRemotePath ?? this.webdavRemotePath,
       webdavAutoSync: webdavAutoSync ?? this.webdavAutoSync,
       webdavLastSyncAt: webdavLastSyncAt ?? this.webdavLastSyncAt,
+      tailscale: tailscale ?? this.tailscale,
     );
   }
 
@@ -516,6 +522,7 @@ class AppSettings {
         if (webdavAutoSync) 'webdavAutoSync': true,
         if (webdavLastSyncAt != null)
           'webdavLastSyncAt': webdavLastSyncAt!.toIso8601String(),
+        if (!tailscale.isDefault) 'tailscale': tailscale.toJson(),
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -614,6 +621,11 @@ class AppSettings {
       webdavLastSyncAt: json['webdavLastSyncAt'] != null
           ? DateTime.tryParse(json['webdavLastSyncAt'].toString())
           : null,
+      tailscale: json['tailscale'] is Map
+          ? TailscaleConfig.fromJson(
+              Map<String, dynamic>.from(json['tailscale'] as Map),
+            )
+          : const TailscaleConfig(),
     );
   }
 }

@@ -32,6 +32,7 @@ object AxiomVpnIpc {
     private const val STAGED_CONFIG_FILE = "staged_vpn_config.json"
     private const val RECENT_LOGS_FILE = "vpn_recent_logs.json"
     private const val L10N_FILE = "axiom_native_l10n.json"
+    private const val TAILSCALE_AUTH_URL_FILE = "tailscale_auth_url.txt"
 
     data class VpnRuntimeSession(
         val state: String = "disconnected",
@@ -226,6 +227,47 @@ object AxiomVpnIpc {
             }
             out
         }.getOrDefault(emptyList())
+    }
+
+    // ==================== Cross-Process Tailscale Auth & Identity ====================
+
+    fun publishTailscaleAuthUrl(context: Context, authUrl: String?) {
+        val appCtx = context.applicationContext
+        val file = File(appCtx.filesDir, TAILSCALE_AUTH_URL_FILE)
+        val cleaned = authUrl?.trim() ?: ""
+        if (cleaned.isEmpty()) {
+            runCatching { file.delete() }
+        } else {
+            writeTextAtomically(file, cleaned)
+        }
+        val bcast = Intent(ACTION_VPN_STATE_CHANGED).apply {
+            setPackage(appCtx.packageName)
+            putExtra(EXTRA_STATE, "tailscale_auth")
+            putExtra(EXTRA_MESSAGE, cleaned)
+        }
+        runCatching { appCtx.sendBroadcast(bcast) }
+    }
+
+    fun readTailscaleAuthUrl(context: Context): String? {
+        return runCatching {
+            val file = File(context.applicationContext.filesDir, TAILSCALE_AUTH_URL_FILE)
+            if (!file.exists()) return null
+            file.readText(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun clearTailscaleStateDir(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        runCatching { File(appCtx.filesDir, TAILSCALE_AUTH_URL_FILE).delete() }
+        val workingTs = File(appCtx.filesDir, "singbox/working/tailscale")
+        val rootTs = File(appCtx.filesDir, "tailscale")
+        val ok1 = runCatching {
+            if (workingTs.exists()) workingTs.deleteRecursively() else true
+        }.getOrDefault(false)
+        val ok2 = runCatching {
+            if (rootTs.exists()) rootTs.deleteRecursively() else true
+        }.getOrDefault(false)
+        return ok1 && ok2
     }
 
     // ==================== Cross-Process Atomic L10n File ====================

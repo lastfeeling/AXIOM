@@ -353,6 +353,15 @@ class MainActivity : FlutterActivity() {
                         }.getOrDefault(false)
                         result.success(opened)
                     }
+                    "getTailscaleAuthUrl" -> {
+                        result.success(AxiomVpnIpc.readTailscaleAuthUrl(applicationContext))
+                    }
+                    "clearTailscaleState" -> {
+                        ioExecutor.execute {
+                            val ok = AxiomVpnIpc.clearTailscaleStateDir(applicationContext)
+                            mainHandler.post { result.success(ok) }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

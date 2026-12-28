@@ -214,6 +214,8 @@ class AppUiState {
     this.isSyncingWebDav = false,
     this.windowsTunServiceInstalled = false,
     this.windowsTunServiceRunning = false,
+    this.tailscaleAuthUrl,
+    this.tailscaleConnected = false,
   });
 
   final AppDataSnapshot data;
@@ -250,6 +252,8 @@ class AppUiState {
   final bool isSyncingWebDav;
   final bool windowsTunServiceInstalled;
   final bool windowsTunServiceRunning;
+  final String? tailscaleAuthUrl;
+  final bool tailscaleConnected;
 
   static final Expando<Map<String, List<ProxyNode>>> _groupNodesMemo =
       Expando<Map<String, List<ProxyNode>>>('groupNodesMemo');
@@ -574,6 +578,9 @@ class AppUiState {
     bool? isSyncingWebDav,
     bool? windowsTunServiceInstalled,
     bool? windowsTunServiceRunning,
+    String? tailscaleAuthUrl,
+    bool clearTailscaleAuthUrl = false,
+    bool? tailscaleConnected,
   }) {
     final nextState = AppUiState(
       data: data ?? this.data,
@@ -626,6 +633,10 @@ class AppUiState {
           windowsTunServiceInstalled ?? this.windowsTunServiceInstalled,
       windowsTunServiceRunning:
           windowsTunServiceRunning ?? this.windowsTunServiceRunning,
+      tailscaleAuthUrl: clearTailscaleAuthUrl
+          ? null
+          : (tailscaleAuthUrl ?? this.tailscaleAuthUrl),
+      tailscaleConnected: tailscaleConnected ?? this.tailscaleConnected,
     );
     // Carry cached display name across telemetry-only state updates (0 recomputation on traffic ticks)
     if (data == null && connectionState == null && proxyGroups == null) {
@@ -693,6 +704,8 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
         s.isSyncingWebDav,
         s.windowsTunServiceInstalled,
         s.windowsTunServiceRunning,
+        s.tailscaleAuthUrl,
+        s.tailscaleConnected,
       ),
     ),
   );
@@ -726,6 +739,8 @@ final uiCoreStateProvider = Provider<AppUiState>((ref) {
     isSyncingWebDav: core.$27,
     windowsTunServiceInstalled: core.$28,
     windowsTunServiceRunning: core.$29,
+    tailscaleAuthUrl: core.$30,
+    tailscaleConnected: core.$31,
   );
 });
 
@@ -748,6 +763,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _connSub;
   StreamSubscription<DesktopNativeEvent>? _desktopEventSub;
   StreamSubscription<String>? _androidDeepLinkSub;
+  StreamSubscription<String?>? _androidTailscaleAuthSub;
   Timer? _autoUpdateTimer;
   Timer? _startupAutoUpdateTimer;
   Timer? _connectedAutoUpdateTimer;
@@ -925,6 +941,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       if (state.connectionState == VpnConnectionState.connected) {
         if (Platform.isAndroid) {
           unawaited(_pullAndroidRecentVpnLogs());
+          unawaited(_syncAndroidTailscaleAuthUrl());
         }
         unawaited(_attachTelemetryStreams());
         _syncSmartPatrolTimer();
@@ -970,10 +987,43 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _monitorScreenWatchers--;
     }
     if (_monitorScreenWatchers == 0) {
-      _coreLogSub?.cancel();
-      _coreLogSub = null;
+      if (!_needsAndroidInteractiveTailscaleLogStream) {
+        _coreLogSub?.cancel();
+        _coreLogSub = null;
+      }
       _connSub?.cancel();
       _connSub = null;
+    }
+  }
+
+  bool get _needsAndroidInteractiveTailscaleLogStream =>
+      !Platform.isWindows &&
+      state.data.settings.tailscale.enabled &&
+      state.data.settings.tailscale.usesInteractiveLogin;
+
+  Future<void> _syncAndroidTailscaleAuthUrl() async {
+    if (!Platform.isAndroid) return;
+    if (!state.data.settings.tailscale.enabled) {
+      if (state.tailscaleAuthUrl != null) {
+        state = state.copyWith(clearTailscaleAuthUrl: true);
+      }
+      return;
+    }
+    final pending = await SingBoxCoreAdapter.getAndroidTailscaleAuthUrl();
+    if (pending == '__READY__') {
+      if (state.tailscaleAuthUrl != null || !state.tailscaleConnected) {
+        state = state.copyWith(
+          clearTailscaleAuthUrl: true,
+          tailscaleConnected: true,
+        );
+      }
+      return;
+    }
+    if (pending != state.tailscaleAuthUrl) {
+      state = state.copyWith(
+        tailscaleAuthUrl: pending,
+        clearTailscaleAuthUrl: pending == null,
+      );
     }
   }
 
@@ -1045,6 +1095,25 @@ class AppStateNotifier extends Notifier<AppUiState> {
       _androidDeepLinkSub = SingBoxCoreAdapter.androidDeepLinkStream.listen(
         (link) => unawaited(handleIncomingDeepLink(link)),
       );
+      _androidTailscaleAuthSub?.cancel();
+      _androidTailscaleAuthSub =
+          SingBoxCoreAdapter.androidTailscaleAuthUrlStream.listen((url) {
+        if (!state.data.settings.tailscale.enabled) return;
+        if (url == '__READY__') {
+          state = state.copyWith(
+            clearTailscaleAuthUrl: true,
+            tailscaleConnected: true,
+          );
+          return;
+        }
+        if (url != state.tailscaleAuthUrl) {
+          state = state.copyWith(
+            tailscaleAuthUrl: url,
+            clearTailscaleAuthUrl: url == null,
+            tailscaleConnected: url == null ? state.tailscaleConnected : false,
+          );
+        }
+      });
       initialDeepLink = await SingBoxCoreAdapter.consumeAndroidInitialDeepLink();
     }
 
@@ -1605,6 +1674,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         : state.activeGroup.id;
     _activeProbePort = session.probePort > 0 ? session.probePort : null;
     await _pullAndroidRecentVpnLogs();
+    await _syncAndroidTailscaleAuthUrl();
     if (_isAppForeground &&
         state.connectionState == VpnConnectionState.connected) {
       unawaited(_attachTelemetryStreams());
@@ -1637,6 +1707,24 @@ class AppStateNotifier extends Notifier<AppUiState> {
     final failed = FailedConnectionParser.tryParse(entry);
     if (failed != null) {
       _recordFailedConnection(failed);
+    }
+
+    // Track interactive Tailscale / Headscale authentication URL & completion
+    if (state.data.settings.tailscale.enabled) {
+      final tsAuthUrl = TailscaleConfig.extractAuthUrlFromLog(entry.message);
+      if (tsAuthUrl != null && tsAuthUrl != state.tailscaleAuthUrl) {
+        state = state.copyWith(
+          tailscaleAuthUrl: tsAuthUrl,
+          tailscaleConnected: false,
+        );
+      } else if (TailscaleConfig.isTailscaleAuthenticatedLog(entry.message)) {
+        if (state.tailscaleAuthUrl != null || !state.tailscaleConnected) {
+          state = state.copyWith(
+            clearTailscaleAuthUrl: true,
+            tailscaleConnected: true,
+          );
+        }
+      }
     }
 
     // Only publish log list to UI state when the monitor screen is actually open (throttled to 4 Hz)
@@ -1793,7 +1881,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
   }
 
   Future<void> _connectSerialized(int sessionEpoch) async {
-    state = state.copyWith(clearError: true);
+    state = state.copyWith(
+      clearError: true,
+      clearTailscaleAuthUrl: true,
+      tailscaleConnected: false,
+    );
     final adapter = _coreAdapter;
     if (adapter == null || !_isSessionEpochCurrent(sessionEpoch)) return;
 
@@ -1993,6 +2085,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       clearExitIpError: true,
       clearUnlockResults: true,
       isProbingUnlocks: false,
+      clearTailscaleAuthUrl: true,
+      tailscaleConnected: false,
     );
     _lastTrayTooltip = '';
     _lastTrayStatus = '';
@@ -2126,6 +2220,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     if (_monitorScreenWatchers > 0) {
       _syncMonitorStreamsOnly();
+    } else if (_needsAndroidInteractiveTailscaleLogStream) {
+      _coreLogSub ??= api
+          .watchLogs(level: 'info')
+          .listen(_appendLog, onError: (_) {});
     }
   }
 
@@ -2434,6 +2532,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       activeGroup: group,
       allNodes: allNodes,
       activeNodeDisplayName: uiState.activeDisplayNodeName,
+      tailscale: uiState.data.settings.tailscale,
       portOverride: 443,
       network: 'tcp',
       isAndroid: Platform.isAndroid,
@@ -5656,6 +5755,46 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _scheduleLiveCoreReload();
   }
 
+  /// Updates [TailscaleConfig], persists immediately, and debounces live core reload
+  /// when the tunnel is active so multiple quick edits reload cleanly once.
+  Future<void> updateTailscaleConfig(TailscaleConfig nextTailscale) async {
+    final prev = state.data.settings.tailscale;
+    if (nextTailscale == prev) return;
+    final nextSettings = state.data.settings.copyWith(tailscale: nextTailscale);
+    await _persist(
+      state.data.copyWith(settings: nextSettings),
+      immediate: true,
+    );
+    if (!nextTailscale.enabled &&
+        (state.tailscaleAuthUrl != null || state.tailscaleConnected)) {
+      state = state.copyWith(
+        clearTailscaleAuthUrl: true,
+        tailscaleConnected: false,
+      );
+    }
+    _scheduleLiveCoreReload();
+  }
+
+  /// Stops any running Tailscale endpoint if active, wipes persisted `tsnet` node keys,
+  /// and reconnects if the tunnel was active.
+  Future<bool> resetTailscaleIdentity() async {
+    _liveReloadTimer?.cancel();
+    _liveReloadTimer = null;
+    final wasConnected = state.connectionState.isActive;
+    if (wasConnected) {
+      await disconnect();
+    }
+    state = state.copyWith(
+      clearTailscaleAuthUrl: true,
+      tailscaleConnected: false,
+    );
+    final ok = await SingBoxCoreAdapter.clearTailscaleStateDirectory();
+    if (wasConnected) {
+      await connect();
+    }
+    return ok;
+  }
+
   Future<void> updateSettings(AppSettings settings) async {
     final prevSettings = state.data.settings;
     final languageChanged = settings.language != prevSettings.language;
@@ -5674,7 +5813,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
         settings.tunStack != prevSettings.tunStack ||
         settings.tunMtu != prevSettings.tunMtu ||
         settings.strictRoute != prevSettings.strictRoute ||
-        settings.logLevel != prevSettings.logLevel;
+        settings.logLevel != prevSettings.logLevel ||
+        settings.tailscale != prevSettings.tailscale;
     final takeoverChanged = settings.takeoverMode != prevSettings.takeoverMode;
     final themeChanged = languageChanged ||
         settings.primaryColorValue != prevSettings.primaryColorValue ||
@@ -5698,6 +5838,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
       state.data.copyWith(settings: settings),
       immediate: immediatePersist,
     );
+    if (!settings.tailscale.enabled && state.tailscaleAuthUrl != null) {
+      state = state.copyWith(clearTailscaleAuthUrl: true);
+    }
     if (languageChanged) {
       _lastTrayTooltip = '';
       _lastTrayStatus = '';
@@ -6058,6 +6201,11 @@ class AppStateNotifier extends Notifier<AppUiState> {
         webdavRemotePath: local.webdavRemotePath,
         webdavAutoSync: local.webdavAutoSync,
         webdavLastSyncAt: DateTime.now(),
+        tailscale: local.tailscale.hostname.trim().isNotEmpty
+            ? parsed.settings.tailscale.copyWith(
+                hostname: local.tailscale.hostname,
+              )
+            : parsed.settings.tailscale,
       );
       final merged = parsed.copyWith(settings: mergedSettings);
       AppI18n.setLanguage(mergedSettings.language);
@@ -6097,6 +6245,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _bootstrapLogSub?.cancel();
     _desktopEventSub?.cancel();
     _androidDeepLinkSub?.cancel();
+    _androidTailscaleAuthSub?.cancel();
     unawaited(_repository?.flush());
     unawaited(_trafficStats?.flush());
     _coreAdapter?.dispose();

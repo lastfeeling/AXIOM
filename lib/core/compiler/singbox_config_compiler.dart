@@ -241,6 +241,175 @@ class SingBoxConfigCompiler {
 
   static const String kProbeInboundTag = 'axiom-probe-in';
 
+  /// Upgrades strict `warn`/`error` log levels to `info` when Tailscale is enabled
+  /// without an Auth Key so interactive login URLs (`Waiting for authentication: ...`)
+  /// are always emitted by `sing-box`.
+  static String effectiveLogLevel(AppSettings settings) {
+    final raw = settings.logLevel.trim().toLowerCase();
+    if (settings.tailscale.enabled && settings.tailscale.usesInteractiveLogin) {
+      if (raw == 'warn' ||
+          raw == 'warning' ||
+          raw == 'error' ||
+          raw == 'fatal' ||
+          raw == 'panic') {
+        return 'info';
+      }
+    }
+    return settings.logLevel;
+  }
+
+  /// Compiles a native `sing-box v1.14+` `type: "tailscale"` endpoint entry.
+  static Map<String, dynamic> compileTailscaleEndpoint(
+    TailscaleConfig ts, {
+    required bool isAndroid,
+    String? detourTag,
+  }) {
+    final controlUrl = ts.normalizedControlUrl;
+    final authKey = ts.authKey.trim();
+    final exitNode = ts.normalizedExitNode;
+    final advertiseRoutes = ts.normalizedAdvertiseRoutes;
+    final advertiseTags = ts.normalizedAdvertiseTags;
+
+    return <String, dynamic>{
+      'type': 'tailscale',
+      'tag': TailscaleConfig.kEndpointTag,
+      'state_directory': TailscaleConfig.kDefaultStateDirectory,
+      if (authKey.isNotEmpty) 'auth_key': authKey,
+      if (controlUrl.isNotEmpty) 'control_url': controlUrl,
+      if (ts.ephemeral) 'ephemeral': true,
+      'hostname': ts.effectiveHostname(isAndroid: isAndroid),
+      'accept_routes': ts.acceptRoutes,
+      if (exitNode.isNotEmpty) 'exit_node': exitNode,
+      if (exitNode.isNotEmpty)
+        'exit_node_allow_lan_access': ts.exitNodeAllowLanAccess,
+      if (advertiseRoutes.isNotEmpty) 'advertise_routes': advertiseRoutes,
+      if (ts.effectiveAdvertiseExitNode) 'advertise_exit_node': true,
+      if (advertiseTags.isNotEmpty) 'advertise_tags': advertiseTags,
+      if (ts.detourViaProxy && detourTag != null && detourTag.isNotEmpty)
+        'detour': detourTag,
+    };
+  }
+
+  static Map<String, dynamic> buildTailscaleDnsServer() => <String, dynamic>{
+        'tag': TailscaleConfig.kDnsServerTag,
+        'type': 'tailscale',
+        'endpoint': TailscaleConfig.kEndpointTag,
+      };
+
+  static Map<String, dynamic> buildTailscaleDnsRule(TailscaleConfig ts) =>
+      <String, dynamic>{
+        'domain_suffix': ts.normalizedMagicDnsSuffixes,
+        'action': 'route',
+        'server': TailscaleConfig.kDnsServerTag,
+      };
+
+  /// Top-priority Tailscale mesh & remote subnet rules that MUST sit ahead of
+  /// `{'ip_is_private': true, 'outbound': 'direct'}` so Tailscale IPv6 (`fd7a::/48`,
+  /// part of `fc00::/7`) and remote home/office LAN CIDRs are never hijacked by local direct.
+  static List<Map<String, dynamic>> buildTailscaleTopRouteRules(
+    TailscaleConfig ts,
+  ) {
+    final meshCidrs = <String>[
+      ...TailscaleConfig.kMeshIpv4Cidrs,
+      ...TailscaleConfig.kMeshIpv6Cidrs,
+      ...ts.normalizedExtraSubnetCidrs,
+    ];
+    return <Map<String, dynamic>>[
+      {
+        'inbound': [TailscaleConfig.kEndpointTag],
+        'outbound': 'direct',
+      },
+      {
+        'ip_cidr': meshCidrs,
+        'outbound': TailscaleConfig.kEndpointTag,
+      },
+      {
+        'domain_suffix': ts.normalizedMagicDnsSuffixes,
+        'outbound': TailscaleConfig.kEndpointTag,
+      },
+    ];
+  }
+
+  /// Injects AXIOM's managed Tailscale endpoint, MagicDNS server/rule, and mesh route
+  /// rules into an imported raw `sing-box` JSON configuration when enabled.
+  static void applyTailscaleOverlayToRawConfig(
+    Map<String, dynamic> config, {
+    required AppSettings settings,
+    required bool isAndroid,
+    String? primaryOutboundTag,
+  }) {
+    final ts = settings.tailscale;
+    if (!ts.enabled) return;
+
+    final rawEndpoints = config['endpoints'] is List
+        ? List<dynamic>.from(config['endpoints'] as List)
+        : <dynamic>[];
+    final alreadyHasTailscale = rawEndpoints.any(
+      (e) =>
+          e is Map &&
+          (e['tag']?.toString() == TailscaleConfig.kEndpointTag ||
+              e['type']?.toString() == 'tailscale'),
+    );
+    if (alreadyHasTailscale) return;
+
+    rawEndpoints.add(
+      compileTailscaleEndpoint(
+        ts,
+        isAndroid: isAndroid,
+        detourTag: primaryOutboundTag,
+      ),
+    );
+    config['endpoints'] = rawEndpoints;
+
+    final logMap = config['log'] is Map
+        ? Map<String, dynamic>.from(config['log'] as Map)
+        : <String, dynamic>{'timestamp': true};
+    logMap['level'] = effectiveLogLevel(settings);
+    config['log'] = logMap;
+
+    if (config['dns'] is Map) {
+      final dnsMap = Map<String, dynamic>.from(config['dns'] as Map);
+      final servers = dnsMap['servers'] is List
+          ? List<dynamic>.from(dnsMap['servers'] as List)
+          : <dynamic>[];
+      servers.add(buildTailscaleDnsServer());
+      dnsMap['servers'] = servers;
+
+      final dnsRules = dnsMap['rules'] is List
+          ? List<dynamic>.from(dnsMap['rules'] as List)
+          : <dynamic>[];
+      dnsRules.insert(0, buildTailscaleDnsRule(ts));
+      dnsMap['rules'] = dnsRules;
+      config['dns'] = dnsMap;
+    }
+
+    final routeMap = config['route'] is Map
+        ? Map<String, dynamic>.from(config['route'] as Map)
+        : <String, dynamic>{'auto_detect_interface': true};
+    final rawRules = routeMap['rules'] is List
+        ? List<dynamic>.from(routeMap['rules'] as List)
+        : <dynamic>[];
+    int insertIdx = 0;
+    while (insertIdx < rawRules.length) {
+      final r = rawRules[insertIdx];
+      if (r is Map &&
+          (r['action'] == 'sniff' ||
+              r['action'] == 'hijack-dns' ||
+              (r['inbound'] is List &&
+                  (r['inbound'] as List).contains(kProbeInboundTag)))) {
+        insertIdx++;
+      } else {
+        break;
+      }
+    }
+    rawRules.insertAll(insertIdx, buildTailscaleTopRouteRules(ts));
+    routeMap['rules'] = rawRules;
+    if (ts.normalizedExitNode.isNotEmpty) {
+      routeMap['final'] = TailscaleConfig.kEndpointTag;
+    }
+    config['route'] = routeMap;
+  }
+
   static CompiledSingBoxConfig compileNodeMode({
     required ProxyNode activeNode,
     required List<ProxyNode> allNodes,
@@ -331,6 +500,16 @@ class SingBoxConfigCompiler {
       }
     }
 
+    if (settings.tailscale.enabled) {
+      compiledEndpoints.add(
+        compileTailscaleEndpoint(
+          settings.tailscale,
+          isAndroid: isAndroid,
+          detourTag: routing.preset == RoutingPreset.directAll ? null : 'proxy',
+        ),
+      );
+    }
+
     final hasAutoFastest = useAutoFastest && autoTestTags.length >= 2;
     final selectorMembers = <String>[
       if (hasAutoFastest) kAutoFastestOutboundTag,
@@ -373,6 +552,7 @@ class SingBoxConfigCompiler {
     final usedRuleSetTags = <String>{};
     final route = _buildRoute(
       routing: routing,
+      tailscale: settings.tailscale,
       builtIns: builtIns,
       rulesetPaths: rulesetPaths,
       byId: byId,
@@ -382,6 +562,7 @@ class SingBoxConfigCompiler {
     );
     final dns = _buildDns(
       routing: routing,
+      tailscale: settings.tailscale,
       builtIns: builtIns,
       rulesetPaths: rulesetPaths,
       usedRuleSetTags: usedRuleSetTags,
@@ -427,7 +608,7 @@ class SingBoxConfigCompiler {
 
     final config = <String, dynamic>{
       'log': {
-        'level': settings.logLevel,
+        'level': effectiveLogLevel(settings),
         'timestamp': true,
       },
       'dns': dns,
@@ -772,31 +953,36 @@ class SingBoxConfigCompiler {
       probePort: probePort,
     );
 
-    if (probePort > 0) {
-      String? primaryOutTag;
-      if (config['outbounds'] is List) {
-        final outs = config['outbounds'] as List;
-        for (final item in outs) {
-          if (item is Map &&
-              item['type']?.toString().toLowerCase() == 'selector' &&
-              item['tag'] != null) {
-            primaryOutTag = item['tag'].toString();
-            break;
-          }
+    String? primaryOutTag;
+    if (config['outbounds'] is List) {
+      final outs = config['outbounds'] as List;
+      for (final item in outs) {
+        if (item is Map &&
+            item['type']?.toString().toLowerCase() == 'selector' &&
+            item['tag'] != null) {
+          primaryOutTag = item['tag'].toString();
+          break;
         }
-        if (primaryOutTag == null) {
-          for (final item in outs) {
-            if (item is Map && item['tag'] != null) {
-              final t = item['type']?.toString().toLowerCase() ?? '';
-              if (t != 'direct' && t != 'block' && t != 'dns') {
-                primaryOutTag = item['tag'].toString();
-                break;
-              }
+      }
+      if (primaryOutTag == null) {
+        for (final item in outs) {
+          if (item is Map && item['tag'] != null) {
+            final t = item['type']?.toString().toLowerCase() ?? '';
+            if (t != 'direct' && t != 'block' && t != 'dns') {
+              primaryOutTag = item['tag'].toString();
+              break;
             }
           }
         }
       }
-      if (primaryOutTag != null && primaryOutTag.isNotEmpty) {
+    }
+
+    if (probePort > 0) {
+      final hasTsExit = settings.tailscale.enabled &&
+          settings.tailscale.normalizedExitNode.isNotEmpty;
+      final probeTarget =
+          hasTsExit ? TailscaleConfig.kEndpointTag : primaryOutTag;
+      if (probeTarget != null && probeTarget.isNotEmpty) {
         final routeMap = config['route'] is Map
             ? Map<String, dynamic>.from(config['route'] as Map)
             : <String, dynamic>{'auto_detect_interface': true};
@@ -815,12 +1001,19 @@ class SingBoxConfigCompiler {
         }
         rawRules.insert(insertIdx, {
           'inbound': [kProbeInboundTag],
-          'outbound': primaryOutTag,
+          'outbound': probeTarget,
         });
         routeMap['rules'] = rawRules;
         config['route'] = routeMap;
       }
     }
+
+    applyTailscaleOverlayToRawConfig(
+      config,
+      settings: settings,
+      isAndroid: isAndroid,
+      primaryOutboundTag: primaryOutTag,
+    );
 
     final experimental = config['experimental'] is Map
         ? Map<String, dynamic>.from(config['experimental'] as Map)
@@ -1272,6 +1465,7 @@ class SingBoxConfigCompiler {
 
   static Map<String, dynamic> _buildDns({
     required RoutingAndDnsConfig routing,
+    required TailscaleConfig tailscale,
     required List<BuiltInRulePolicy> builtIns,
     required RulesetPaths rulesetPaths,
     required Set<String> usedRuleSetTags,
@@ -1287,6 +1481,7 @@ class SingBoxConfigCompiler {
 
     final servers = <Map<String, dynamic>>[
       if (hostsDns != null) hostsDns.server,
+      if (tailscale.enabled) buildTailscaleDnsServer(),
       if (useAndroidLocalDirect)
         {'tag': 'dns_direct', 'type': 'local'}
       else
@@ -1322,6 +1517,7 @@ class SingBoxConfigCompiler {
               ? 'dns_direct'
               : 'dns_remote',
         },
+      if (tailscale.enabled) buildTailscaleDnsRule(tailscale),
     ];
 
     // Custom domain rules reflected in DNS first
@@ -1561,6 +1757,7 @@ class SingBoxConfigCompiler {
 
   static Map<String, dynamic> _buildRoute({
     required RoutingAndDnsConfig routing,
+    required TailscaleConfig tailscale,
     required List<BuiltInRulePolicy> builtIns,
     required RulesetPaths rulesetPaths,
     required Map<String, ProxyNode> byId,
@@ -1568,16 +1765,25 @@ class SingBoxConfigCompiler {
     required Set<String> usedRuleSetTags,
     int probePort = 0,
   }) {
+    final hasTailscaleExitNode =
+        tailscale.enabled && tailscale.normalizedExitNode.isNotEmpty;
+    final allowLocalLan =
+        !hasTailscaleExitNode || tailscale.exitNodeAllowLanAccess;
+
     final rules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       if (probePort > 0)
         {
           'inbound': [kProbeInboundTag],
-          'outbound':
-              routing.preset == RoutingPreset.directAll ? 'direct' : 'proxy',
+          'outbound': hasTailscaleExitNode
+              ? TailscaleConfig.kEndpointTag
+              : (routing.preset == RoutingPreset.directAll
+                  ? 'direct'
+                  : 'proxy'),
         },
-      {'ip_is_private': true, 'outbound': 'direct'},
+      if (tailscale.enabled) ...buildTailscaleTopRouteRules(tailscale),
+      if (allowLocalLan) {'ip_is_private': true, 'outbound': 'direct'},
     ];
 
     // 1. User custom rules (highest priority)
@@ -1626,7 +1832,8 @@ class SingBoxConfigCompiler {
     );
 
     // 2. Built-in 32 ultra-granular rule categories
-    final hasDomesticDirect = routing.preset != RoutingPreset.globalProxy &&
+    final hasDomesticDirect = !hasTailscaleExitNode &&
+        routing.preset != RoutingPreset.globalProxy &&
         builtIns.any(
           (p) =>
               p.enabled &&
@@ -1642,6 +1849,10 @@ class SingBoxConfigCompiler {
     }
     for (final policy in builtIns) {
       if (!policy.enabled) continue;
+      if (hasTailscaleExitNode &&
+          policy.category != BuiltInRuleCategory.adBlock) {
+        continue;
+      }
       final isAlwaysHonored = policy.category == BuiltInRuleCategory.adBlock ||
           policy.category == BuiltInRuleCategory.privateLan ||
           policy.category == BuiltInRuleCategory.btPtDirect;
@@ -1700,40 +1911,44 @@ class SingBoxConfigCompiler {
     }
 
     // 3. Preset base rules & final outbound
-    switch (routing.preset) {
-      case RoutingPreset.bypassLanAndCn:
-        final cnTags = <String>[
-          if (rulesetPaths.has('geosite-cn')) 'geosite-cn',
-          if (rulesetPaths.has('geoip-cn')) 'geoip-cn',
-        ];
-        if (cnTags.isNotEmpty) {
-          usedRuleSetTags.addAll(cnTags);
-          rules.add({'rule_set': cnTags, 'outbound': 'direct'});
-        }
+    if (!hasTailscaleExitNode) {
+      switch (routing.preset) {
+        case RoutingPreset.bypassLanAndCn:
+          final cnTags = <String>[
+            if (rulesetPaths.has('geosite-cn')) 'geosite-cn',
+            if (rulesetPaths.has('geoip-cn')) 'geoip-cn',
+          ];
+          if (cnTags.isNotEmpty) {
+            usedRuleSetTags.addAll(cnTags);
+            rules.add({'rule_set': cnTags, 'outbound': 'direct'});
+          }
 
-      case RoutingPreset.gfwOnly:
-        if (rulesetPaths.has('geosite-geolocation-!cn')) {
-          usedRuleSetTags.add('geosite-geolocation-!cn');
-          rules.add({
-            'rule_set': ['geosite-geolocation-!cn'],
-            'outbound': 'proxy',
-          });
-        }
+        case RoutingPreset.gfwOnly:
+          if (rulesetPaths.has('geosite-geolocation-!cn')) {
+            usedRuleSetTags.add('geosite-geolocation-!cn');
+            rules.add({
+              'rule_set': ['geosite-geolocation-!cn'],
+              'outbound': 'proxy',
+            });
+          }
 
-      case RoutingPreset.globalProxy:
-      case RoutingPreset.directAll:
-        break;
+        case RoutingPreset.globalProxy:
+        case RoutingPreset.directAll:
+          break;
+      }
     }
 
-    final String finalOutbound = switch (routing.effectiveFinalAction) {
-      RuleActionType.direct => 'direct',
-      RuleActionType.specificNode =>
-        (routing.finalTargetNodeId != null
-                ? byId[routing.finalTargetNodeId]?.tag
-                : null) ??
-            'proxy',
-      RuleActionType.proxy || RuleActionType.reject => 'proxy',
-    };
+    final String finalOutbound = hasTailscaleExitNode
+        ? TailscaleConfig.kEndpointTag
+        : switch (routing.effectiveFinalAction) {
+            RuleActionType.direct => 'direct',
+            RuleActionType.specificNode =>
+              (routing.finalTargetNodeId != null
+                      ? byId[routing.finalTargetNodeId]?.tag
+                      : null) ??
+                  'proxy',
+            RuleActionType.proxy || RuleActionType.reject => 'proxy',
+          };
 
     return {
       'auto_detect_interface': true,

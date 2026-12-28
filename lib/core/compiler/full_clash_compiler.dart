@@ -247,15 +247,34 @@ class FullClashProfileCompiler {
       {'type': 'direct', 'tag': 'direct'},
     ];
 
+    final tailscale = settings.tailscale;
+    final hasTailscaleExitNode =
+        tailscale.enabled && tailscale.normalizedExitNode.isNotEmpty;
+    final allowLocalLan =
+        !hasTailscaleExitNode || tailscale.exitNodeAllowLanAccess;
+    if (tailscale.enabled) {
+      nodeEndpoints.add(
+        SingBoxConfigCompiler.compileTailscaleEndpoint(
+          tailscale,
+          isAndroid: isAndroid,
+          detourTag: primaryTag,
+        ),
+      );
+    }
+
     final routeRules = <Map<String, dynamic>>[
       if (routing.sniffEnabled) {'action': 'sniff', 'timeout': '100ms'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       if (probePort > 0)
         {
           'inbound': [SingBoxConfigCompiler.kProbeInboundTag],
-          'outbound': primaryTag,
+          'outbound': hasTailscaleExitNode
+              ? TailscaleConfig.kEndpointTag
+              : primaryTag,
         },
-      {'ip_is_private': true, 'outbound': 'direct'},
+      if (tailscale.enabled)
+        ...SingBoxConfigCompiler.buildTailscaleTopRouteRules(tailscale),
+      if (allowLocalLan) {'ip_is_private': true, 'outbound': 'direct'},
     ];
 
     final neededRuleSets = <String>{};
@@ -699,10 +718,14 @@ class FullClashProfileCompiler {
         : null;
 
     final config = <String, dynamic>{
-      'log': {'level': settings.logLevel, 'timestamp': true},
+      'log': {
+        'level': SingBoxConfigCompiler.effectiveLogLevel(settings),
+        'timestamp': true,
+      },
       'dns': {
         'servers': [
           if (hostsDns != null) hostsDns.server,
+          if (tailscale.enabled) SingBoxConfigCompiler.buildTailscaleDnsServer(),
           if (useAndroidLocalDirect)
             {'tag': 'dns_direct', 'type': 'local'}
           else
@@ -733,6 +756,8 @@ class FullClashProfileCompiler {
               'action': 'route',
               'server': 'dns_remote',
             },
+          if (tailscale.enabled)
+            SingBoxConfigCompiler.buildTailscaleDnsRule(tailscale),
           if (routing.dnsMode == DnsMode.fakeIp) ...[
             {
               'domain_suffix':
@@ -770,7 +795,9 @@ class FullClashProfileCompiler {
         'default_domain_resolver': 'dns_direct',
         if (ruleSets.isNotEmpty) 'rule_set': ruleSets,
         'rules': routeRules,
-        'final': finalOutbound,
+        'final': hasTailscaleExitNode
+            ? TailscaleConfig.kEndpointTag
+            : finalOutbound,
       },
       'experimental': {
         'clash_api': {
