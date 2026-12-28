@@ -23,7 +23,7 @@ if ($proxyReg -and $proxyReg.ProxyEnable -eq 1 -and $proxyReg.ProxyServer) {
 
 function Download-File([string]$Url, [string]$Dest) {
   Write-Output "Downloading $Url -> $Dest"
-  & curl.exe -fL --retry 3 --connect-timeout 15 @proxyArgs -o $Dest $Url
+  & curl.exe -fL --retry 6 --retry-delay 2 --retry-all-errors --connect-timeout 15 @proxyArgs -o $Dest $Url
   if ($LASTEXITCODE -ne 0) {
     throw "Download failed: $Url"
   }

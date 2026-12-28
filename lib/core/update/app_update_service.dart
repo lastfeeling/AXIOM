@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../constants/app_version.dart';
@@ -494,39 +495,41 @@ class AppUpdateService {
     );
   }
 
-  /// Computes the lowercase 64-char hex SHA-256 hash of [file] on Windows
-  /// via `Get-FileHash` using an environment variable (avoiding PowerShell 5.1
-  /// `-Command` trailing-argument concatenation).
+  /// Computes the lowercase 64-char hex SHA-256 digest of [file] in pure Dart
+  /// without spawning external shell commands.
   static Future<String?> computeWindowsFileSha256(File file) async {
-    if (!Platform.isWindows) return null;
-    final hashRes = await Process.run(
-      'powershell.exe',
-      const [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        r'(Get-FileHash -LiteralPath $env:AXIOM_HASH_FILE -Algorithm SHA256).Hash',
-      ],
-      environment: {'AXIOM_HASH_FILE': file.path},
-    );
-    if (hashRes.exitCode != 0) return null;
-    final actual = hashRes.stdout.toString().trim().toLowerCase();
-    return RegExp(r'^[0-9a-f]{64}$').hasMatch(actual) ? actual : null;
+    try {
+      if (!await file.exists()) return null;
+      final digest = await sha256.bind(file.openRead()).first;
+      return digest.toString().toLowerCase();
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// Extracts a `.zip` archive into [destinationDir] on Windows via `Expand-Archive`
-  /// using environment variables so paths with spaces or special characters never break `-Command`.
+  /// Extracts a `.zip` archive into [destinationDir] on Windows using built-in
+  /// `tar.exe` (`bsdtar` on Windows 10 1803+ / Windows 11), falling back to `Expand-Archive`.
   static Future<void> extractWindowsZipArchive({
     required File zipFile,
     required Directory destinationDir,
   }) async {
+    try {
+      final tarRes = await Process.run('tar.exe', [
+        '-xf',
+        zipFile.path,
+        '-C',
+        destinationDir.path,
+      ]);
+      if (tarRes.exitCode == 0) return;
+    } catch (_) {}
+
     final extractRes = await Process.run(
       'powershell.exe',
       const [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        r'Expand-Archive -LiteralPath $env:AXIOM_ZIP_SRC -DestinationPath $env:AXIOM_ZIP_DST -Force',
+        r'Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath $env:AXIOM_ZIP_SRC -DestinationPath $env:AXIOM_ZIP_DST -Force',
       ],
       environment: {
         'AXIOM_ZIP_SRC': zipFile.path,
