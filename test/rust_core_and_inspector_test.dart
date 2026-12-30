@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mifan/app/theme.dart';
@@ -176,12 +174,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        // Ensure Windows artifacts exist when running locally
-        expect(
-          File('native/target/release/axiom_core.dll').existsSync() ||
-              File('native/target/release/libaxiom_core.so').existsSync(),
-          isTrue,
-        );
+        // Ensure live Rust FFI library loaded cleanly across host / target triples
+        expect(AxiomCoreFfi.instance.isAvailable, isTrue);
       },
     );
   });
