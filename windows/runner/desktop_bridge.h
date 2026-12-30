@@ -1,11 +1,12 @@
 #ifndef RUNNER_DESKTOP_BRIDGE_H_
 #define RUNNER_DESKTOP_BRIDGE_H_
 
+#include <windows.h>
+#include <shellapi.h>
+
 #include <flutter/binary_messenger.h>
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
-#include <shellapi.h>
-#include <windows.h>
 
 #include <cstdint>
 #include <memory>
