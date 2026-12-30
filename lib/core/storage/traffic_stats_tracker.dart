@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import '../../models/telemetry.dart';
+import '../ffi/axiom_core_ffi.dart';
 
 enum TrafficStatsPeriod {
   today(days: 1),
@@ -210,6 +211,8 @@ class TrafficStatsTracker {
   }
 
   static String normalizeRootDomain(String host, String fallbackIp) {
+    final native = AxiomCoreFfi.instance.normalizeRootDomain(host, fallbackIp);
+    if (native != null) return native;
     final h = host.trim().toLowerCase();
     if (h.isEmpty) return fallbackIp.trim();
     if (InternetAddress.tryParse(h) != null) return h;

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../compiler/singbox_config_compiler.dart';
+import '../ffi/axiom_core_ffi.dart';
 
 class RulesetUpdateProgress {
   const RulesetUpdateProgress({
@@ -191,6 +192,19 @@ class RulesetManager {
       await dir.create(recursive: true);
     }
     return dir;
+  }
+
+  /// Resolves the best on-disk `.srs` file path for [tag] (extracted ApplicationSupport copy
+  /// first, falling back to bundled workspace `assets/rulesets/<tag>.srs` during desktop dev/tests).
+  static Future<String?> resolveTagFilePath(String tag) async {
+    try {
+      final dir = await _rulesDir();
+      final f = File('${dir.path}${Platform.pathSeparator}$tag.srs');
+      if (await f.exists() && await f.length() >= 12) {
+        return f.path;
+      }
+    } catch (_) {}
+    return AxiomCoreFfi.resolveSrsFilePath(tag);
   }
 
   static Future<RulesetPaths> ensureExtracted() async {
@@ -464,6 +478,7 @@ class RulesetManager {
     }
 
     if (succeeded > 0) {
+      AxiomCoreFfi.instance.clearSrsCache();
       final metaFile =
           File('${rulesDir.path}${Platform.pathSeparator}ruleset_meta.json');
       Map<String, dynamic> prev = {};

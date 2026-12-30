@@ -1,0 +1,19 @@
+[package]
+name = "axiom_core"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform binary .srs rule-set engine, high-throughput subscription parser, and telemetry aggregator for AXIOM (Windows, Android, Linux)."
+
+[lib]
+name = "axiom_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1.1"
+percent-encoding = "2.3"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+url = "2.5"

@@ -69,6 +69,8 @@ class _RuleTesterSheetState extends ConsumerState<RuleTesterSheet> {
             portOverride: portOverride,
             network: _network,
             isAndroid: Platform.isAndroid,
+            rulesetPathsByTag:
+                ref.read(appStateProvider.notifier).rulesetPathsByTag,
           );
 
     return Padding(

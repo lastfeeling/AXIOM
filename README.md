@@ -17,7 +17,7 @@
 
 ## Overview
 
-**AXIOM** is a desktop and mobile network routing client engineered in Flutter, C++17 (Win32), and Kotlin (`VpnService` / Go `libbox`). It combines a low-overhead native systems layer with a GPU-accelerated **Liquid Glass** interface, compiling multi-protocol outbound topologies, split-horizon DNS policies, and binary `.srs` rule-sets into deterministic `sing-box` configurations.
+**AXIOM** is a desktop and mobile network routing client engineered in Flutter, **Rust** (`axiom_win_native` &amp; `axiom_core` FFI), C++17 (thin Win32 shell), and Kotlin (`VpnService` / Go `libbox`). It combines a memory-safe native systems layer with a GPU-accelerated **Liquid Glass** interface, compiling multi-protocol outbound topologies, split-horizon DNS policies, and binary `.srs` rule-sets into deterministic `sing-box` configurations.
 
 AXIOM defaults to **English** out of the box and supports instant in-app switching between **English** and **Simplified Chinese** (`Settings -> Language`).
 
@@ -29,10 +29,10 @@ Pre-built signed binaries are published on **[GitHub Releases](https://github.co
 
 | Platform | Package | Architecture | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | [`AXIOM-v1.0.23-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
-| **Windows 10 / 11** | [`AXIOM-v1.0.23-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
-| **Android 10+** | [`AXIOM-v1.0.23-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
-| **Android 10+** | [`AXIOM-v1.0.23-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
+| **Windows 10 / 11** | [`AXIOM-v1.0.24-windows-x64-portable.zip`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Zero-install portable archive; extract and launch `AXIOM.exe` |
+| **Windows 10 / 11** | [`AXIOM-v1.0.24-windows-x64-setup.exe`](https://github.com/lastfeeling/AXIOM/releases/latest) | `x86_64` | Standard Inno Setup desktop installer with Start Menu shortcuts |
+| **Android 10+** | [`AXIOM-v1.0.24-android-arm64.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64-v8a` | Recommended lean build with embedded `libbox.aar` |
+| **Android 10+** | [`AXIOM-v1.0.24-android-universal.apk`](https://github.com/lastfeeling/AXIOM/releases/latest) | `arm64` / `arm` / `x86_64` | Universal multi-ABI package |
 
 Verify package integrity against `SHA256SUMS.txt` attached to each release.
 
@@ -45,11 +45,13 @@ Verify package integrity against `SHA256SUMS.txt` attached to each release.
 - **Dithered Ambient Mesh (`shaders/liquid_mesh.frag`)**: Applies Jorge Jimenez Interleaved Gradient Noise (IGN) with a triangular-PDF sub-LSB distribution (`[-1/255, +1/255]`) to eliminate 8-bit swapchain gradient banding on both Impeller and Skia.
 - **Zero-Overhead Solid Fallback**: Supports 3 rendering tiers (`Ultra`, `Standard`, and `Off`), allowing zero-shader solid elevation rendering on low-power devices and Pure Black OLED displays.
 
-### 2. Native Platform Bridges &amp; Zero-Wakeup Telemetry
-- **Windows x64 C++17 Bridge (`windows/runner/desktop_bridge.cpp`)**:
-  - Supervises hidden `sing-box` child processes with coalesced stdout ring-buffer forwarding so log bursts never saturate the Win32 message queue.
-  - Crash-safe WinINet system proxy guard backed by registry `RunOnce` recovery, ensuring system proxy settings are cleanly restored even after power loss or forced termination.
-  - DWM Mica/Acrylic backdrop integration, DPI-aware system tray state machine, global toggle hotkey (`Ctrl+Alt+A`), on-demand UAC elevation for `TUN` adapter mode, native Win32 32-bit RGBA `.exe` process icon extraction, and automatic telemetry suspension on screen lock, display sleep, or system suspend (`WM_WTSSESSION_CHANGE` / `WM_POWERBROADCAST`).
+### 2. Native Rust Privilege Layer, Binary `.srs` FFI &amp; Zero-Wakeup Telemetry
+- **Windows x64 Rust Supervisor &amp; Thin Win32 Bridge (`native/axiom_win_native` + `windows/runner/desktop_bridge.cpp`)**:
+  - Implements `AXIOMTunService` (privileged SCM Windows Service + SDDL-hardened overlapped named-pipe IPC), RAII `JobObject` child-process control, UWP AppContainer loopback management, and 32x32 RGBA32 `.exe` process icon extraction in memory-safe Rust.
+  - **Sub-2ms Process Crash Watchdog (`--watch-proxy`)**: Pairs registry `RunOnce` power-loss recovery with a 0%-CPU kernel-handle watchdog that rolls back WinINet system proxy settings within milliseconds even if the UI process is forcibly terminated via `taskkill /F`.
+  - DWM Mica/Acrylic backdrop integration, DPI-aware system tray state machine, global toggle hotkey (`Ctrl+Alt+A`), and automatic telemetry suspension on screen lock, display sleep, or system suspend (`WM_WTSSESSION_CHANGE` / `WM_POWERBROADCAST`).
+- **Cross-Platform Rust Binary `.srs` &amp; Subscription Engine (`native/axiom_core`, `dart:ffi`)**:
+  - Decodes `sing-box` LOUDS Succinct Trie (`DomainMatcher` / `AdGuardMatcher`) and 128-bit `IpSet` binary `.srs` rule-sets directly in Rust across Windows (`axiom_core.dll`) and Android (`libaxiom_core.so`), powering 100% bit-exact offline Rule Tester simulation, sub-millisecond in-app **Rule-Set Inspector** (`Settings -> Resources -> Inspect Rules`), and high-throughput Share URI / Base64 / Clash YAML subscription parsing.
 - **Android Isolated `:vpn` Process &amp; `libbox` FFI (`MifanVpnService.kt`)**:
   - Runs `MifanVpnService` inside a dedicated `:vpn` OS process (`AxiomVpnIpc.kt`) so dismissing the Flutter UI frees ~190 MB of UI memory without interrupting the active tunnel, seamlessly re-attaching live `ClashApiClient` telemetry when reopened.
   - Implements `sing-box` `PlatformInterface` and `CommandServerHandler` directly over Go `libbox`, including Android 13+ `IpPrefix` route exclusion and cached per-UID package ownership resolution.
@@ -98,6 +100,9 @@ AXIOM/
 │   ├── features/            # Modular screens (Dashboard, Profiles, Routing, Monitor, Settings)
 │   ├── models/              # Immutable domain models
 │   └── ui/                  # Liquid Glass widgets, M3 squircle actuator, desktop chrome
+├── native/
+│   ├── axiom_core/          # Cross-platform Rust FFI (.srs Succinct Trie, parser, telemetry)
+│   └── axiom_win_native/    # Windows Rust SCM TUN service, RAII JobObject & proxy watchdog
 ├── shaders/                 # Custom GLSL fragment shaders (liquid_glass.frag, liquid_mesh.frag)
 ├── android/                 # Android Kotlin VpnService, PlatformInterface & libbox integration
 ├── windows/                 # Windows C++17 runner, Win32 tray/proxy/JobObject bridge & Inno Setup
@@ -111,6 +116,7 @@ AXIOM/
 
 ### Prerequisites
 - **Flutter SDK** `3.38+` (Dart `3.10+`)
+- **Rust Toolchain** `stable` (`cargo` / `rustc`, plus `aarch64-linux-android` target for Android NDK builds)
 - **Windows Desktop**: Visual Studio 2022 with *Desktop development with C++* workload (Windows 10/11 SDK)
 - **Android**: JDK 17, Android SDK &amp; NDK `27+` (plus Go toolchain if building `libbox.aar` from source)
 

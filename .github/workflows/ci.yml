@@ -18,6 +18,14 @@ jobs:
       - name: Checkout AXIOM
         uses: actions/checkout@v4
 
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust workspace target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+
       - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
         with:
@@ -44,11 +52,17 @@ jobs:
             curl -fLsS --retry 3 -o "assets/rulesets/${type}-${name}.srs" "'"$BASE"'/${type}/${name}.srs"
           ' _ {}
 
+      - name: Run Rust workspace unit tests & build native axiom_core FFI library
+        run: |
+          cargo test --manifest-path native/Cargo.toml --workspace
+          cargo build --release --manifest-path native/Cargo.toml -p axiom_core
+          test -s native/target/release/libaxiom_core.so
+
       - name: Install dependencies
         run: flutter pub get
 
       - name: Static analysis
         run: flutter analyze --no-fatal-infos
 
-      - name: Run unit & widget tests
+      - name: Run unit & widget tests (with live Rust FFI)
         run: flutter test

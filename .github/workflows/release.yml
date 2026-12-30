@@ -69,6 +69,8 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
+          - **Rust Native Privilege Layer & Binary \`.srs\` Succinct-Trie Engine**: Rewrites Windows privileged \`AXIOMTunService\` SCM/named-pipe supervisor, RAII \`JobObject\` child controller, RGBA32 process icon extractor, and a 0%-CPU \`<2 ms\` crash-recovery system-proxy watchdog (\`--watch-proxy\`) in memory-safe Rust (\`axiom_win_native\`, shrinking raw Win32 C++ by 75%), paired with a cross-platform Rust FFI core (\`axiom_core.dll\` / \`libaxiom_core.so\`) providing bit-exact \`sing-box\` binary \`.srs\` rule-set decoding, sub-millisecond Rule-Set Inspector (\`Inspect Rules\`), and high-throughput subscription parsing.
+          - **Exit IP & Service Unlock Foreground Lifecycle Hardening**: Resolves probe-state deadlocks when minimizing, hiding to the Windows system tray, or locking the screen mid-probe; emits symmetric Win32 \`windowRestored\` / \`windowMinimized\` lifecycle transitions on tray hide/show, self-heals foreground state on manual refresh, and prevents placeholder entries from flashing false restricted counts.
           - **Windows In-App Self-Updater Overhaul**: Replaces detached \`powershell.exe\` (which exits immediately under Win32 \`DETACHED_PROCESS\` with null stdin) with a native UTF-8 \`cmd.exe /d /c\` self-updater script using \`tasklist\` + \`robocopy\` + Inno Setup \`/DIR=\` & \`/CURRENTUSER\`/\`/ALLUSERS\` pinning, paired with pure-Dart \`package:crypto\` SHA-256 verification and automatic temporary installer cleanup.
           - **Native Tailscale & Self-Hosted Headscale Mesh Integration**: Embeds native \`sing-box\` Tailscale (\`tsnet\`) mesh networking directly alongside outbound proxy tunnels without requiring a second VPN client — supporting custom **Headscale** control servers (\`control_url\`), Pre-Auth Keys, OAuth Client Secrets with ACL tags, one-click interactive browser authentication URL capture across Android isolated \`:vpn\` IPC and Windows core streams, MagicDNS resolution ahead of FakeIP, conflict-free mesh/remote-subnet routing ahead of \`ip_is_private\`, Exit Node mode, and 1-tap local node identity reset.
           - **Trustworthy Connection State Machine & Proxy Takeover Verification**: Enforces a bounded wall-clock startup deadline, verifies both local proxy inbound listeners and Clash control API readiness, rolls back child processes and reports explicit errors when ports or Windows system proxy writes fail, and guards every async transition with monotonic session epochs so mid-connect cancellation or rapid node switches never leave stale proxy state.
@@ -167,6 +169,30 @@ jobs:
             curl -fLsS --retry 3 -o "assets/rulesets/${type}-${name}.srs" "'"$BASE"'/${type}/${name}.srs"
           ' _ {}
           ls -1 assets/rulesets/*.srs | wc -l
+
+      - name: Setup Rust toolchain for Linux & Android NDK targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust Android target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+          key: android-rust
+
+      - name: Build & test Rust axiom_core (host FFI + Android ABIs)
+        run: |
+          NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK_DIR" ]; then
+            SDKMGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+            yes | "$SDKMGR" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          cargo test --manifest-path native/Cargo.toml --workspace
+          cargo build --release --manifest-path native/Cargo.toml -p axiom_core
+          python3 scripts/build_rust_android.py --abis arm64-v8a,armeabi-v7a,x86_64 --ndk "$ANDROID_NDK_HOME"
 
       - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
@@ -282,6 +308,31 @@ jobs:
         run: |
           ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ needs.prepare.outputs.sing_box_version }}"
 
+      - name: Setup Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust Windows target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+          key: windows-msvc-rust
+
+      - name: Test & build Rust workspace (axiom_win_native + axiom_core.dll)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path native/Cargo.toml --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path native/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "native/target/x86_64-pc-windows-msvc/release/axiom_core.dll")) {
+            throw "Missing native/target/x86_64-pc-windows-msvc/release/axiom_core.dll"
+          }
+          if (-not (Test-Path "native/target/x86_64-pc-windows-msvc/release/axiom_win_native.lib")) {
+            throw "Missing native/target/x86_64-pc-windows-msvc/release/axiom_win_native.lib"
+          }
+
       - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
         with:
@@ -300,6 +351,9 @@ jobs:
         run: |
           flutter build windows --release
           $rel = "build/windows/x64/runner/Release"
+          if (-not (Test-Path "$rel/axiom_core.dll")) {
+            throw "Expected bundled axiom_core.dll in $rel"
+          }
           Copy-Item "tools/sing-box/sing-box.exe" "$rel/sing-box.exe" -Force
           $verOut = (& "$rel/sing-box.exe" version | Out-String)
           Write-Host $verOut

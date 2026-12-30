@@ -991,5 +991,11 @@
   "Tailscale device identity cleared": "已清除 Tailscale 设备身份",
   "Failed to clear Tailscale identity": "清除 Tailscale 设备身份失败",
   "{count} items": "{count} 项",
-  "Fetching Auth Link": "获取授权链接"
+  "Fetching Auth Link": "获取授权链接",
+  "Inspect Rules": "规则透视",
+  "Suffix": "后缀",
+  "Keyword": "关键字",
+  "Regex": "正则",
+  "Load More": "加载更多",
+  "Copied": "已复制"
 }

@@ -4,12 +4,11 @@
 #include <flutter/binary_messenger.h>
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
+#include <shellapi.h>
 #include <windows.h>
 
-#include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -22,13 +21,6 @@ class DesktopBridge {
   static constexpr UINT kWmAsyncDestroyWindow = WM_APP + 105;
   static constexpr ULONG_PTR kCopyDataDeepLinkId = 0x4158494D;
   static constexpr int kHotkeyToggleProxyId = 9001;
-
-  struct SharedLogQueue {
-    std::mutex mutex;
-    std::vector<std::string> pending_logs;
-    std::atomic<bool> post_pending{false};
-    std::atomic<bool> alive{true};
-  };
 
   DesktopBridge(HWND hwnd,
                 flutter::BinaryMessenger* messenger,
@@ -45,19 +37,7 @@ class DesktopBridge {
                            LPARAM lparam,
                            LRESULT* out_result);
 
-  static void CleanupResidualSystemProxyOnStartup();
-  static void ReleaseSingleInstanceMutex();
-  static void SetSingleInstanceMutex(HANDLE mutex_handle);
-
  private:
-  struct ManagedProcess {
-    HANDLE process_handle = nullptr;
-    HANDLE job_handle = nullptr;
-    HANDLE stdout_read = nullptr;
-    DWORD pid = 0;
-    bool via_service = false;
-  };
-
   struct TrayMenuItemSpec {
     std::wstring label;
     std::string payload;
@@ -87,40 +67,6 @@ class DesktopBridge {
   void ShowTrayContextMenu();
   void RestoreMainWindow();
   void NotifyDartEvent(const std::string& action, const std::string& payload);
-
-  // System Proxy (WinINet + Registry + Crash/Shutdown Guard)
-  static bool EnableSystemProxyNative(const std::wstring& server,
-                                      const std::wstring& bypass);
-  static bool DisableSystemProxyNative();
-  static bool IsSystemProxyManagedByAxiom();
-
-  // UAC & Boot Auto-Start
-  static bool IsRunningAsAdminNative();
-  bool RelaunchAsAdminNative(const std::wstring& extra_args);
-  static bool IsAutoStartEnabledNative();
-  static bool SetAutoStartEnabledNative(bool enabled);
-  static void ApplyWindowBackdropNative(HWND hwnd,
-                                        bool acrylic_enabled,
-                                        int dark_mode_override);
-  static void RegisterUrlProtocolsNative();
-  bool ExportBackupFileNative(const std::wstring& suggested_name,
-                              const std::string& utf8_content);
-  bool ImportBackupFileNative(std::string* out_utf8_content);
-  bool PickProfileFileNative(std::string* out_name,
-                             std::string* out_utf8_content);
-  static std::vector<uint8_t> ExtractProcessIconPngNative(
-      const std::wstring& raw_path);
-
-  // Hidden Console Process Spawner (CREATE_NO_WINDOW + JobObject KILL_ON_JOB_CLOSE
-  // or UAC-free AXIOMTunService named pipe when use_tun_service is true)
-  bool StartHiddenProcess(const std::wstring& exe_path,
-                          const std::wstring& args,
-                          const std::wstring& work_dir,
-                          const std::wstring& config_path,
-                          bool use_tun_service,
-                          bool is_ephemeral,
-                          std::string* out_error);
-  void StopHiddenProcess(bool is_ephemeral);
 
   HWND hwnd_;
   flutter::BinaryMessenger* messenger_;
@@ -180,12 +126,6 @@ class DesktopBridge {
   HICON tray_connected_icon_ = nullptr;
   HICON connecting_big_icon_ = nullptr;
   HICON connected_big_icon_ = nullptr;
-
-  std::mutex proc_mutex_;
-  ManagedProcess main_core_{};
-  ManagedProcess ephemeral_core_{};
-
-  std::shared_ptr<SharedLogQueue> log_state_;
 };
 
 #endif  // RUNNER_DESKTOP_BRIDGE_H_

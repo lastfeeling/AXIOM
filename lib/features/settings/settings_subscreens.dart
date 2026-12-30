@@ -17,6 +17,7 @@ import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
+import 'ruleset_inspector_screen.dart';
 
 // =============================================================================
 // FlClash-style Minimalist Grouped List Primitives
@@ -2001,6 +2002,26 @@ class ResourcesSettingsScreen extends ConsumerWidget {
                           ? tr('Routing cache cleared')
                           : tr('Disconnect first before clearing cache'),
                     ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
+          children: [
+            SettingsNavRow(
+              icon: Icons.manage_search_rounded,
+              title: tr('Inspect Rules'),
+              trailingValue: trArgs('{count} sets', {
+                'count': status?.installedCount ??
+                    RulesetManager.allRuleSetTags.length,
+              }),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const RuleSetInspectorScreen(),
                   ),
                 );
               },

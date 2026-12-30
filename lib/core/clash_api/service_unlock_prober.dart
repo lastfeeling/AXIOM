@@ -699,7 +699,7 @@ class ServiceUnlockProber {
     required List<UnlockServiceId> services,
     required int proxyPort,
     String proxyHost = '127.0.0.1',
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 5),
     Future<void> Function(UnlockServiceId service, String host)?
         onSocketConnected,
     Future<String> Function(UnlockServiceId service)? resolveNodeName,
@@ -740,7 +740,7 @@ class ServiceUnlockProber {
     required UnlockServiceId service,
     required int proxyPort,
     String proxyHost = '127.0.0.1',
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 5),
     Future<void> Function(UnlockServiceId service, String host)?
         onSocketConnected,
     Future<String> Function(UnlockServiceId service)? resolveNodeName,
@@ -761,7 +761,7 @@ class ServiceUnlockProber {
               ? null
               : (host) => onSocketConnected(service, host),
         ).timeout(
-          timeout + const Duration(seconds: 2),
+          timeout + const Duration(seconds: 1),
           onTimeout: () => ServiceUnlockResult(
             service: service,
             status: UnlockStatus.failed,
@@ -800,8 +800,8 @@ class ServiceUnlockProber {
     final sw = Stopwatch()..start();
     final first = await attemptOnce();
     if (first.status == UnlockStatus.failed &&
-        sw.elapsed < const Duration(seconds: 4)) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+        sw.elapsed < const Duration(seconds: 2)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       return attemptOnce();
     }
     return first;

@@ -482,5 +482,169 @@ void main() {
       expect(find.text('Domains'), findsOneWidget);
       expect(find.text('Nodes'), findsOneWidget);
     });
+
+    testWidgets(
+      'shows Checking... instead of 0/N Restricted while all unlock entries are UnlockStatus.probing',
+      (tester) async {
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const group = SubscriptionGroup(id: 'g1', name: 'Core Sub');
+        const node = ProxyNode(
+          id: 'n1',
+          groupId: 'g1',
+          name: 'US-01 San Jose',
+          protocol: ProxyProtocol.vless,
+          server: '192.9.231.79',
+          port: 443,
+        );
+        final snap = AppDataSnapshot(
+          groups: const [group],
+          nodes: const [node],
+          routing: AppDataSnapshot.initial().routing,
+          settings: const AppSettings(
+            selectedGroupId: 'g1',
+            selectedNodeId: 'n1',
+            unlockCheckServices: ['chatgpt', 'claude', 'gemini', 'youtube'],
+          ),
+        );
+        final now = DateTime(2026, 12, 30, 12, 0);
+        final probingState = AppUiState(
+          data: snap,
+          initialized: true,
+          connectionState: VpnConnectionState.connected,
+          isProbingExitIp: true,
+          isProbingUnlocks: true,
+          unlockResults: {
+            for (final svc in [
+              UnlockServiceId.chatgpt,
+              UnlockServiceId.claude,
+              UnlockServiceId.gemini,
+              UnlockServiceId.youtube,
+            ])
+              svc: ServiceUnlockResult(
+                service: svc,
+                status: UnlockStatus.probing,
+                nodeName: 'US-01 San Jose',
+                probedAt: now,
+              ),
+          },
+        );
+
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(960, 640);
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: MifanTheme.light(),
+              home: Scaffold(
+                body: HeroConnectionCard(
+                  ui: probingState,
+                  liquidGlass: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Both Exit IP and Service Unlock must display Checking... rather than false 0/4 Restricted
+        expect(find.text('Checking...'), findsNWidgets(2));
+        expect(find.textContaining('0/4'), findsNothing);
+        expect(find.textContaining('Restricted'), findsNothing);
+      },
+    );
+
+    test(
+      'background pause resets isProbingExitIp/isProbingUnlocks & user tap self-heals tray hide state',
+      () async {
+        const group = SubscriptionGroup(id: 'g1', name: 'Core Sub');
+        const node = ProxyNode(
+          id: 'n1',
+          groupId: 'g1',
+          name: 'US-01 San Jose',
+          protocol: ProxyProtocol.vless,
+          server: '192.9.231.79',
+          port: 443,
+        );
+        final snap = AppDataSnapshot(
+          groups: const [group],
+          nodes: const [node],
+          routing: AppDataSnapshot.initial().routing,
+          settings: const AppSettings(
+            selectedGroupId: 'g1',
+            selectedNodeId: 'n1',
+            mixedPort: 0,
+            unlockCheckServices: ['chatgpt', 'claude'],
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            appStateProvider.overrideWith(() => _ProbeLifecycleTestNotifier(snap)),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final notifier =
+            container.read(appStateProvider.notifier) as _ProbeLifecycleTestNotifier;
+        final now = DateTime(2026, 12, 30, 12, 0);
+        notifier.debugSeedStateForTest(
+          container.read(appStateProvider).copyWith(
+            connectionState: VpnConnectionState.connected,
+            unlockResults: {
+              UnlockServiceId.chatgpt: ServiceUnlockResult(
+                service: UnlockServiceId.chatgpt,
+                status: UnlockStatus.unlocked,
+                regionCode: 'US',
+                probedAt: now,
+              ),
+            },
+          ),
+        );
+
+        // Start delayed Exit IP + Service Unlock probes (simulating connect / node switch)
+        notifier.scheduleExitIpRefresh(
+          delay: const Duration(seconds: 5),
+          includeUnlocks: true,
+        );
+        var state = container.read(appStateProvider);
+        expect(state.isProbingExitIp, isTrue);
+        expect(state.isProbingUnlocks, isTrue);
+        expect(
+          state.unlockResults[UnlockServiceId.claude]?.status,
+          UnlockStatus.probing,
+        );
+
+        // Minimizing / hiding to tray before timers complete must immediately clear probing flags
+        // and strip unfinished UnlockStatus.probing placeholders so resume never deadlocks!
+        notifier.debugSimulateWindowForeground(false);
+        expect(notifier.debugIsEffectiveForeground, isFalse);
+        state = container.read(appStateProvider);
+        expect(state.isProbingExitIp, isFalse);
+        expect(state.isProbingUnlocks, isFalse);
+        expect(state.unlockResults.containsKey(UnlockServiceId.claude), isFalse);
+
+        // Even if Windows tray restore missed a native event, manual user tap self-heals foreground
+        await notifier.refreshExitAndUnlocks();
+        expect(notifier.debugIsEffectiveForeground, isTrue);
+      },
+    );
   });
+}
+
+class _ProbeLifecycleTestNotifier extends AppStateNotifier {
+  _ProbeLifecycleTestNotifier(this._snapshot);
+
+  final AppDataSnapshot _snapshot;
+
+  @override
+  AppUiState build() {
+    return AppUiState(
+      data: _snapshot,
+      initialized: true,
+    );
+  }
 }

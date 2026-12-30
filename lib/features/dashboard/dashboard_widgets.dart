@@ -1300,21 +1300,28 @@ class _HeroBentoTwinStrip extends StatelessWidget {
         return rank(a).compareTo(rank(b));
       });
 
-    final hasAnyResult = selectedServices.any(results.containsKey);
+    final hasAnyCompletedResult = selectedServices.any((svc) {
+      final r = results[svc];
+      return r != null && r.status != UnlockStatus.probing;
+    });
+    final anyProbing = probing ||
+        selectedServices.any(
+          (svc) => results[svc]?.status == UnlockStatus.probing,
+        );
     final regionSummary = !isConnected
         ? ''
-        : (probing && !hasAnyResult
-            ? tr('Checking...')
+        : (!hasAnyCompletedResult
+            ? (anyProbing ? tr('Checking...') : tr('Check'))
             : (regions.isNotEmpty
                 ? regions.take(2).join(' · ')
-                : (hasAnyResult ? tr('Restricted') : '')));
+                : tr('Restricted')));
 
     final Color countColor;
-    if (!isConnected || (!hasAnyResult && probing)) {
+    if (!isConnected || !hasAnyCompletedResult) {
       countColor = scheme.onSurfaceVariant;
     } else if (allUnlocked) {
       countColor = const Color(0xFF10B981);
-    } else if (passCount == 0 && hasAnyResult) {
+    } else if (passCount == 0) {
       countColor = scheme.error;
     } else {
       countColor = const Color(0xFFF59E0B);
@@ -1330,7 +1337,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
           builder: (context, tileConstraints) {
             final showExpandedCapsules = isConnected &&
                 n <= 3 &&
-                hasAnyResult &&
+                (hasAnyCompletedResult || anyProbing) &&
                 tileConstraints.maxWidth >= 430;
             final showCapsuleNames = tileConstraints.maxWidth >= 520;
             return Row(
@@ -1380,13 +1387,15 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                           child: Text(
                             !isConnected
                                 ? trArgs('{count} selected', {'count': n})
-                                : (probing && !hasAnyResult
-                                    ? tr('Checking...')
+                                : (!hasAnyCompletedResult
+                                    ? (anyProbing
+                                        ? tr('Checking...')
+                                        : tr('Check'))
                                     : (regionSummary.isNotEmpty
                                         ? '$passCount/$n · $regionSummary'
                                         : '$passCount/$n')),
                             key: ValueKey<String>(
-                              '${isConnected}_${probing}_${passCount}_$regionSummary',
+                              '${isConnected}_${anyProbing}_${hasAnyCompletedResult}_${passCount}_$regionSummary',
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1395,7 +1404,11 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                               fontWeight: isConnected
                                   ? FontWeight.w700
                                   : FontWeight.w500,
-                              color: !isConnected ? dk.ink3 : countColor,
+                              color: !isConnected
+                                  ? dk.ink3
+                                  : (!hasAnyCompletedResult
+                                      ? dk.ink2
+                                      : countColor),
                               fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
@@ -1414,7 +1427,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                           _DirectServiceCapsule(
                             service: selectedServices[i],
                             result: results[selectedServices[i]],
-                            probing: probing,
+                            probing: anyProbing,
                             showShortName: showCapsuleNames,
                           ),
                         ],
@@ -1424,7 +1437,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                     _OverlappingBrandStack(
                       services: sortedForStack,
                       results: results,
-                      showDots: isConnected && hasAnyResult,
+                      showDots: isConnected && hasAnyCompletedResult,
                       maxVisible: 5,
                       badgeSize: 22,
                       ringColor: dk.sheetBg,
@@ -1466,11 +1479,11 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                   child: Text(
                     !isConnected
                         ? '$n'
-                        : (probing && !hasAnyResult
-                            ? '···'
+                        : (!hasAnyCompletedResult
+                            ? (anyProbing ? '···' : '—')
                             : '$passCount/$n'),
                     key: ValueKey<String>(
-                      '${isConnected}_${probing}_${passCount}_$n',
+                      '${isConnected}_${anyProbing}_${hasAnyCompletedResult}_${passCount}_$n',
                     ),
                     style: TextStyle(
                       fontSize: 11,
@@ -1501,7 +1514,9 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                 ),
               ],
             )
-          else if (isConnected && n <= 2 && hasAnyResult)
+          else if (isConnected &&
+              n <= 2 &&
+              (hasAnyCompletedResult || anyProbing))
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               physics: const NeverScrollableScrollPhysics(),
@@ -1512,7 +1527,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                     _DirectServiceCapsule(
                       service: selectedServices[i],
                       result: results[selectedServices[i]],
-                      probing: probing,
+                      probing: anyProbing,
                       showShortName: false,
                     ),
                   ],
@@ -1525,7 +1540,7 @@ class _HeroBentoTwinStrip extends StatelessWidget {
                 _OverlappingBrandStack(
                   services: sortedForStack,
                   results: results,
-                  showDots: isConnected && hasAnyResult,
+                  showDots: isConnected && hasAnyCompletedResult,
                   maxVisible: 4,
                   badgeSize: 20.5,
                   ringColor: MifanSurfaceLevel.card.colorOf(scheme),

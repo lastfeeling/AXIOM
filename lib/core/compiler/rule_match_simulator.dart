@@ -7,6 +7,7 @@ import '../../models/app_settings.dart';
 import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../../models/subscription_group.dart';
+import '../ffi/axiom_core_ffi.dart';
 import '../l10n/app_i18n.dart';
 import 'singbox_config_compiler.dart';
 
@@ -53,6 +54,7 @@ class RuleMatchSimulator {
     int? portOverride,
     String network = 'tcp',
     bool isAndroid = false,
+    Map<String, String>? rulesetPathsByTag,
   }) {
     final parsed = _parseInput(rawInput, portOverride: portOverride);
     final normNetwork = network.toLowerCase().trim() == 'udp' ? 'udp' : 'tcp';
@@ -230,7 +232,13 @@ class RuleMatchSimulator {
       }
 
       if (routing.blockQuic && normNetwork == 'udp' && parsed.port == 443) {
-        if (!_isDomesticDomainOrIp(parsed.value, effectiveIp)) {
+        if (!_isDomesticDomainOrIp(
+          parsed.value,
+          effectiveIp,
+          network: normNetwork,
+          port: parsed.port,
+          rulesetPathsByTag: rulesetPathsByTag,
+        )) {
           return buildResult(
             action: RuleActionType.reject,
             ruleTitle: tr('Block QUIC'),
@@ -243,6 +251,8 @@ class RuleMatchSimulator {
         parsed: parsed,
         effectiveIp: effectiveIp,
         group: activeGroup,
+        network: normNetwork,
+        rulesetPathsByTag: rulesetPathsByTag,
       );
       if (fullHit != null) {
         return buildResult(
@@ -259,6 +269,8 @@ class RuleMatchSimulator {
       parsed: parsed,
       effectiveIp: effectiveIp,
       customRules: routing.customRules,
+      network: normNetwork,
+      rulesetPathsByTag: rulesetPathsByTag,
     );
     if (customHit != null) {
       return buildResult(
@@ -275,7 +287,13 @@ class RuleMatchSimulator {
         normNetwork == 'udp' &&
         parsed.port == 443) {
       if (routing.preset == RoutingPreset.globalProxy ||
-          !_isDomesticDomainOrIp(parsed.value, effectiveIp)) {
+          !_isDomesticDomainOrIp(
+            parsed.value,
+            effectiveIp,
+            network: normNetwork,
+            port: parsed.port,
+            rulesetPathsByTag: rulesetPathsByTag,
+          )) {
         return buildResult(
           action: RuleActionType.reject,
           ruleTitle: tr('Block QUIC'),
@@ -323,6 +341,8 @@ class RuleMatchSimulator {
         category: policy.category,
         parsed: parsed,
         effectiveIp: effectiveIp,
+        network: normNetwork,
+        rulesetPathsByTag: rulesetPathsByTag,
       );
       if (catMatch != null) {
         return buildResult(
@@ -337,7 +357,13 @@ class RuleMatchSimulator {
     // 9. Routing Preset Base (`geosite-cn` / `geoip-cn` vs `geosite-geolocation-!cn`)
     switch (routing.preset) {
       case RoutingPreset.bypassLanAndCn:
-        if (_isDomesticDomainOrIp(parsed.value, effectiveIp)) {
+        if (_isDomesticDomainOrIp(
+          parsed.value,
+          effectiveIp,
+          network: normNetwork,
+          port: parsed.port,
+          rulesetPathsByTag: rulesetPathsByTag,
+        )) {
           return buildResult(
             action: RuleActionType.direct,
             ruleTitle: tr('Rule'),
@@ -346,8 +372,19 @@ class RuleMatchSimulator {
         }
       case RoutingPreset.gfwOnly:
         if (parsed.kind == 'domain' &&
-            !_isDomesticDomainOrIp(parsed.value, effectiveIp) &&
-            _looksLikeGlobalDomain(parsed.value)) {
+            !_isDomesticDomainOrIp(
+              parsed.value,
+              effectiveIp,
+              network: normNetwork,
+              port: parsed.port,
+              rulesetPathsByTag: rulesetPathsByTag,
+            ) &&
+            _matchesGlobalNonCnDomain(
+              parsed.value,
+              port: parsed.port,
+              network: normNetwork,
+              rulesetPathsByTag: rulesetPathsByTag,
+            )) {
           return buildResult(
             action: RuleActionType.proxy,
             ruleTitle: tr('Selective'),
@@ -460,6 +497,8 @@ class RuleMatchSimulator {
     required ({String kind, String value, int port, InternetAddress? ip}) parsed,
     required InternetAddress? effectiveIp,
     required List<CustomRouteRule> customRules,
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
   }) {
     for (final rule in customRules) {
       if (!rule.enabled) continue;
@@ -499,6 +538,19 @@ class RuleMatchSimulator {
           if (parsed.value.toLowerCase() == lowVal) return rule;
         case RuleMatchType.geoSite:
           final key = lowVal.replaceFirst('geosite-', '');
+          final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+            tags: ['geosite-$key'],
+            kind: parsed.kind,
+            target: parsed.value,
+            ip: effectiveIp?.address ?? '',
+            port: parsed.port,
+            network: network,
+            rulesetPathsByTag: rulesetPathsByTag,
+          );
+          if (srsHit.evaluated) {
+            if (srsHit.matchedTag != null) return rule;
+            continue;
+          }
           if (key == 'cn' && _isDomesticDomainOrIp(parsed.value, null)) {
             return rule;
           }
@@ -519,6 +571,19 @@ class RuleMatchSimulator {
             if ((key == 'private' || key == 'lan') &&
                 _isPrivateOrLoopbackIp(effectiveIp)) {
               return rule;
+            }
+            final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+              tags: ['geoip-$key'],
+              kind: 'ip',
+              target: effectiveIp.address,
+              ip: effectiveIp.address,
+              port: parsed.port,
+              network: network,
+              rulesetPathsByTag: rulesetPathsByTag,
+            );
+            if (srsHit.evaluated) {
+              if (srsHit.matchedTag != null) return rule;
+              continue;
             }
             if (key == 'telegram' &&
                 SingBoxConfigCompiler.telegramCidrs
@@ -543,14 +608,30 @@ class RuleMatchSimulator {
     required ({String kind, String value, int port, InternetAddress? ip}) parsed,
     required InternetAddress? effectiveIp,
     required SubscriptionGroup group,
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
   }) {
     final raw = group.rawContent?.trim() ?? '';
     if (raw.isEmpty) return null;
 
     if (group.rawFormat == RawProfileFormat.singBoxJson || raw.startsWith('{')) {
-      return _simulateSingBoxProfile(parsed, effectiveIp, raw, group);
+      return _simulateSingBoxProfile(
+        parsed,
+        effectiveIp,
+        raw,
+        group,
+        network: network,
+        rulesetPathsByTag: rulesetPathsByTag,
+      );
     }
-    return _simulateClashYamlProfile(parsed, effectiveIp, raw, group);
+    return _simulateClashYamlProfile(
+      parsed,
+      effectiveIp,
+      raw,
+      group,
+      network: network,
+      rulesetPathsByTag: rulesetPathsByTag,
+    );
   }
 
   static ({
@@ -562,8 +643,10 @@ class RuleMatchSimulator {
     ({String kind, String value, int port, InternetAddress? ip}) parsed,
     InternetAddress? effectiveIp,
     String yamlText,
-    SubscriptionGroup group,
-  ) {
+    SubscriptionGroup group, {
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
+  }) {
     final dynamic doc;
     try {
       doc = loadYaml(yamlText);
@@ -681,15 +764,39 @@ class RuleMatchSimulator {
           if (effectiveIp != null) {
             if (lowPayload == 'lan' || lowPayload == 'private') {
               hit = _isPrivateOrLoopbackIp(effectiveIp);
-            } else if (lowPayload == 'telegram') {
-              hit = SingBoxConfigCompiler.telegramCidrs
-                  .any((c) => ipMatchesCidr(effectiveIp, c));
-            } else if (lowPayload == 'cn') {
-              hit = _isDomesticDomainOrIp('', effectiveIp);
+            } else {
+              final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+                tags: ['geoip-$lowPayload'],
+                kind: 'ip',
+                target: effectiveIp.address,
+                ip: effectiveIp.address,
+                port: parsed.port,
+                network: network,
+                rulesetPathsByTag: rulesetPathsByTag,
+              );
+              if (srsHit.evaluated) {
+                hit = srsHit.matchedTag != null;
+              } else if (lowPayload == 'telegram') {
+                hit = SingBoxConfigCompiler.telegramCidrs
+                    .any((c) => ipMatchesCidr(effectiveIp, c));
+              } else if (lowPayload == 'cn') {
+                hit = _isDomesticDomainOrIp('', effectiveIp);
+              }
             }
           }
         case 'GEOSITE':
-          if (lowPayload == 'cn') {
+          final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+            tags: ['geosite-$lowPayload'],
+            kind: parsed.kind,
+            target: parsed.value,
+            ip: effectiveIp?.address ?? '',
+            port: parsed.port,
+            network: network,
+            rulesetPathsByTag: rulesetPathsByTag,
+          );
+          if (srsHit.evaluated) {
+            hit = srsHit.matchedTag != null;
+          } else if (lowPayload == 'cn') {
             hit = _isDomesticDomainOrIp(parsed.value, null);
           } else {
             hit = _matchKeywordToCategories(lowPayload, parsed, effectiveIp);
@@ -733,8 +840,10 @@ class RuleMatchSimulator {
     ({String kind, String value, int port, InternetAddress? ip}) parsed,
     InternetAddress? effectiveIp,
     String rawJson,
-    SubscriptionGroup group,
-  ) {
+    SubscriptionGroup group, {
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
+  }) {
     final dynamic decoded;
     try {
       decoded = jsonDecode(rawJson);
@@ -764,7 +873,13 @@ class RuleMatchSimulator {
         final map = Map<String, dynamic>.from(item);
         final act = map['action']?.toString();
         if (act == 'sniff' || act == 'hijack-dns') continue;
-        if (_matchesSingBoxRuleMap(map, parsed, effectiveIp)) {
+        if (_matchesSingBoxRuleMap(
+          map,
+          parsed,
+          effectiveIp,
+          network: network,
+          rulesetPathsByTag: rulesetPathsByTag,
+        )) {
           if (act == 'reject') {
             return (
               action: RuleActionType.reject,
@@ -798,14 +913,42 @@ class RuleMatchSimulator {
   static bool _matchesSingBoxRuleMap(
     Map<String, dynamic> m,
     ({String kind, String value, int port, InternetAddress? ip}) parsed,
-    InternetAddress? effectiveIp,
-  ) {
+    InternetAddress? effectiveIp, {
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
+  }) {
     bool hasCondition = false;
 
     List<String> strList(dynamic raw) {
       if (raw is List) return raw.map((e) => e.toString()).toList();
       if (raw is String) return [raw];
       return const [];
+    }
+
+    final ruleSets = strList(m['rule_set']);
+    if (ruleSets.isNotEmpty) {
+      hasCondition = true;
+      final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+        tags: ruleSets,
+        kind: parsed.kind,
+        target: parsed.value,
+        ip: effectiveIp?.address ?? '',
+        port: parsed.port,
+        network: network,
+        rulesetPathsByTag: rulesetPathsByTag,
+      );
+      if (srsHit.evaluated) {
+        if (srsHit.matchedTag == null) return false;
+      } else {
+        final anyFallback = ruleSets.any(
+          (tag) => _matchKeywordToCategories(
+            tag.toLowerCase(),
+            parsed,
+            effectiveIp,
+          ),
+        );
+        if (!anyFallback) return false;
+      }
     }
 
     if (m['ip_is_private'] == true) {
@@ -906,7 +1049,10 @@ class RuleMatchSimulator {
     required BuiltInRuleCategory category,
     required ({String kind, String value, int port, InternetAddress? ip}) parsed,
     required InternetAddress? effectiveIp,
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
   }) {
+    // 1. Inline compiler rules emitted alongside `.srs` tags in `SingBoxConfigCompiler`
     if (category == BuiltInRuleCategory.telegram) {
       if (effectiveIp != null &&
           SingBoxConfigCompiler.telegramCidrs
@@ -925,14 +1071,39 @@ class RuleMatchSimulator {
         return 'geoip-private';
       }
       if (parsed.kind == 'domain' &&
-          _domainMatchesSuffixList(
-            parsed.value,
-            const ['local', 'lan', 'home.arpa', 'internal', 'localhost'],
-          )) {
+          (!parsed.value.contains('.') ||
+              _domainMatchesSuffixList(
+                parsed.value,
+                const ['local', 'lan', 'home.arpa', 'internal', 'localhost'],
+              ))) {
         return 'geosite-private';
       }
     }
 
+    if (category == BuiltInRuleCategory.domesticMedia &&
+        parsed.kind == 'domain' &&
+        _domainMatchesSuffixList(
+          parsed.value,
+          SingBoxConfigCompiler.domesticMediaExtraSuffixes,
+        )) {
+      return parsed.value;
+    }
+
+    // 2. Authentic binary `.srs` Succinct Trie & IPSet evaluation via Rust `axiom_core`
+    final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+      tags: category.ruleSetTags,
+      kind: parsed.kind,
+      target: parsed.value,
+      ip: effectiveIp?.address ?? '',
+      port: parsed.port,
+      network: network,
+      rulesetPathsByTag: rulesetPathsByTag,
+    );
+    if (srsHit.evaluated) {
+      return srsHit.matchedTag;
+    }
+
+    // 3. Heuristic fallback when running in mock environments without `.srs` files
     if (category == BuiltInRuleCategory.google && effectiveIp != null) {
       if (ipMatchesCidr(effectiveIp, '8.8.8.8/32') ||
           ipMatchesCidr(effectiveIp, '8.8.4.4/32')) {
@@ -961,22 +1132,70 @@ class RuleMatchSimulator {
     return null;
   }
 
-  static bool _isDomesticDomainOrIp(String domain, InternetAddress? ip) {
+  static bool _isDomesticDomainOrIp(
+    String domain,
+    InternetAddress? ip, {
+    String network = 'tcp',
+    int port = 443,
+    Map<String, String>? rulesetPathsByTag,
+  }) {
+    if (domain.isNotEmpty) {
+      if (domain == 'cn' || domain.endsWith('.cn')) return true;
+      if (_domainMatchesSuffixList(
+        domain,
+        SingBoxConfigCompiler.domesticMediaExtraSuffixes,
+      )) {
+        return true;
+      }
+      if (SingBoxConfigCompiler.domesticHttpDnsDomains.contains(domain)) {
+        return true;
+      }
+    }
+
+    final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+      tags: [
+        if (domain.isNotEmpty) 'geosite-cn',
+        if (domain.isNotEmpty) ...BuiltInRuleCategory.domesticMedia.ruleSetTags,
+        if (ip != null) 'geoip-cn',
+      ],
+      kind: domain.isNotEmpty ? 'domain' : 'ip',
+      target: domain.isNotEmpty ? domain : (ip?.address ?? ''),
+      ip: ip?.address ?? '',
+      port: port,
+      network: network,
+      rulesetPathsByTag: rulesetPathsByTag,
+    );
+    if (srsHit.evaluated) {
+      return srsHit.matchedTag != null;
+    }
+
     if (ip != null) {
       return _cnSampleCidrs.any((c) => ipMatchesCidr(ip, c));
     }
     if (domain.isEmpty) return false;
-    if (domain == 'cn' || domain.endsWith('.cn')) return true;
     final domesticList =
         _categoryDomainSuffixes[BuiltInRuleCategory.domesticMedia]!;
-    if (_domainMatchesSuffixList(domain, domesticList)) return true;
-    if (_domainMatchesSuffixList(
-      domain,
-      SingBoxConfigCompiler.domesticMediaExtraSuffixes,
-    )) {
-      return true;
+    return _domainMatchesSuffixList(domain, domesticList);
+  }
+
+  static bool _matchesGlobalNonCnDomain(
+    String domain, {
+    int port = 443,
+    String network = 'tcp',
+    Map<String, String>? rulesetPathsByTag,
+  }) {
+    final srsHit = AxiomCoreFfi.instance.matchFirstSrsTag(
+      tags: const ['geosite-geolocation-!cn', 'geosite-gfw'],
+      kind: 'domain',
+      target: domain,
+      port: port,
+      network: network,
+      rulesetPathsByTag: rulesetPathsByTag,
+    );
+    if (srsHit.evaluated) {
+      return srsHit.matchedTag != null;
     }
-    return SingBoxConfigCompiler.domesticHttpDnsDomains.contains(domain);
+    return _looksLikeGlobalDomain(domain);
   }
 
   static bool _looksLikeGlobalDomain(String domain) {

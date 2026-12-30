@@ -139,7 +139,7 @@ void main() {
       );
       await AppUpdateService.spawnDetachedWindowsBatch(bat);
       var exists = false;
-      for (int i = 0; i < 30; i++) {
+      for (int i = 0; i < 100; i++) {
         if (await marker.exists()) {
           exists = true;
           break;

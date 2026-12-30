@@ -95,3 +95,33 @@ dependencies {
 flutter {
     source = "../.."
 }
+
+val requestedTargetPlat = project.findProperty("target-platform")?.toString().orEmpty()
+val rustAbis = if (requestedTargetPlat.isNotBlank()) {
+    val abiMap = mapOf(
+        "android-arm" to "armeabi-v7a",
+        "android-arm64" to "arm64-v8a",
+        "android-x64" to "x86_64",
+    )
+    requestedTargetPlat.split(",")
+        .mapNotNull { abiMap[it.trim()] }
+        .ifEmpty { listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+} else {
+    listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+}
+
+val pythonCmd = if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3"
+
+val buildRustAndroid = tasks.register<Exec>("buildRustAndroid") {
+    workingDir = rootProject.projectDir.parentFile
+    commandLine(
+        pythonCmd,
+        "scripts/build_rust_android.py",
+        "--abis",
+        rustAbis.joinToString(","),
+    )
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(buildRustAndroid)
+}

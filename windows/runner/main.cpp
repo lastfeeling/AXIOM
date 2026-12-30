@@ -1,12 +1,13 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include "axiom_win_native.h"
 #include "desktop_bridge.h"
 #include "flutter_window.h"
-#include "tun_service.h"
 #include "utils.h"
 
 namespace {
@@ -14,7 +15,9 @@ namespace {
 bool IsSupportedDeepLinkArg(const std::string& arg) {
   std::string lower = arg;
   std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                 [](unsigned char c) {
+                   return static_cast<char>(std::tolower(c));
+                 });
   return lower.rfind("clash://", 0) == 0 ||
          lower.rfind("clashmeta://", 0) == 0 ||
          lower.rfind("sing-box://", 0) == 0 ||
@@ -24,7 +27,7 @@ bool IsSupportedDeepLinkArg(const std::string& arg) {
 }  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
-                      _In_ wchar_t *command_line, _In_ int show_command) {
+                      _In_ wchar_t* command_line, _In_ int show_command) {
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
@@ -33,20 +36,29 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   bool is_elevated_relaunch = false;
   bool auto_connect_requested = false;
   std::string initial_deep_link;
-  for (const auto& arg : command_line_arguments) {
+
+  for (size_t i = 0; i < command_line_arguments.size(); ++i) {
+    const std::string& arg = command_line_arguments[i];
     if (arg == "--tun-service") {
-      return AxiomTunService::RunServiceMain();
+      return axiom_win_tun_run_service_main();
     }
     if (arg == "--install-service") {
-      return AxiomTunService::InstallAndStartService() ? EXIT_SUCCESS
-                                                       : EXIT_FAILURE;
+      return axiom_win_tun_install_service() ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (arg == "--uninstall-service") {
-      return AxiomTunService::UninstallService() ? EXIT_SUCCESS : EXIT_FAILURE;
+      return axiom_win_tun_uninstall_service() ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (arg == "--cleanup-proxy") {
-      DesktopBridge::CleanupResidualSystemProxyOnStartup();
+      axiom_win_proxy_cleanup_startup();
       return EXIT_SUCCESS;
+    }
+    if (arg == "--watch-proxy") {
+      uint32_t parent_pid = 0;
+      if (i + 1 < command_line_arguments.size()) {
+        parent_pid = static_cast<uint32_t>(
+            std::strtoul(command_line_arguments[i + 1].c_str(), nullptr, 10));
+      }
+      return axiom_win_proxy_run_watchdog(parent_pid);
     }
     if (arg == "--elevated-relaunch") is_elevated_relaunch = true;
     if (arg == "--auto-connect") auto_connect_requested = true;
@@ -55,44 +67,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     }
   }
 
-  // Single-instance guard (with retry window during UAC elevation handoff)
-  HANDLE mutex = nullptr;
-  const int max_attempts = is_elevated_relaunch ? 25 : 1;
-  for (int i = 0; i < max_attempts; ++i) {
-    mutex = ::CreateMutexW(nullptr, TRUE,
-                           L"Local\\AXIOM_Desktop_SingleInstance_Mutex");
-    if (mutex != nullptr && ::GetLastError() != ERROR_ALREADY_EXISTS) {
-      break;
-    }
-    if (mutex != nullptr) {
-      ::CloseHandle(mutex);
-      mutex = nullptr;
-    }
-    if (is_elevated_relaunch) {
-      ::Sleep(120);
-    }
-  }
-
-  if (mutex == nullptr) {
-    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"AXIOM");
-    if (existing != nullptr) {
-      if (!initial_deep_link.empty()) {
-        COPYDATASTRUCT cds{};
-        cds.dwData = DesktopBridge::kCopyDataDeepLinkId;
-        cds.cbData = static_cast<DWORD>(initial_deep_link.size());
-        cds.lpData = const_cast<char*>(initial_deep_link.data());
-        DWORD_PTR send_res = 0;
-        ::SendMessageTimeoutW(existing, WM_COPYDATA, 0,
-                              reinterpret_cast<LPARAM>(&cds),
-                              SMTO_ABORTIFHUNG, 1500, &send_res);
-      }
-      ::PostMessageW(existing, DesktopBridge::kWmWakeExistingWindow, 0, 0);
-    }
+  if (!axiom_win_acquire_single_instance(is_elevated_relaunch,
+                                         initial_deep_link.c_str())) {
     return EXIT_SUCCESS;
   }
 
-  DesktopBridge::SetSingleInstanceMutex(mutex);
-  DesktopBridge::CleanupResidualSystemProxyOnStartup();
+  axiom_win_proxy_cleanup_startup();
 
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -103,7 +83,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(80, 60);
   Win32Window::Size size(1180, 760);
   if (!window.Create(L"AXIOM", origin, size)) {
-    DesktopBridge::ReleaseSingleInstanceMutex();
+    axiom_win_release_single_instance();
+    ::CoUninitialize();
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -114,7 +95,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  DesktopBridge::ReleaseSingleInstanceMutex();
+  axiom_win_release_single_instance();
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

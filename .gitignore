@@ -41,6 +41,10 @@ android/keystore/
 *.jks
 *.keystore
 
+# Rust build artifacts & generated Android JNI binaries
+/native/target/
+android/app/src/main/jniLibs/
+
 # Large downloaded binaries & rulesets (fetched via scripts/fetch_assets.ps1 or CI)
 tools/sing-box/sing-box.exe
 tools/sing-box/*.zip

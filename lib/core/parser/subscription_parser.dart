@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../../models/proxy_node.dart';
 import '../../models/subscription_group.dart';
+import '../ffi/axiom_core_ffi.dart';
 import '../l10n/app_i18n.dart';
 import '../utils/formatters.dart';
 import 'clash_provider_resolver.dart';
@@ -68,6 +69,22 @@ class SubscriptionParser {
       } catch (_) {
         // Fall through
       }
+    }
+
+    // 1b. Native Rust `axiom_core` fast-path for Clash YAML, Share URIs, and Base64 bundles
+    final nativeParsed = AxiomCoreFfi.instance.tryParseSubscription(
+      content,
+      groupId: groupId,
+    );
+    if (nativeParsed != null) {
+      return ParsedImportResult(
+        nodes: nativeParsed.nodes,
+        rawFormat: nativeParsed.rawFormat,
+        isFullProfileCapable: nativeParsed.isFullProfileCapable,
+        rawContent: nativeParsed.rawFormat == RawProfileFormat.clashYaml
+            ? content
+            : null,
+      );
     }
 
     // 2. Try Clash / Mihomo YAML (handles `proxies:`, `proxy-groups:`, `proxy-providers:`, quoted flow keys & legacy `Proxy:`)
