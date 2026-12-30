@@ -401,7 +401,7 @@ fn parse_vless_uri(line: &str, group_id: &str) -> Option<ParsedNodeJson> {
 }
 
 fn parse_vmess_uri(line: &str, group_id: &str) -> Option<ParsedNodeJson> {
-    let payload = line.strip_prefix("vmess://").or_else(|| line.strip_prefix("VMESS://"))?.trim();
+    let payload = line.get(8..)?.trim();
     if !payload.contains('@') {
         let bytes = decode_base64_flexible(payload)?;
         let map: serde_json::Map<String, JsonValue> = serde_json::from_slice(&bytes).ok()?;
@@ -505,7 +505,7 @@ fn parse_trojan_uri(line: &str, group_id: &str) -> Option<ParsedNodeJson> {
 }
 
 fn parse_ss_uri(line: &str, group_id: &str) -> Option<ParsedNodeJson> {
-    let body_and_frag = &line[5..]; // after "ss://"
+    let body_and_frag = line.get(5..)?; // after "ss://"
     let (before_frag, raw_frag) = match body_and_frag.split_once('#') {
         Some((b, f)) => (b, Some(url_decode(f).trim().to_string())),
         None => (body_and_frag, None),
@@ -1133,6 +1133,14 @@ pub struct SubscriptionParseEnvelope {
     pub nodes: Vec<ParsedNodeJson>,
 }
 
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    let mut i = max_bytes.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 pub fn parse_subscription_to_json(raw_text: &str, group_id: &str) -> Option<String> {
     let content = raw_text.trim_start_matches('\u{FEFF}').trim();
     if content.is_empty() || content.starts_with('{') {
@@ -1141,7 +1149,8 @@ pub fn parse_subscription_to_json(raw_text: &str, group_id: &str) -> Option<Stri
     }
 
     // 1. Clash / Mihomo YAML
-    let lower_head = &content[..content.len().min(4096)].to_ascii_lowercase();
+    let head_end = floor_char_boundary(content, 4096);
+    let lower_head = content[..head_end].to_ascii_lowercase();
     if lower_head.contains("proxies:")
         || lower_head.contains("\"proxies\":")
         || lower_head.contains("proxy-groups:")
@@ -1244,5 +1253,22 @@ rules:
         assert_eq!(val["rawFormat"], "clashYaml");
         assert_eq!(val["isFullProfileCapable"], true);
         assert_eq!(val["nodes"][0]["realityPublicKey"], "TEST_PBK");
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_characters_crossing_4096_byte_header_boundary() {
+        for pad_len in 4090..=4098 {
+            let mut yaml = String::from("proxies:\n  - name: \"");
+            while yaml.len() < pad_len {
+                yaml.push('a');
+            }
+            // Insert 3-byte UTF-8 CJK character straddling byte 4096
+            yaml.push('\u{5BBD}');
+            yaml.push_str("\"\n    type: trojan\n    server: hk.example.com\n    port: 443\n    password: pw\n");
+            let json = parse_subscription_to_json(&yaml, "g_utf8").expect("utf8 boundary yaml");
+            let val: JsonValue = serde_json::from_str(&json).expect("valid json");
+            assert_eq!(val["rawFormat"], "clashYaml");
+            assert_eq!(val["nodes"].as_array().unwrap().len(), 1);
+        }
     }
 }

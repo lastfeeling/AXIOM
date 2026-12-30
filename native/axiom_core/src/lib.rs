@@ -5,6 +5,7 @@ pub mod subscription;
 pub mod telemetry;
 
 use std::ffi::{c_char, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 static VERSION_CSTR: &[u8] = b"axiom_core/0.1.0\0";
@@ -30,13 +31,15 @@ pub extern "C" fn axiom_core_version() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn axiom_string_free(ptr: *mut c_char) {
     if !ptr.is_null() {
-        drop(CString::from_raw(ptr));
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(CString::from_raw(ptr));
+        }));
     }
 }
 
 #[no_mangle]
 pub extern "C" fn axiom_srs_clear_cache() {
-    srs::clear_srs_cache();
+    let _ = catch_unwind(AssertUnwindSafe(srs::clear_srs_cache));
 }
 
 /// Evaluates a single binary `.srs` file against `(kind, target, ip_opt, port, network)`.
@@ -50,21 +53,24 @@ pub unsafe extern "C" fn axiom_srs_match_file(
     port: u16,
     network: *const c_char,
 ) -> i32 {
-    let path_s = cstr_arg(path);
-    if path_s.is_empty() {
-        return -1;
-    }
-    let Ok(rs) = srs::load_cached_srs(path_s) else {
-        return -1;
-    };
-    let (_ip, ctx) = srs::build_match_context(
-        cstr_arg(kind),
-        cstr_arg(target),
-        cstr_arg(ip_opt),
-        port,
-        cstr_arg(network),
-    );
-    i32::from(rs.matches(&ctx))
+    catch_unwind(AssertUnwindSafe(|| {
+        let path_s = cstr_arg(path);
+        if path_s.is_empty() {
+            return -1;
+        }
+        let Ok(rs) = srs::load_cached_srs(path_s) else {
+            return -1;
+        };
+        let (_ip, ctx) = srs::build_match_context(
+            cstr_arg(kind),
+            cstr_arg(target),
+            cstr_arg(ip_opt),
+            port,
+            cstr_arg(network),
+        );
+        i32::from(rs.matches(&ctx))
+    }))
+    .unwrap_or(-1)
 }
 
 /// Evaluates a JSON array of `[{"tag":"...","path":"..."}]` in precedence order and returns
@@ -78,17 +84,20 @@ pub unsafe extern "C" fn axiom_srs_match_first_tag(
     port: u16,
     network: *const c_char,
 ) -> *mut c_char {
-    match srs::match_first_tag_in_json_list(
-        cstr_arg(list_json),
-        cstr_arg(kind),
-        cstr_arg(target),
-        cstr_arg(ip_opt),
-        port,
-        cstr_arg(network),
-    ) {
-        Some(tag) => into_raw_cstring(tag),
-        None => ptr::null_mut(),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        match srs::match_first_tag_in_json_list(
+            cstr_arg(list_json),
+            cstr_arg(kind),
+            cstr_arg(target),
+            cstr_arg(ip_opt),
+            port,
+            cstr_arg(network),
+        ) {
+            Some(tag) => into_raw_cstring(tag),
+            None => ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 /// Decodes and searches a binary `.srs` rule-set, returning a paginated JSON payload.
@@ -100,14 +109,17 @@ pub unsafe extern "C" fn axiom_srs_inspect_file(
     offset: usize,
     limit: usize,
 ) -> *mut c_char {
-    let json = srs::inspect_srs_file_json(
-        cstr_arg(path),
-        cstr_arg(search_query),
-        cstr_arg(type_filter),
-        offset,
-        limit,
-    );
-    into_raw_cstring(json)
+    catch_unwind(AssertUnwindSafe(|| {
+        let json = srs::inspect_srs_file_json(
+            cstr_arg(path),
+            cstr_arg(search_query),
+            cstr_arg(type_filter),
+            offset,
+            limit,
+        );
+        into_raw_cstring(json)
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 /// High-throughput native subscription parser (Share URIs, Base64 bundles, Clash YAML).
@@ -117,10 +129,13 @@ pub unsafe extern "C" fn axiom_parse_subscription_json(
     raw_text: *const c_char,
     group_id: *const c_char,
 ) -> *mut c_char {
-    match subscription::parse_subscription_to_json(cstr_arg(raw_text), cstr_arg(group_id)) {
-        Some(json) => into_raw_cstring(json),
-        None => ptr::null_mut(),
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        match subscription::parse_subscription_to_json(cstr_arg(raw_text), cstr_arg(group_id)) {
+            Some(json) => into_raw_cstring(json),
+            None => ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[no_mangle]
@@ -128,8 +143,11 @@ pub unsafe extern "C" fn axiom_normalize_root_domain(
     host: *const c_char,
     fallback_ip: *const c_char,
 ) -> *mut c_char {
-    into_raw_cstring(telemetry::normalize_root_domain(
-        cstr_arg(host),
-        cstr_arg(fallback_ip),
-    ))
+    catch_unwind(AssertUnwindSafe(|| {
+        into_raw_cstring(telemetry::normalize_root_domain(
+            cstr_arg(host),
+            cstr_arg(fallback_ip),
+        ))
+    }))
+    .unwrap_or(ptr::null_mut())
 }

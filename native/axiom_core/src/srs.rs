@@ -285,10 +285,10 @@ impl SuccinctSet {
         let tbl = &tables().select8;
         let pos_in_word = if ones8 <= find_ith {
             let idx = (((ww >> 5) as usize) & 0x7F8) | ((find_ith - ones8) & 7);
-            (tbl[idx] as usize) + offset + 8
+            (tbl.get(idx).copied().unwrap_or(8) as usize) + offset + 8
         } else {
             let idx = (((ww & 0xFF) as usize) << 3) | (find_ith & 7);
-            (tbl[idx] as usize) + offset
+            (tbl.get(idx).copied().unwrap_or(8) as usize) + offset
         };
         base + pos_in_word
     }
@@ -315,7 +315,7 @@ impl SuccinctSet {
             };
             current_key.push(ch);
             let next_node_id = self.count_zeros(bm_idx + 1);
-            let next_bm_idx = self.select_ith_one(next_node_id - 1) + 1;
+            let next_bm_idx = self.select_ith_one(next_node_id.saturating_sub(1)) + 1;
             if self.leaf_bit(next_node_id) {
                 result.push(current_key.clone());
             }
@@ -393,7 +393,9 @@ impl DomainMatcher {
                 if self.set.bitmap_bit(bm_idx) {
                     return false;
                 }
-                let next_label = self.set.labels[bm_idx - node_id];
+                let Some(&next_label) = self.set.labels.get(bm_idx.saturating_sub(node_id)) else {
+                    return false;
+                };
                 if next_label == PREFIX_LABEL {
                     return true;
                 }
@@ -409,7 +411,7 @@ impl DomainMatcher {
                 bm_idx += 1;
             }
             node_id = self.set.count_zeros(bm_idx + 1);
-            bm_idx = self.set.select_ith_one(node_id - 1) + 1;
+            bm_idx = self.set.select_ith_one(node_id.saturating_sub(1)) + 1;
         }
 
         if self.set.leaf_bit(node_id) {
@@ -419,7 +421,9 @@ impl DomainMatcher {
             if self.set.bitmap_bit(bm_idx) {
                 return false;
             }
-            let next_label = self.set.labels[bm_idx - node_id];
+            let Some(&next_label) = self.set.labels.get(bm_idx.saturating_sub(node_id)) else {
+                return false;
+            };
             if next_label == PREFIX_LABEL || next_label == ROOT_LABEL {
                 return true;
             }
@@ -438,16 +442,21 @@ impl DomainMatcher {
             }
             let key = reverse_key_bytes(&raw_key);
             let bytes = key.as_bytes();
-            match bytes[0] {
-                PREFIX_LABEL => {
-                    prefix_map.insert(key[1..].to_string());
+            match bytes.first().copied() {
+                Some(PREFIX_LABEL) => {
+                    if let Some(rest) = key.get(1..) {
+                        prefix_map.insert(rest.to_string());
+                    }
                 }
-                ROOT_LABEL => {
-                    suffix_list.insert(key[1..].to_string());
+                Some(ROOT_LABEL) => {
+                    if let Some(rest) = key.get(1..) {
+                        suffix_list.insert(rest.to_string());
+                    }
                 }
-                _ => {
+                Some(_) => {
                     domain_set.insert(key);
                 }
+                None => {}
             }
         }
 
@@ -508,7 +517,9 @@ impl AdGuardMatcher {
                 if self.set.bitmap_bit(bm_idx) {
                     return false;
                 }
-                let next_label = self.set.labels[bm_idx - node_id];
+                let Some(&next_label) = self.set.labels.get(bm_idx.saturating_sub(node_id)) else {
+                    return false;
+                };
                 if next_label == PREFIX_LABEL {
                     return true;
                 }
@@ -523,7 +534,7 @@ impl AdGuardMatcher {
                 }
                 if next_label == ANY_LABEL || next_label == SUFFIX_LABEL {
                     let next_node_id = self.set.count_zeros(bm_idx + 1);
-                    let next_bm_idx = self.set.select_ith_one(next_node_id - 1) + 1;
+                    let next_bm_idx = self.set.select_ith_one(next_node_id.saturating_sub(1)) + 1;
                     if self.has_with_depth(&key[i..], next_node_id, next_bm_idx, depth + 1) {
                         return true;
                     }
@@ -536,7 +547,7 @@ impl AdGuardMatcher {
                 bm_idx += 1;
             }
             node_id = self.set.count_zeros(bm_idx + 1);
-            bm_idx = self.set.select_ith_one(node_id - 1) + 1;
+            bm_idx = self.set.select_ith_one(node_id.saturating_sub(1)) + 1;
         }
 
         if self.set.leaf_bit(node_id) {
@@ -546,14 +557,16 @@ impl AdGuardMatcher {
             if self.set.bitmap_bit(bm_idx) {
                 return false;
             }
-            let next_label = self.set.labels[bm_idx - node_id];
+            let Some(&next_label) = self.set.labels.get(bm_idx.saturating_sub(node_id)) else {
+                return false;
+            };
             if next_label == PREFIX_LABEL || next_label == ROOT_LABEL || next_label == SUFFIX_LABEL
             {
                 return true;
             }
             if next_label == ANY_LABEL {
                 let next_node_id = self.set.count_zeros(bm_idx + 1);
-                let next_bm_idx = self.set.select_ith_one(next_node_id - 1) + 1;
+                let next_bm_idx = self.set.select_ith_one(next_node_id.saturating_sub(1)) + 1;
                 return self.has_with_depth(&[], next_node_id, next_bm_idx, depth + 1);
             }
             bm_idx += 1;
@@ -584,7 +597,7 @@ impl AdGuardMatcher {
             } else {
                 (bytes.len(), true)
             };
-            let core = &key[start_idx..end_idx];
+            let core = key.get(start_idx..end_idx).unwrap_or_default();
             let mut formatted = String::with_capacity(core.len() + 3);
             if is_suffix {
                 formatted.push_str("||");

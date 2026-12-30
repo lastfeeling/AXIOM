@@ -132,6 +132,23 @@ void main() {
         ),
         'bilivideo.com.cn',
       );
+
+      // Multi-byte UTF-8 character straddling byte 4096 must never abort Rust FFI
+      for (int padLen = 4090; padLen <= 4098; padLen++) {
+        final buf = StringBuffer('proxies:\n  - name: "');
+        while (buf.length < padLen) {
+          buf.write('a');
+        }
+        buf.write('\u5BBD');
+        buf.write(
+          '"\n    type: trojan\n    server: hk.example.com\n    port: 443\n    password: pw\n',
+        );
+        final utf8Parsed = SubscriptionParser.parseContent(
+          buf.toString(),
+          groupId: 'g_utf8',
+        );
+        expect(utf8Parsed.nodes.length, 1);
+      }
     });
   });
 
