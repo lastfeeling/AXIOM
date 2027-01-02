@@ -138,11 +138,25 @@ class AppI18n {
     _language = next;
   }
 
+  static Future<String> _loadAssetUtf8(String assetKey) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      final file = File(assetKey);
+      if (file.existsSync()) {
+        return file.readAsStringSync();
+      }
+    }
+    final data = await rootBundle.load(assetKey);
+    return utf8.decode(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      allowMalformed: true,
+    );
+  }
+
   static Future<void> ensureLoaded() async {
     if (!_loaded || _zh.isEmpty) {
       var ok = false;
       try {
-        final raw = await rootBundle.loadString('assets/l10n/zh.json');
+        final raw = await _loadAssetUtf8('assets/l10n/zh.json');
         loadFromJsonString(raw);
         ok = true;
       } catch (_) {
@@ -160,7 +174,7 @@ class AppI18n {
     if (!_nodeMatchersLoaded) {
       var ok = false;
       try {
-        final raw = await rootBundle.loadString('assets/l10n/node_matchers.json');
+        final raw = await _loadAssetUtf8('assets/l10n/node_matchers.json');
         loadNodeMatchersFromJsonString(raw);
         ok = true;
       } catch (_) {
