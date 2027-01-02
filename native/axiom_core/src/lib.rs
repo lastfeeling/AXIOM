@@ -1,5 +1,6 @@
 //! Cross-platform `axiom_core` FFI library (`Windows` `.dll`, `Android` `.so`, `Linux` `.so`).
 
+pub mod health;
 pub mod srs;
 pub mod subscription;
 pub mod telemetry;
@@ -150,4 +151,63 @@ pub unsafe extern "C" fn axiom_normalize_root_domain(
         ))
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axiom_health_record_sample(
+    network_key: *const c_char,
+    node_id: *const c_char,
+    delay_ms: i32,
+    now_sec: i64,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        health::record_sample(cstr_arg(network_key), cstr_arg(node_id), delay_ms, now_sec);
+    }));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axiom_health_record_batch_json(
+    network_key: *const c_char,
+    samples_json: *const c_char,
+    now_sec: i64,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        health::record_batch_json(cstr_arg(network_key), cstr_arg(samples_json), now_sec);
+    }));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axiom_health_score_nodes_json(
+    network_key: *const c_char,
+    node_ids_json: *const c_char,
+    now_sec: i64,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let json = health::score_nodes_json(
+            cstr_arg(network_key),
+            cstr_arg(node_ids_json),
+            now_sec,
+        );
+        into_raw_cstring(json)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn axiom_health_export_json() -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| into_raw_cstring(health::export_json())))
+        .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn axiom_health_import_json(raw_json: *const c_char) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(health::import_json(cstr_arg(raw_json)))
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn axiom_health_clear() {
+    let _ = catch_unwind(AssertUnwindSafe(health::clear));
 }

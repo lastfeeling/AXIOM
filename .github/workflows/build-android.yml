@@ -6,7 +6,7 @@ on:
     inputs:
       sing_box_version:
         description: 'sing-box tag to embed'
-        default: 'v1.14.6'
+        default: 'v1.14.13'
       tsubasa_ref:
         description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
         default: 'ca860c40641ed982b80ced9fae0519086a6876cb'
@@ -34,12 +34,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: android/app/libs/libbox.aar
-          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.6' }}-tsubasa-${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}-v1
+          key: libbox-android-${{ github.event.inputs.sing_box_version || 'v1.14.13' }}-tsubasa-${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}-v1
 
       - name: Clone sing-box & tsubasa and apply AXIOM native Tsubasa overlay
         if: steps.cache-libbox.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.6' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git clone --depth 1 --branch "${{ github.event.inputs.sing_box_version || 'v1.14.13' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
           git init tsubasa-tmp
           cd tsubasa-tmp
           git remote add origin https://github.com/AFK-in-RL/tsubasa.git

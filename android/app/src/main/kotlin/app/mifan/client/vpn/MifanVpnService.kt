@@ -56,7 +56,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Strongly-typed foreground Android VpnService implementing official sing-box v1.14.6
+ * Strongly-typed foreground Android VpnService implementing official sing-box v1.14.13
  * `PlatformInterface` + `CommandServerHandler` + SFA `CommandClient(CommandStatus)` +
  * FlClash `SCREEN_OFF / USER_PRESENT` zero-wakeup & `distinctUntilChanged` notification design.
  */
@@ -141,9 +141,13 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private val tunPfdRef = AtomicReference<ParcelFileDescriptor?>(null)
     private val commandServerRef = AtomicReference<CommandServer?>(null)
     private val statusClientRef = AtomicReference<CommandClient?>(null)
+    private val powerMemoryGuardRef = AtomicReference<AxiomPowerMemoryGuard?>(null)
     private val statusEpoch = AtomicInteger(0)
 
     private val uidPackagesCache = ConcurrentHashMap<Int, List<String>>()
+
+    @Volatile
+    private var isDozeSuspended: Boolean = false
 
     @Volatile
     private var activeNodeName: String = "AXIOM"
@@ -388,12 +392,23 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         return START_NOT_STICKY
     }
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            uidPackagesCache.clear()
+            val maxLogs = if (level >= TRIM_MEMORY_COMPLETE) 16 else 48
+            trimRecentFailureLogs(maxLogs)
+        }
+    }
+
     override fun onRevoke() {
         runOnWorker { stopTunnel(notify = true) }
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        uninstallPowerMemoryGuard()
         unregisterScreenReceiver()
         disconnectStatusClient()
         if (currentState != "disconnected") {
@@ -482,6 +497,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 content = lastSpeedSummary
             )
             registerScreenReceiver()
+            installPowerMemoryGuard()
             connectStatusClientIfInteractive()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start libbox service", t)
@@ -530,8 +546,56 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         runCatching { unregisterReceiver(screenStateReceiver) }
     }
 
+    private fun trimRecentFailureLogs(maxEntries: Int) {
+        val cap = maxEntries.coerceAtLeast(0)
+        synchronized(recentFailureLogs) {
+            while (recentFailureLogs.size > cap) {
+                recentFailureLogs.removeFirst()
+            }
+        }
+    }
+
+    private fun installPowerMemoryGuard() {
+        isDozeSuspended = false
+        val existing = powerMemoryGuardRef.get()
+        if (existing != null) {
+            existing.install()
+            return
+        }
+        val guard = AxiomPowerMemoryGuard(
+            context = applicationContext,
+            onEnterDozeSuspend = {
+                isDozeSuspended = true
+                disconnectStatusClient()
+                trimRecentFailureLogs(32)
+                uidPackagesCache.clear()
+                runCatching { Runtime.getRuntime().gc() }
+            },
+            onExitDozeResume = {
+                isDozeSuspended = false
+                AxiomNetworkMonitor.refreshPhysicalNetwork(applicationContext)
+                connectStatusClientIfInteractive()
+            },
+            onMemoryTrimRequested = { aggressive ->
+                uidPackagesCache.clear()
+                trimRecentFailureLogs(if (aggressive) 16 else 48)
+                runCatching { Runtime.getRuntime().gc() }
+            }
+        )
+        if (powerMemoryGuardRef.compareAndSet(null, guard)) {
+            guard.install()
+        } else {
+            powerMemoryGuardRef.get()?.install()
+        }
+    }
+
+    private fun uninstallPowerMemoryGuard() {
+        isDozeSuspended = false
+        powerMemoryGuardRef.getAndSet(null)?.uninstall()
+    }
+
     private fun connectStatusClientIfInteractive() {
-        if (currentState != "connected" || !isScreenInteractive()) {
+        if (currentState != "connected" || isDozeSuspended || !isScreenInteractive()) {
             return
         }
         val epoch = statusEpoch.incrementAndGet()
@@ -541,7 +605,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 if (prev != null) {
                     runCatching { prev.disconnect() }
                 }
-                if (statusEpoch.get() != epoch || currentState != "connected" || !isScreenInteractive()) {
+                if (statusEpoch.get() != epoch || currentState != "connected" || isDozeSuspended || !isScreenInteractive()) {
                     return@execute
                 }
                 try {
@@ -553,7 +617,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     }
                     val client = CommandClient(StatusClientHandler(epoch), opts)
                     client.connect()
-                    if (statusEpoch.get() == epoch && currentState == "connected" && isScreenInteractive()) {
+                    if (statusEpoch.get() == epoch && currentState == "connected" && !isDozeSuspended && isScreenInteractive()) {
                         statusClientRef.set(client)
                     } else {
                         runCatching { client.disconnect() }
@@ -637,7 +701,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         override fun writeStatus(message: StatusMessage?) {
             if (message == null || statusEpoch.get() != epoch) return
-            if (currentState != "connected" || !isScreenInteractive()) return
+            if (currentState != "connected" || isDozeSuspended || !isScreenInteractive()) return
             lastUplinkBytes = message.uplink
             lastDownlinkBytes = message.downlink
             lastTotalDownBytes = message.downlinkTotal
@@ -842,6 +906,8 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun underNetworkExtension(): Boolean = false
 
+    override fun underAppStore(): Boolean = false
+
     override fun includeAllNetworks(): Boolean = false
 
     override fun clearDNSCache() {}
@@ -941,6 +1007,7 @@ class MifanVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     // ==================== Core Teardown & Deduplicated Notifications ====================
 
     private fun stopCoreObjectsOnly() {
+        uninstallPowerMemoryGuard()
         val srv = commandServerRef.getAndSet(null)
         if (srv != null) {
             runCatching { srv.closeService() }

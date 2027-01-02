@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import '../../models/proxy_node.dart';
+import '../ffi/axiom_core_ffi.dart';
 import '../l10n/app_i18n.dart';
 
 /// Result of a single smart-failover patrol tick.
@@ -41,7 +44,11 @@ class SmartFailoverTracker {
     this.toleranceMs = 50,
     this.candidateBatchSize = 8,
     this.urlVerifyTopK = 3,
-  }) : _clock = clock ?? DateTime.now;
+    String currentNetworkKey = 'default',
+    this.enableHealthScoring = true,
+    this.minHealthyAvailability = 0.65,
+  })  : _clock = clock ?? DateTime.now,
+        _currentNetworkKey = _normalizeNetworkKey(currentNetworkKey);
 
   static const Duration patrolInterval = Duration(seconds: 20);
   static const List<Duration> ejectionSchedule = <Duration>[
@@ -56,6 +63,21 @@ class SmartFailoverTracker {
   final int toleranceMs;
   final int candidateBatchSize;
   final int urlVerifyTopK;
+  final bool enableHealthScoring;
+  final double minHealthyAvailability;
+
+  String _currentNetworkKey;
+  String get currentNetworkKey => _currentNetworkKey;
+  set currentNetworkKey(String value) {
+    _currentNetworkKey = _normalizeNetworkKey(value);
+  }
+
+  static String _normalizeNetworkKey(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? 'default' : trimmed;
+  }
+
+  int get _nowSec => _clock().millisecondsSinceEpoch ~/ 1000;
 
   DateTime? _lastSwitchAt;
   DateTime? _lastHealthyReprobeAt;
@@ -128,17 +150,45 @@ class SmartFailoverTracker {
 
   /// Selects up to [candidateBatchSize] peer nodes, skipping the current node
   /// and active ejected nodes (falling back to all peers if every peer is ejected).
+  ///
+  /// When [enableHealthScoring] is true, ranks tested candidates by network-scoped
+  /// `effectiveMs` from `AxiomCoreFfi` (falling back to single-shot `latencyMs`
+  /// for untested peers), and when [avoidPoorAvailability] is true, skips nodes
+  /// whose historical availability on [currentNetworkKey] is `< 0.65`.
   List<ProxyNode> selectCandidates({
     required List<ProxyNode> groupNodes,
     required String currentNodeId,
+    bool avoidPoorAvailability = false,
   }) {
     final peers = groupNodes.where((n) => n.id != currentNodeId).toList();
     if (peers.isEmpty) return const [];
 
     final nonEjected = peers.where((n) => !isEjected(n.id)).toList();
-    final pool = nonEjected.isNotEmpty ? nonEjected : peers;
+    var pool = nonEjected.isNotEmpty ? nonEjected : peers;
+
+    Map<String, NodeHealthMetric> healthByNode =
+        const <String, NodeHealthMetric>{};
+    if (enableHealthScoring) {
+      healthByNode = AxiomCoreFfi.instance.scoreNodesHealthMap(
+        _currentNetworkKey,
+        pool.map((n) => n.id),
+        nowSec: _nowSec,
+      );
+      if (avoidPoorAvailability) {
+        pool = pool.where((n) {
+          final m = healthByNode[n.id];
+          if (m == null || m.isUntested) return true;
+          return m.availability >= minHealthyAvailability;
+        }).toList();
+        if (pool.isEmpty) return const [];
+      }
+    }
 
     int score(ProxyNode n) {
+      final metric = healthByNode[n.id];
+      if (metric != null && !metric.isUntested && metric.effectiveMs > 0) {
+        return metric.effectiveMs;
+      }
       final real = n.latencyMs;
       if (real != null && real > 0) return real;
       final tcp = n.tcpPingMs;
@@ -165,6 +215,15 @@ class SmartFailoverTracker {
     }
 
     final currentMs = await urlTestNode(currentNode);
+    if (enableHealthScoring) {
+      AxiomCoreFfi.instance.recordNodeHealthSample(
+        _currentNetworkKey,
+        currentNode.id,
+        currentMs,
+        nowSec: _nowSec,
+      );
+    }
+
     if (currentMs > 0) {
       recordSuccess(currentNode.id);
       if (!shouldRunHealthyReprobe()) {
@@ -179,20 +238,38 @@ class SmartFailoverTracker {
         groupNodes: groupNodes,
         urlTestNode: urlTestNode,
         tcpPingNode: tcpPingNode,
+        avoidPoorAvailability: true,
       );
-      if (best != null &&
-          shouldSwitchForBetterLatency(
-            currentMs: currentMs,
-            candidateMs: best.latencyMs,
-          )) {
-        markSwitched();
-        return SmartSwitchDecision(
-          switched: true,
-          reason: tr('Found lower-latency node'),
-          targetNode: best.node,
-          targetLatencyMs: best.latencyMs,
-          currentLatencyMs: currentMs,
-        );
+      if (best != null) {
+        var currentEvalMs = currentMs;
+        var candidateEvalMs = best.latencyMs;
+        if (enableHealthScoring) {
+          final currentMetrics = AxiomCoreFfi.instance.scoreNodesHealth(
+            _currentNetworkKey,
+            <String>[currentNode.id],
+            nowSec: _nowSec,
+          );
+          if (currentMetrics.isNotEmpty &&
+              !currentMetrics.first.isUntested &&
+              currentMetrics.first.samples >= 2) {
+            currentEvalMs =
+                math.max(currentMs, currentMetrics.first.effectiveMs);
+          }
+          candidateEvalMs = best.effectiveMs;
+        }
+        if (shouldSwitchForBetterLatency(
+          currentMs: currentEvalMs,
+          candidateMs: candidateEvalMs,
+        )) {
+          markSwitched();
+          return SmartSwitchDecision(
+            switched: true,
+            reason: tr('Found lower-latency node'),
+            targetNode: best.node,
+            targetLatencyMs: best.latencyMs,
+            currentLatencyMs: currentMs,
+          );
+        }
       }
       return SmartSwitchDecision.noop(
         tr('Keeping current optimal node'),
@@ -207,6 +284,7 @@ class SmartFailoverTracker {
       groupNodes: groupNodes,
       urlTestNode: urlTestNode,
       tcpPingNode: tcpPingNode,
+      avoidPoorAvailability: false,
     );
     if (best == null) {
       return SmartSwitchDecision.noop(
@@ -224,15 +302,18 @@ class SmartFailoverTracker {
     );
   }
 
-  Future<({ProxyNode node, int latencyMs})?> _findBestCandidate({
+  Future<({ProxyNode node, int latencyMs, int effectiveMs})?>
+      _findBestCandidate({
     required String currentNodeId,
     required List<ProxyNode> groupNodes,
     required Future<int> Function(ProxyNode node) urlTestNode,
     required Future<int> Function(ProxyNode node) tcpPingNode,
+    required bool avoidPoorAvailability,
   }) async {
     final candidates = selectCandidates(
       groupNodes: groupNodes,
       currentNodeId: currentNodeId,
+      avoidPoorAvailability: avoidPoorAvailability,
     );
     if (candidates.isEmpty) return null;
 
@@ -260,8 +341,15 @@ class SmartFailoverTracker {
       }),
     );
 
-    final healthy = verified.where((e) => e.latencyMs > 0).toList()
-      ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+    if (enableHealthScoring && verified.isNotEmpty) {
+      AxiomCoreFfi.instance.recordNodeHealthBatch(
+        _currentNetworkKey,
+        <String, int>{
+          for (final item in verified) item.node.id: item.latencyMs,
+        },
+        nowSec: _nowSec,
+      );
+    }
 
     for (final item in verified) {
       if (item.latencyMs <= 0) {
@@ -271,7 +359,44 @@ class SmartFailoverTracker {
       }
     }
 
+    var healthy = verified.where((e) => e.latencyMs > 0).toList();
     if (healthy.isEmpty) return null;
-    return healthy.first;
+
+    if (enableHealthScoring) {
+      final postHealth = AxiomCoreFfi.instance.scoreNodesHealthMap(
+        _currentNetworkKey,
+        healthy.map((e) => e.node.id),
+        nowSec: _nowSec,
+      );
+      if (avoidPoorAvailability) {
+        healthy = healthy.where((e) {
+          final m = postHealth[e.node.id];
+          if (m == null || m.isUntested) return true;
+          return m.availability >= minHealthyAvailability;
+        }).toList();
+        if (healthy.isEmpty) return null;
+      }
+      healthy.sort((a, b) {
+        final effA = postHealth[a.node.id]?.effectiveMs ?? a.latencyMs;
+        final effB = postHealth[b.node.id]?.effectiveMs ?? b.latencyMs;
+        final cmp = effA.compareTo(effB);
+        return cmp != 0 ? cmp : a.latencyMs.compareTo(b.latencyMs);
+      });
+      final chosen = healthy.first;
+      final eff = postHealth[chosen.node.id]?.effectiveMs ?? chosen.latencyMs;
+      return (
+        node: chosen.node,
+        latencyMs: chosen.latencyMs,
+        effectiveMs: eff > 0 ? eff : chosen.latencyMs,
+      );
+    }
+
+    healthy.sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+    final chosen = healthy.first;
+    return (
+      node: chosen.node,
+      latencyMs: chosen.latencyMs,
+      effectiveMs: chosen.latencyMs,
+    );
   }
 }

@@ -12,6 +12,7 @@ import '../../core/l10n/app_i18n.dart';
 import '../../core/parser/node_display_cleaner.dart';
 import '../../core/storage/traffic_stats_tracker.dart';
 import '../../core/utils/formatters.dart';
+import '../../models/proxy_node.dart';
 import '../../models/routing_config.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
@@ -415,6 +416,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           child: showingFailed
               ? _buildFailedConnectionsList(
                   context: context,
+                  ui: ui,
                   items: filteredFailed,
                   notifier: notifier,
                   liquidGlass: liquidGlass,
@@ -467,13 +469,8 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
                               borderRadius: 20,
                               onTap: () => _showConnectionRuleSheet(
                                 context,
-                                host: conn.host,
-                                destinationIp: conn.destinationIp,
-                                processOrApp: conn.processOrApp,
-                                routeLabel: conn.chains.isNotEmpty
-                                    ? conn.chains.reversed.join(' → ')
-                                    : conn.rule,
-                                activeConnectionId: conn.id,
+                                activeConn: conn,
+                                ui: ui,
                                 notifier: notifier,
                               ),
                               child: ListTile(
@@ -551,6 +548,7 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
 
   Widget _buildFailedConnectionsList({
     required BuildContext context,
+    required AppUiState ui,
     required List<FailedConnectionRecord> items,
     required AppStateNotifier notifier,
     required bool liquidGlass,
@@ -592,13 +590,8 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
           borderRadius: 20,
           onTap: () => _showConnectionRuleSheet(
             context,
-            host: item.host,
-            destinationIp: item.destinationIp,
-            processOrApp: '',
-            routeLabel: item.outbound.isNotEmpty
-                ? '${item.outbound} · ${item.reasonCode.shortLabel}'
-                : item.reasonCode.shortLabel,
-            activeConnectionId: null,
+            failedConn: item,
+            ui: ui,
             notifier: notifier,
           ),
           child: Padding(
@@ -992,190 +985,19 @@ class _ConnectionsLogsScreenState extends ConsumerState<ConnectionsLogsScreen>
     );
   }
 
-  static String _extractRootDomain(String host) {
-    return TrafficStatsTracker.normalizeRootDomain(host, '');
-  }
-
-  static String _extractProcessBasename(String rawProcess) {
-    return ProcessIconCache.displayBasename(rawProcess);
-  }
-
   Future<void> _showConnectionRuleSheet(
     BuildContext context, {
-    required String host,
-    required String destinationIp,
-    required String processOrApp,
-    required String routeLabel,
-    required String? activeConnectionId,
+    ActiveConnection? activeConn,
+    FailedConnectionRecord? failedConn,
+    required AppUiState ui,
     required AppStateNotifier notifier,
-  }) async {
-    final candidates = <({String label, RuleMatchType type, String value})>[];
-    final cleanHost = host.trim().toLowerCase();
-    if (cleanHost.isNotEmpty) {
-      final root = _extractRootDomain(cleanHost);
-      candidates.add((
-        label: tr('Domain Suffix'),
-        type: RuleMatchType.domainSuffix,
-        value: root,
-      ));
-      if (root != cleanHost) {
-        candidates.add((
-          label: tr('Full Domain'),
-          type: RuleMatchType.domainFull,
-          value: cleanHost,
-        ));
-      }
-    } else if (destinationIp.trim().isNotEmpty) {
-      final ip = destinationIp.trim();
-      final cidr = ip.contains(':') ? '$ip/128' : '$ip/32';
-      candidates.add((
-        label: tr('Destination IP'),
-        type: RuleMatchType.ipCidr,
-        value: cidr,
-      ));
-    }
-
-    final procRaw = processOrApp.trim();
-    if (procRaw.isNotEmpty) {
-      final base = _extractProcessBasename(procRaw);
-      if (base.isNotEmpty) {
-        final isAndroidPkg = Platform.isAndroid ||
-            (base.contains('.') && !base.toLowerCase().endsWith('.exe'));
-        candidates.add((
-          label: isAndroidPkg ? tr('Package Name') : tr('Process Name'),
-          type: isAndroidPkg
-              ? RuleMatchType.packageName
-              : RuleMatchType.processName,
-          value: base,
-        ));
-      }
-    }
-
-    if (candidates.isEmpty) return;
-
-    int selectedIdx = 0;
-    await showAdaptiveModal<void>(
-      context: context,
-      desktopMaxWidth: 420,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final scheme = Theme.of(ctx).colorScheme;
-          final current = candidates[selectedIdx];
-
-          Future<void> applyAction(RuleActionType action) async {
-            await notifier.upsertQuickCustomRule(
-              matchType: current.type,
-              value: current.value,
-              action: action,
-            );
-            if (activeConnectionId != null) {
-              await notifier.closeConnection(activeConnectionId);
-            }
-            if (ctx.mounted) Navigator.pop(ctx);
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    trArgs('Rule added: {value} → {action}', {
-                      'value': current.value,
-                      'action': action.displayName,
-                    }),
-                  ),
-                ),
-              );
-            }
-          }
-
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6, bottom: 4),
-                    child: Text(
-                      current.value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  if (routeLabel.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6, bottom: 10),
-                      child: Text(
-                        routeLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  if (candidates.length > 1) ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<int>(
-                        showSelectedIcon: false,
-                        segments: [
-                          for (int i = 0; i < candidates.length; i++)
-                            ButtonSegment(
-                              value: i,
-                              label: Text(candidates[i].label),
-                            ),
-                        ],
-                        selected: {selectedIdx},
-                        onSelectionChanged: (s) =>
-                            setLocal(() => selectedIdx = s.first),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  SettingsSection(
-                    children: [
-                      SettingsNavRow(
-                        icon: Icons.public_rounded,
-                        title: tr('Route via Proxy'),
-                        showChevron: false,
-                        onTap: () => applyAction(RuleActionType.proxy),
-                      ),
-                      SettingsNavRow(
-                        icon: Icons.bolt_rounded,
-                        title: tr('Route Direct'),
-                        showChevron: false,
-                        onTap: () => applyAction(RuleActionType.direct),
-                      ),
-                      SettingsNavRow(
-                        icon: Icons.block_rounded,
-                        title: tr('Block Traffic'),
-                        destructive: true,
-                        showChevron: false,
-                        onTap: () => applyAction(RuleActionType.reject),
-                      ),
-                      if (activeConnectionId != null)
-                        SettingsNavRow(
-                          icon: Icons.cancel_outlined,
-                          title: tr('Close Connection'),
-                          showChevron: false,
-                          onTap: () {
-                            notifier.closeConnection(activeConnectionId);
-                            Navigator.pop(ctx);
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+  }) {
+    return showConnectionDetailModal(
+      context,
+      activeConn: activeConn,
+      failedConn: failedConn,
+      ui: ui,
+      notifier: notifier,
     );
   }
 
@@ -1707,5 +1529,784 @@ class _UsageRankRow extends StatelessWidget {
           ),
         );
     }
+  }
+}
+
+Future<void> showConnectionDetailModal(
+  BuildContext context, {
+  ActiveConnection? activeConn,
+  FailedConnectionRecord? failedConn,
+  required AppUiState ui,
+  required AppStateNotifier notifier,
+}) {
+  if (activeConn == null && failedConn == null) {
+    return Future<void>.value();
+  }
+  return showAdaptiveModal<void>(
+    context: context,
+    desktopMaxWidth: 460,
+    desktopMaxHeightFactor: 0.90,
+    builder: (_) => ConnectionDetailSheet(
+      activeConn: activeConn,
+      failedConn: failedConn,
+      ui: ui,
+      notifier: notifier,
+      messengerContext: context,
+    ),
+  );
+}
+
+class ConnectionDetailSheet extends StatefulWidget {
+  const ConnectionDetailSheet({
+    super.key,
+    this.activeConn,
+    this.failedConn,
+    required this.ui,
+    required this.notifier,
+    this.messengerContext,
+  }) : assert(activeConn != null || failedConn != null);
+
+  final ActiveConnection? activeConn;
+  final FailedConnectionRecord? failedConn;
+  final AppUiState ui;
+  final AppStateNotifier notifier;
+  final BuildContext? messengerContext;
+
+  @override
+  State<ConnectionDetailSheet> createState() => _ConnectionDetailSheetState();
+}
+
+class _ConnectionDetailSheetState extends State<ConnectionDetailSheet> {
+  int _selectedIdx = 0;
+
+  static String _formatElapsedDuration(Duration raw) {
+    final d = raw.isNegative ? Duration.zero : raw;
+    if (d.inSeconds < 60) {
+      return '${d.inSeconds}s';
+    }
+    if (d.inMinutes < 60) {
+      final secs = (d.inSeconds % 60).toString().padLeft(2, '0');
+      return '${d.inMinutes}m ${secs}s';
+    }
+    final mins = (d.inMinutes % 60).toString().padLeft(2, '0');
+    return '${d.inHours}h ${mins}m';
+  }
+
+  List<({String label, RuleMatchType type, String value})> _buildCandidates({
+    required String host,
+    required String destinationIp,
+    required String processOrApp,
+  }) {
+    final candidates = <({String label, RuleMatchType type, String value})>[];
+    final cleanHost = host.trim().toLowerCase();
+    final hostIsIp =
+        cleanHost.isNotEmpty && InternetAddress.tryParse(cleanHost) != null;
+
+    if (cleanHost.isNotEmpty && !hostIsIp) {
+      final root = TrafficStatsTracker.normalizeRootDomain(cleanHost, '');
+      candidates.add((
+        label: tr('Domain Suffix'),
+        type: RuleMatchType.domainSuffix,
+        value: root,
+      ));
+      candidates.add((
+        label: tr('Full Domain'),
+        type: RuleMatchType.domainFull,
+        value: cleanHost,
+      ));
+    }
+
+    final rawIp = destinationIp.trim().isNotEmpty
+        ? destinationIp.trim()
+        : (hostIsIp ? cleanHost : '');
+    if (rawIp.isNotEmpty) {
+      final cidr = rawIp.contains(':') ? '$rawIp/128' : '$rawIp/32';
+      candidates.add((
+        label: tr('Destination IP'),
+        type: RuleMatchType.ipCidr,
+        value: cidr,
+      ));
+    }
+
+    final procRaw = processOrApp.trim();
+    if (procRaw.isNotEmpty) {
+      final base = ProcessIconCache.displayBasename(procRaw);
+      if (base.isNotEmpty) {
+        final isAndroidPkg = Platform.isAndroid ||
+            (base.contains('.') && !base.toLowerCase().endsWith('.exe'));
+        candidates.add((
+          label: isAndroidPkg ? tr('Package Name') : tr('Process Name'),
+          type: isAndroidPkg
+              ? RuleMatchType.packageName
+              : RuleMatchType.processName,
+          value: base,
+        ));
+      }
+    }
+    return candidates;
+  }
+
+  void _copyText(String value) {
+    Clipboard.setData(ClipboardData(text: value));
+    HapticFeedback.selectionClick();
+    final msgCtx = widget.messengerContext ?? context;
+    if (msgCtx.mounted) {
+      ScaffoldMessenger.of(msgCtx).showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 1200),
+          content: Text(tr('Copied')),
+        ),
+      );
+    }
+  }
+
+  Future<void> _applyRuleAction({
+    required ({String label, RuleMatchType type, String value}) candidate,
+    required RuleActionType action,
+    String? targetNodeId,
+    String? actionLabelOverride,
+  }) async {
+    await widget.notifier.upsertQuickCustomRule(
+      matchType: candidate.type,
+      value: candidate.value,
+      action: action,
+      targetNodeId: targetNodeId,
+    );
+    final activeId = widget.activeConn?.id;
+    if (activeId != null) {
+      await widget.notifier.closeConnection(activeId);
+    }
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+    final msgCtx = widget.messengerContext;
+    if (msgCtx != null && msgCtx.mounted) {
+      ScaffoldMessenger.of(msgCtx).showSnackBar(
+        SnackBar(
+          content: Text(
+            trArgs('Rule added: {value} → {action}', {
+              'value': candidate.value,
+              'action': actionLabelOverride ?? action.displayName,
+            }),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _pickTargetNodeAndApply(
+    ({String label, RuleMatchType type, String value}) candidate,
+  ) async {
+    final picked = await showAdaptiveModal<ProxyNode>(
+      context: context,
+      desktopMaxWidth: 440,
+      builder: (_) => _TargetNodePickerSheet(ui: widget.ui),
+    );
+    if (picked == null || !mounted) return;
+    final cleanName = NodeDisplayCleaner.clean(picked).fullCleanTitle;
+    await _applyRuleAction(
+      candidate: candidate,
+      action: RuleActionType.specificNode,
+      targetNodeId: picked.id,
+      actionLabelOverride: cleanName,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = widget.activeConn;
+    final failed = widget.failedConn;
+
+    final host = active?.host ?? failed?.host ?? '';
+    final destIp = active?.destinationIp ?? failed?.destinationIp ?? '';
+    final destPort = active?.destinationPort ?? failed?.destinationPort ?? '';
+    final processOrApp = active?.processOrApp ?? '';
+    final displayTarget =
+        active?.displayTarget ?? failed?.displayTarget ?? host;
+
+    final candidates = _buildCandidates(
+      host: host,
+      destinationIp: destIp,
+      processOrApp: processOrApp,
+    );
+    final safeIdx =
+        candidates.isEmpty ? 0 : _selectedIdx.clamp(0, candidates.length - 1);
+    final current = candidates.isEmpty ? null : candidates[safeIdx];
+
+    final String statusLabel;
+    final Color statusColor;
+    if (active != null) {
+      statusLabel = active.network;
+      statusColor =
+          active.network == 'UDP' ? scheme.tertiary : scheme.primary;
+    } else {
+      statusLabel = failed!.reasonCode.shortLabel;
+      statusColor = failed.reasonCode == FailedReasonCode.rejected
+          ? const Color(0xFFF59E0B)
+          : scheme.error;
+    }
+
+    final Widget headerLeading =
+        Platform.isWindows && processOrApp.trim().isNotEmpty
+            ? ProcessAppIcon(
+                processOrApp: processOrApp,
+                fallbackHost: host,
+                size: 28,
+              )
+            : ServiceBrandIcon.fromRule(
+                type: 'DOMAIN-SUFFIX',
+                payload: host.isNotEmpty ? host : destIp,
+                target: '',
+                size: 28,
+              );
+
+    final detailRows = <Widget>[];
+
+    Widget kvRow(String label, Widget valueWidget) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: valueWidget),
+          ],
+        ),
+      );
+    }
+
+    Widget singleValueText(String text, {bool tabular = false}) {
+      return Text(
+        text,
+        textAlign: TextAlign.right,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures:
+              tabular ? const [FontFeature.tabularFigures()] : null,
+        ),
+      );
+    }
+
+    if (host.isNotEmpty && destIp.isNotEmpty) {
+      final formattedIpPort = destPort.isNotEmpty
+          ? (destIp.contains(':') ? '[$destIp]:$destPort' : '$destIp:$destPort')
+          : destIp;
+      detailRows.add(
+        kvRow(
+          tr('Destination IP'),
+          singleValueText(formattedIpPort, tabular: true),
+        ),
+      );
+    }
+
+    if (processOrApp.trim().isNotEmpty) {
+      detailRows.add(
+        kvRow(
+          tr('App / Process'),
+          ValueListenableBuilder<int>(
+            valueListenable: ProcessIconCache.labelRevisionListenable,
+            builder: (context, _, _) => singleValueText(
+              ProcessIconCache.displayName(processOrApp),
+            ),
+          ),
+        ),
+      );
+    }
+
+    detailRows.add(
+      kvRow(
+        tr('Matched Rule'),
+        singleValueText(active != null ? active.rule : tr('Failed Dial')),
+      ),
+    );
+
+    final outboundText = active != null
+        ? (active.chains.isNotEmpty
+            ? active.chains.reversed.join(' → ')
+            : active.rule)
+        : (failed!.outbound.isNotEmpty ? failed.outbound : '--');
+    detailRows.add(
+      kvRow(
+        tr('Outbound'),
+        singleValueText(outboundText),
+      ),
+    );
+
+    if (active != null) {
+      final elapsed = DateTime.now().difference(active.startTime);
+      detailRows.add(
+        kvRow(
+          tr('Duration'),
+          singleValueText(_formatElapsedDuration(elapsed), tabular: true),
+        ),
+      );
+      detailRows.add(
+        kvRow(
+          tr('Traffic'),
+          singleValueText(
+            '↑ ${formatBytes(active.uploadBytes)} · ↓ ${formatBytes(active.downloadBytes)}',
+            tabular: true,
+          ),
+        ),
+      );
+    } else if (failed != null) {
+      final ts = '${failed.timestamp.hour.toString().padLeft(2, '0')}:'
+          '${failed.timestamp.minute.toString().padLeft(2, '0')}:'
+          '${failed.timestamp.second.toString().padLeft(2, '0')}';
+      final timeVal =
+          failed.repeatCount > 1 ? '$ts ×${failed.repeatCount}' : ts;
+      detailRows.add(
+        kvRow(
+          tr('Time'),
+          singleValueText(timeVal, tabular: true),
+        ),
+      );
+      if (failed.rawDetail.trim().isNotEmpty) {
+        detailRows.add(
+          kvRow(
+            tr('Reason'),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: SelectableText(
+                    failed.rawDetail,
+                    maxLines: 3,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => _copyText(failed.rawDetail),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.copy_rounded,
+                      size: 14,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Top Section: Connection Telemetry Card
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              decoration: BoxDecoration(
+                color: MifanSurfaceLevel.block.colorOf(scheme),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      headerLeading,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          displayTarget,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        padding: EdgeInsets.zero,
+                        tooltip: tr('Copy'),
+                        icon: Icon(
+                          Icons.copy_rounded,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        onPressed: () => _copyText(displayTarget),
+                      ),
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (int i = 0; i < detailRows.length; i++) ...[
+                    Divider(
+                      height: 0.6,
+                      thickness: 0.6,
+                      color: scheme.onSurface.withValues(alpha: 0.08),
+                    ),
+                    detailRows[i],
+                  ],
+                ],
+              ),
+            ),
+
+            // Bottom Section: One-Click Custom Rule
+            if (current != null) ...[
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 14, right: 8, bottom: 6),
+                child: Row(
+                  children: [
+                    Text(
+                      tr('Quick Rule'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        current.value,
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (candidates.length > 1) ...[
+                SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  style: ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                    ),
+                    textStyle: WidgetStatePropertyAll(
+                      Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                  segments: [
+                    for (int i = 0; i < candidates.length; i++)
+                      ButtonSegment<int>(
+                        value: i,
+                        label: Text(
+                          candidates[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  selected: {safeIdx},
+                  onSelectionChanged: (s) =>
+                      setState(() => _selectedIdx = s.first),
+                ),
+                const SizedBox(height: 10),
+              ],
+              SettingsSection(
+                children: [
+                  SettingsNavRow(
+                    icon: Icons.public_rounded,
+                    title: tr('Route via Proxy'),
+                    showChevron: false,
+                    onTap: () => _applyRuleAction(
+                      candidate: current,
+                      action: RuleActionType.proxy,
+                    ),
+                  ),
+                  SettingsNavRow(
+                    icon: Icons.bolt_rounded,
+                    title: tr('Route Direct'),
+                    showChevron: false,
+                    onTap: () => _applyRuleAction(
+                      candidate: current,
+                      action: RuleActionType.direct,
+                    ),
+                  ),
+                  SettingsNavRow(
+                    icon: Icons.alt_route_rounded,
+                    title: tr('Target Node'),
+                    showChevron: true,
+                    onTap: () => _pickTargetNodeAndApply(current),
+                  ),
+                  SettingsNavRow(
+                    icon: Icons.block_rounded,
+                    title: tr('Block Traffic'),
+                    destructive: true,
+                    showChevron: false,
+                    onTap: () => _applyRuleAction(
+                      candidate: current,
+                      action: RuleActionType.reject,
+                    ),
+                  ),
+                  if (active != null)
+                    SettingsNavRow(
+                      icon: Icons.cancel_outlined,
+                      title: tr('Close Connection'),
+                      showChevron: false,
+                      onTap: () {
+                        widget.notifier.closeConnection(active.id);
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                ],
+              ),
+            ] else if (active != null) ...[
+              const SizedBox(height: 14),
+              SettingsSection(
+                children: [
+                  SettingsNavRow(
+                    icon: Icons.cancel_outlined,
+                    title: tr('Close Connection'),
+                    showChevron: false,
+                    onTap: () {
+                      widget.notifier.closeConnection(active.id);
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TargetNodePickerSheet extends StatefulWidget {
+  const _TargetNodePickerSheet({required this.ui});
+
+  final AppUiState ui;
+
+  @override
+  State<_TargetNodePickerSheet> createState() => _TargetNodePickerSheetState();
+}
+
+class _TargetNodePickerSheetState extends State<_TargetNodePickerSheet> {
+  late bool _allNodes = widget.ui.activeGroupNodes.isEmpty;
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final activeGroup = widget.ui.activeGroup;
+    final activeGroupNodes = widget.ui.activeGroupNodes;
+    final allValidNodes = widget.ui.data.nodes
+        .where((n) => !n.hiddenByFilter && !NodeDisplayCleaner.isInfoNoticeNode(n))
+        .toList();
+    final effectiveAllNodes = allValidNodes.isNotEmpty
+        ? allValidNodes
+        : widget.ui.data.nodes;
+
+    final showGroupToggle = activeGroupNodes.isNotEmpty &&
+        effectiveAllNodes.length > activeGroupNodes.length;
+
+    final baseList = (_allNodes || activeGroupNodes.isEmpty)
+        ? effectiveAllNodes
+        : activeGroupNodes;
+
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? baseList
+        : baseList.where((n) {
+            final clean = NodeDisplayCleaner.clean(n);
+            return clean.fullCleanTitle.toLowerCase().contains(q) ||
+                n.server.toLowerCase().contains(q) ||
+                n.protocol.displayName.toLowerCase().contains(q);
+          }).toList();
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    tr('Target Node'),
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+            if (showGroupToggle) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  CompactFilterPill(
+                    label: activeGroup.name,
+                    selected: !_allNodes,
+                    onTap: () => setState(() => _allNodes = false),
+                  ),
+                  const SizedBox(width: 6),
+                  CompactFilterPill(
+                    label: tr('All Nodes'),
+                    selected: _allNodes,
+                    onTap: () => setState(() => _allNodes = true),
+                  ),
+                ],
+              ),
+            ],
+            if (baseList.length > 5) ...[
+              const SizedBox(height: 10),
+              CompactSearchField(
+                hintText: tr('Search nodes'),
+                value: _query,
+                onChanged: (v) => setState(() => _query = v),
+                onClear: () => setState(() => _query = ''),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Flexible(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.56,
+                ),
+                child: SingleChildScrollView(
+                  child: SettingsSection(
+                    children: filtered.isEmpty
+                        ? [
+                            SettingsNavRow(
+                              icon: Icons.dns_outlined,
+                              title: baseList.isEmpty
+                                  ? tr('No nodes yet')
+                                  : tr('No matching nodes'),
+                              showChevron: false,
+                              enabled: false,
+                            ),
+                          ]
+                        : [
+                            for (final node in filtered)
+                              _buildNodeOptionRow(context, scheme, node),
+                          ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNodeOptionRow(
+    BuildContext context,
+    ColorScheme scheme,
+    ProxyNode node,
+  ) {
+    final cleaned = NodeDisplayCleaner.clean(node);
+    final ping = (node.latencyMs != null && node.latencyMs! > 0)
+        ? node.latencyMs
+        : ((node.tcpPingMs != null && node.tcpPingMs! > 0)
+            ? node.tcpPingMs
+            : null);
+
+    return SettingsNavRow(
+      leading: cleaned.countryCode.isNotEmpty
+          ? CountryFlagIcon(
+              countryCode: cleaned.countryCode,
+              width: 20,
+              height: 14,
+            )
+          : Icon(
+              Icons.dns_outlined,
+              size: 19,
+              color: scheme.onSurfaceVariant,
+            ),
+      title: cleaned.fullCleanTitle,
+      showChevron: false,
+      trailingWidget: ping != null
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '$ping ms',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF10B981),
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            )
+          : Text(
+              node.protocol.displayName,
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+      onTap: () => Navigator.of(context).pop(node),
+    );
   }
 }

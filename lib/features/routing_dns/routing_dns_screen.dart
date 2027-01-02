@@ -160,6 +160,11 @@ class _RoutingDnsScreenState extends ConsumerState<RoutingDnsScreen> {
                   title: tr('NAT Check'),
                   onTap: () => showStunNatCheckModal(context),
                 ),
+                SettingsNavRow(
+                  icon: Icons.compare_arrows_rounded,
+                  title: tr('DNS Compare'),
+                  onTap: () => showDnsCompareModal(context),
+                ),
               ],
             ),
             const SizedBox(height: 18),

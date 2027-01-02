@@ -568,7 +568,7 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                           ? trArgs('Profile {index}', {'index': 1})
                           : urlNameCtrl.text.trim(),
                       url: newUrl,
-                      userAgent: 'clash.meta/v1.18.0',
+                      userAgent: kDefaultSubscriptionUserAgent,
                       prefix: '',
                     ),
                   ]
@@ -898,18 +898,20 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
   Future<void> _showAddSubscriptionDialog(BuildContext context) async {
     final nameCtrl = TextEditingController();
     final urlCtrl = TextEditingController();
-    String userAgent = 'clash.meta/v1.18.0';
+    final customUaCtrl = TextEditingController();
+    String userAgent = kDefaultSubscriptionUserAgent;
     ProfileMode mode = ProfileMode.nodeList;
     bool autoUpdate = false;
     int customHours = 24;
     bool onlyConnected = false;
     final hoursCtrl = TextEditingController(text: customHours.toString());
 
-    const uaOptions = [
-      ('clash.meta/v1.18.0', 'Clash Meta'),
-      ('sing-box 1.14.6', 'sing-box'),
-      ('v2rayN/7.0', 'v2rayN'),
-      ('v2rayNG/1.9.0', 'v2rayNG'),
+    final uaOptions = [
+      ('clash.meta/v1.19.36', 'Clash Meta'),
+      ('mihomo/1.19.36', 'Mihomo'),
+      ('sing-box 1.14.13', 'sing-box'),
+      ('v2rayN/7.20', 'v2rayN'),
+      ('__custom__', tr('Custom UA')),
     ];
 
     final ok = await showDialog<bool>(
@@ -959,6 +961,17 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                         if (v != null) setLocal(() => userAgent = v);
                       },
                     ),
+                    if (userAgent == '__custom__') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: customUaCtrl,
+                        decoration: InputDecoration(
+                          labelText: tr('Custom User-Agent'),
+                          hintText: 'mihomo/1.19.36',
+                          isDense: true,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
@@ -1052,12 +1065,17 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     );
 
     if (ok == true && urlCtrl.text.trim().isNotEmpty && context.mounted) {
+      final resolvedUserAgent = userAgent == '__custom__'
+          ? (customUaCtrl.text.trim().isEmpty
+              ? kDefaultSubscriptionUserAgent
+              : customUaCtrl.text.trim())
+          : userAgent;
       try {
         final count =
             await ref.read(appStateProvider.notifier).addAndFetchSubscription(
                   name: nameCtrl.text.trim(),
                   url: urlCtrl.text.trim(),
-                  userAgent: userAgent,
+                  userAgent: resolvedUserAgent,
                   profileMode: mode,
                   autoUpdateEnabled: autoUpdate,
                   customAutoUpdateHours: customHours,
@@ -1279,7 +1297,11 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
             group.copyWith(
               name: resolvedName,
               url: group.isRemote ? urlCtrl.text.trim() : null,
-              userAgent: group.isRemote ? uaCtrl.text.trim() : null,
+              userAgent: group.isRemote
+                  ? (uaCtrl.text.trim().isEmpty
+                      ? kDefaultSubscriptionUserAgent
+                      : uaCtrl.text.trim())
+                  : null,
               profileMode: mode,
               sortMode: sortMode,
               autoUpdateEnabled: group.isRemote ? autoUpdate : null,

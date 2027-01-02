@@ -123,7 +123,7 @@ AXIOM/
 ### 1. Fetch Runtime Assets (`sing-box` &amp; `.srs` Rule-Sets)
 
 ```powershell
-pwsh ./scripts/fetch_assets.ps1 -SingBoxVersion "1.14.6"
+pwsh ./scripts/fetch_assets.ps1 -SingBoxVersion "1.14.13"
 ```
 
 ### 2. Run Static Analysis &amp; Tests

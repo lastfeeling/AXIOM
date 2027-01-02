@@ -32,11 +32,33 @@ class FetchedSubscription {
     required this.parsed,
     this.trafficInfo,
     this.suggestedName,
+    this.effectiveUserAgent,
   });
 
   final ParsedImportResult parsed;
   final SubscriptionTrafficInfo? trafficInfo;
   final String? suggestedName;
+  final String? effectiveUserAgent;
+}
+
+class _FetchOnceResult {
+  const _FetchOnceResult({
+    required this.statusCode,
+    required this.userAgent,
+    this.bodyBytes,
+    this.errorMessage,
+    this.userInfoHeader,
+    this.suggestedName,
+  });
+
+  final int statusCode;
+  final String userAgent;
+  final Uint8List? bodyBytes;
+  final String? errorMessage;
+  final String? userInfoHeader;
+  final String? suggestedName;
+
+  bool get isSuccess => statusCode >= 200 && statusCode < 300;
 }
 
 /// Auto-detects and parses sing-box JSON, Clash YAML, plain share URIs, or Base64 subscriptions.
@@ -144,7 +166,7 @@ class SubscriptionParser {
   static Future<ParsedImportResult> resolveAndParseContent(
     String rawText, {
     String groupId = 'default',
-    String userAgent = 'clash.meta/v1.18.0',
+    String userAgent = kDefaultSubscriptionUserAgent,
     int? localProxyPort,
     bool requireProxy = false,
   }) async {
@@ -180,7 +202,7 @@ class SubscriptionParser {
   static Future<FetchedSubscription> fetchRemote({
     required String url,
     required String groupId,
-    String userAgent = 'clash.meta/v1.18.0',
+    String userAgent = kDefaultSubscriptionUserAgent,
     int? localProxyPort,
     bool requireProxy = false,
     Duration timeout = const Duration(seconds: 20),
@@ -191,42 +213,66 @@ class SubscriptionParser {
       );
     }
     final uri = Uri.parse(url.trim());
+    final primaryUa = userAgent.trim().isEmpty
+        ? kDefaultSubscriptionUserAgent
+        : userAgent.trim();
+    const fallbackUserAgents = <String>[
+      'mihomo/1.19.36',
+      kDefaultSubscriptionUserAgent,
+    ];
+
     final client = HttpClient()..connectionTimeout = timeout;
     if (localProxyPort != null && localProxyPort > 0) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:$localProxyPort';
     }
     try {
-      final req = await client.getUrl(uri).timeout(timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, '*/*');
-      final res = await req.close().timeout(timeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) {
+      final triedUas = <String>{primaryUa};
+      var attempt = await _fetchOnce(
+        client: client,
+        uri: uri,
+        userAgent: primaryUa,
+        timeout: timeout,
+      );
+      if (attempt.statusCode == 422 || attempt.statusCode == 403) {
+        for (final fallbackUa in fallbackUserAgents) {
+          if (!triedUas.add(fallbackUa)) continue;
+          attempt = await _fetchOnce(
+            client: client,
+            uri: uri,
+            userAgent: fallbackUa,
+            timeout: timeout,
+          );
+          if (attempt.isSuccess ||
+              (attempt.statusCode != 422 && attempt.statusCode != 403)) {
+            break;
+          }
+        }
+      }
+
+      if (!attempt.isSuccess) {
+        final baseErr = trArgs(
+          'Subscription fetch failed: HTTP {code} ({host})',
+          {'code': attempt.statusCode, 'host': uri.host},
+        );
+        final serverMsg = attempt.errorMessage;
         throw HttpException(
-          trArgs(
-            'Subscription fetch failed: HTTP {code} ({host})',
-            {'code': res.statusCode, 'host': uri.host},
-          ),
+          serverMsg != null && serverMsg.isNotEmpty
+              ? '$baseErr — $serverMsg'
+              : baseErr,
         );
       }
 
-      const int maxBytes = 25 * 1024 * 1024; // 25 MB safety cap
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(timeout)) {
-        if (builder.length + chunk.length > maxBytes) {
-          throw FormatException(tr('Subscription exceeds 25 MB safety limit'));
-        }
-        builder.add(chunk);
-      }
-      final rawBytes = builder.takeBytes();
+      final rawBytes = attempt.bodyBytes ?? Uint8List(0);
+      final trafficInfo =
+          SubscriptionTrafficInfo.parseHeader(attempt.userInfoHeader);
+      final suggestedName = attempt.suggestedName;
+      final effectiveUa = attempt.userAgent;
 
-      final userInfoHeader = res.headers.value('subscription-userinfo');
-      final trafficInfo = SubscriptionTrafficInfo.parseHeader(userInfoHeader);
-      final suggestedName = _extractSuggestedName(res.headers);
       var decodedText = utf8.decode(rawBytes, allowMalformed: true);
       if (ClashProviderResolver.hasExternalProviders(decodedText)) {
         decodedText = await ClashProviderResolver.resolveYamlProviders(
           decodedText,
-          userAgent: userAgent,
+          userAgent: effectiveUa,
           localProxyPort: localProxyPort,
           requireProxy: requireProxy,
         );
@@ -247,10 +293,83 @@ class SubscriptionParser {
         parsed: parsed,
         trafficInfo: trafficInfo,
         suggestedName: suggestedName,
+        effectiveUserAgent: effectiveUa,
       );
     } finally {
       client.close(force: true);
     }
+  }
+
+  static Future<_FetchOnceResult> _fetchOnce({
+    required HttpClient client,
+    required Uri uri,
+    required String userAgent,
+    required Duration timeout,
+  }) async {
+    final req = await client.getUrl(uri).timeout(timeout);
+    req.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    req.headers.set(HttpHeaders.acceptHeader, '*/*');
+    final res = await req.close().timeout(timeout);
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      const int maxErrorBytes = 16 * 1024;
+      final errBuilder = BytesBuilder(copy: false);
+      try {
+        await for (final chunk in res.timeout(timeout)) {
+          final remaining = maxErrorBytes - errBuilder.length;
+          if (remaining <= 0) break;
+          if (chunk.length <= remaining) {
+            errBuilder.add(chunk);
+          } else {
+            errBuilder.add(chunk.sublist(0, remaining));
+            break;
+          }
+        }
+      } catch (_) {
+        // Ignore stream errors while sampling error payload
+      }
+      return _FetchOnceResult(
+        statusCode: res.statusCode,
+        userAgent: userAgent,
+        errorMessage: _extractServerErrorMessage(errBuilder.takeBytes()),
+      );
+    }
+
+    const int maxBytes = 25 * 1024 * 1024; // 25 MB safety cap
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in res.timeout(timeout)) {
+      if (builder.length + chunk.length > maxBytes) {
+        throw FormatException(tr('Subscription exceeds 25 MB safety limit'));
+      }
+      builder.add(chunk);
+    }
+
+    return _FetchOnceResult(
+      statusCode: res.statusCode,
+      userAgent: userAgent,
+      bodyBytes: builder.takeBytes(),
+      userInfoHeader: res.headers.value('subscription-userinfo'),
+      suggestedName: _extractSuggestedName(res.headers),
+    );
+  }
+
+  static String? _extractServerErrorMessage(Uint8List rawBytes) {
+    if (rawBytes.isEmpty) return null;
+    final text = utf8.decode(rawBytes, allowMalformed: true).trim();
+    if (!text.startsWith('{')) return null;
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        final msg = decoded['message'];
+        if (msg is String) {
+          final cleaned = msg.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+          if (cleaned.isNotEmpty) return cleaned;
+        }
+      }
+    } catch (_) {
+      // Not valid JSON or truncated beyond 16 KB
+    }
+    return null;
   }
 
   static String? _extractSuggestedName(HttpHeaders headers) {

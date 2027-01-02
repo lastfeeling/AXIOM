@@ -1,5 +1,16 @@
 import '../core/l10n/app_i18n.dart';
 
+const String kDefaultSubscriptionUserAgent = 'clash.meta/v1.19.36';
+const String kLegacyClashMetaUserAgent = 'clash.meta/v1.18.0';
+
+String _resolveStoredUserAgent(Object? raw) {
+  final trimmed = raw?.toString().trim() ?? '';
+  if (trimmed.isEmpty || trimmed == kLegacyClashMetaUserAgent) {
+    return kDefaultSubscriptionUserAgent;
+  }
+  return trimmed;
+}
+
 enum ProfileMode {
   nodeList,
   fullProfile;
@@ -157,7 +168,7 @@ class SubscriptionSource {
     required this.id,
     required this.name,
     required this.url,
-    this.userAgent = 'clash.meta/v1.18.0',
+    this.userAgent = kDefaultSubscriptionUserAgent,
     this.prefix = '',
     this.enabled = true,
     this.lastUpdatedAt,
@@ -221,7 +232,7 @@ class SubscriptionSource {
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? 'Source',
       url: json['url']?.toString() ?? '',
-      userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
+      userAgent: _resolveStoredUserAgent(json['userAgent']),
       prefix: json['prefix']?.toString() ?? '',
       enabled: json['enabled'] != false,
       lastUpdatedAt: json['lastUpdatedAt'] != null
@@ -430,7 +441,7 @@ class SubscriptionGroup {
     required this.id,
     required this.name,
     this.url,
-    this.userAgent = 'clash.meta/v1.18.0',
+    this.userAgent = kDefaultSubscriptionUserAgent,
     this.profileMode = ProfileMode.nodeList,
     this.sortMode = NodeSortMode.defaultOrder,
     this.rawFormat = RawProfileFormat.none,
@@ -643,7 +654,7 @@ class SubscriptionGroup {
       id: json['id']?.toString() ?? 'default',
       name: json['name']?.toString() ?? 'Default Group',
       url: json['url']?.toString(),
-      userAgent: json['userAgent']?.toString() ?? 'clash.meta/v1.18.0',
+      userAgent: _resolveStoredUserAgent(json['userAgent']),
       profileMode: ProfileMode.fromString(json['profileMode']?.toString()),
       sortMode: NodeSortMode.fromString(json['sortMode']?.toString()),
       rawFormat: RawProfileFormat.fromString(json['rawFormat']?.toString()),

@@ -8,6 +8,7 @@ import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/adapter/singbox_adapter.dart';
 import '../../core/adapter/windows_desktop_bridge.dart';
+import '../../core/clash_api/smart_auto_stop.dart';
 import '../../core/constants/app_version.dart';
 import '../../core/l10n/app_i18n.dart';
 import '../../core/storage/ruleset_manager.dart';
@@ -17,7 +18,10 @@ import '../../models/app_settings.dart';
 import '../../models/telemetry.dart';
 import '../../ui/adaptive_modal.dart';
 import '../../ui/compact_search_field.dart';
+import 'mcp_settings_screen.dart';
+import 'network_diagnostics_screen.dart';
 import 'ruleset_inspector_screen.dart';
+import 'smart_auto_stop_screen.dart';
 
 // =============================================================================
 // FlClash-style Minimalist Grouped List Primitives
@@ -640,6 +644,41 @@ class NetworkSettingsScreen extends ConsumerWidget {
                 initial: settings.urlTestUrl,
                 onSave: (v) => notifier.updateSettings(
                   settings.copyWith(urlTestUrl: v),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
+          title: tr('Automation & Diagnostics'),
+          children: [
+            SettingsNavRow(
+              icon: Icons.wifi_protected_setup_rounded,
+              title: tr('Smart Auto-Stop'),
+              trailingValue: SmartAutoStopScreen.statusLabel(settings),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SmartAutoStopScreen(
+                    onQuickDetectNetwork: () async {
+                      final snap = await PhysicalNetworkProber.probe();
+                      return <String>[
+                        if (snap.suggestedGatewayRule != null)
+                          snap.suggestedGatewayRule!,
+                        if (snap.suggestedSubnetRule != null)
+                          snap.suggestedSubnetRule!,
+                      ];
+                    },
+                  ),
+                ),
+              ),
+            ),
+            SettingsNavRow(
+              icon: Icons.troubleshoot_rounded,
+              title: tr('Diagnostics'),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const NetworkDiagnosticsScreen(),
                 ),
               ),
             ),
@@ -1392,6 +1431,22 @@ class DesktopSettingsScreen extends ConsumerWidget {
                 onTap: () =>
                     _showHotkeyRecorderModal(context, settings, notifier),
               ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        SettingsSection(
+          title: tr('Automation & AI'),
+          children: [
+            SettingsNavRow(
+              icon: Icons.hub_outlined,
+              title: tr('Local MCP'),
+              trailingValue: McpSettingsScreen.statusLabel(settings),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const McpSettingsScreen(),
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 18),

@@ -1033,7 +1033,7 @@ class SingBoxConfigCompiler {
     );
   }
 
-  /// Verified uTLS fingerprints accepted by sing-box v1.14.6.
+  /// Verified uTLS fingerprints accepted by sing-box v1.14.13.
   /// Passing invalid strings such as `none` or a SHA-256 cert hash causes sing-box to reject the entire config.
   static const Set<String> _validUtlsFingerprints = <String>{
     'chrome',

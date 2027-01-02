@@ -346,7 +346,7 @@ proxies:
         isTrue,
       );
 
-      // Validate against real sing-box v1.14.6 binary if present locally
+      // Validate against real sing-box v1.14.13 binary if present locally
       final sbExe = File(
         r'd:\Desktop\mifan\dist\AXIOM-v1.0.17-windows-x64-portable\sing-box.exe',
       );

@@ -265,6 +265,13 @@ class AppSettings {
     this.webdavAutoSync = false,
     this.webdavLastSyncAt,
     this.tailscale = const TailscaleConfig(),
+    this.smartAutoStopEnabled = false,
+    this.smartAutoStopRules = '',
+    this.smartAutoStopOnCellular = false,
+    this.mcpEnabled = false,
+    this.mcpPort = 31415,
+    this.mcpAllowWrite = false,
+    this.mcpBearerToken = '',
   }) : _legacyLiquidGlassOverride = liquidGlassEnabled;
 
   final AppLanguage language;
@@ -317,6 +324,13 @@ class AppSettings {
   final bool webdavAutoSync;
   final DateTime? webdavLastSyncAt;
   final TailscaleConfig tailscale;
+  final bool smartAutoStopEnabled;
+  final String smartAutoStopRules;
+  final bool smartAutoStopOnCellular;
+  final bool mcpEnabled;
+  final int mcpPort;
+  final bool mcpAllowWrite;
+  final String mcpBearerToken;
 
   bool get hasWebDavConfigured => webdavUrl.trim().isNotEmpty;
 
@@ -391,6 +405,13 @@ class AppSettings {
     bool? webdavAutoSync,
     DateTime? webdavLastSyncAt,
     TailscaleConfig? tailscale,
+    bool? smartAutoStopEnabled,
+    String? smartAutoStopRules,
+    bool? smartAutoStopOnCellular,
+    bool? mcpEnabled,
+    int? mcpPort,
+    bool? mcpAllowWrite,
+    String? mcpBearerToken,
   }) {
     final LiquidGlassMode nextGlassMode;
     if (liquidGlassMode != null) {
@@ -467,6 +488,14 @@ class AppSettings {
       webdavAutoSync: webdavAutoSync ?? this.webdavAutoSync,
       webdavLastSyncAt: webdavLastSyncAt ?? this.webdavLastSyncAt,
       tailscale: tailscale ?? this.tailscale,
+      smartAutoStopEnabled: smartAutoStopEnabled ?? this.smartAutoStopEnabled,
+      smartAutoStopRules: smartAutoStopRules ?? this.smartAutoStopRules,
+      smartAutoStopOnCellular:
+          smartAutoStopOnCellular ?? this.smartAutoStopOnCellular,
+      mcpEnabled: mcpEnabled ?? this.mcpEnabled,
+      mcpPort: (mcpPort ?? this.mcpPort).clamp(1024, 65535),
+      mcpAllowWrite: mcpAllowWrite ?? this.mcpAllowWrite,
+      mcpBearerToken: mcpBearerToken ?? this.mcpBearerToken,
     );
   }
 
@@ -523,6 +552,14 @@ class AppSettings {
         if (webdavLastSyncAt != null)
           'webdavLastSyncAt': webdavLastSyncAt!.toIso8601String(),
         if (!tailscale.isDefault) 'tailscale': tailscale.toJson(),
+        if (smartAutoStopEnabled) 'smartAutoStopEnabled': true,
+        if (smartAutoStopRules.isNotEmpty)
+          'smartAutoStopRules': smartAutoStopRules,
+        if (smartAutoStopOnCellular) 'smartAutoStopOnCellular': true,
+        if (mcpEnabled) 'mcpEnabled': true,
+        if (mcpPort != 31415) 'mcpPort': mcpPort,
+        if (mcpAllowWrite) 'mcpAllowWrite': true,
+        if (mcpBearerToken.isNotEmpty) 'mcpBearerToken': mcpBearerToken,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -626,6 +663,13 @@ class AppSettings {
               Map<String, dynamic>.from(json['tailscale'] as Map),
             )
           : const TailscaleConfig(),
+      smartAutoStopEnabled: json['smartAutoStopEnabled'] == true,
+      smartAutoStopRules: json['smartAutoStopRules']?.toString() ?? '',
+      smartAutoStopOnCellular: json['smartAutoStopOnCellular'] == true,
+      mcpEnabled: json['mcpEnabled'] == true,
+      mcpPort: ((json['mcpPort'] as num?)?.toInt() ?? 31415).clamp(1024, 65535),
+      mcpAllowWrite: json['mcpAllowWrite'] == true,
+      mcpBearerToken: json['mcpBearerToken']?.toString() ?? '',
     );
   }
 }

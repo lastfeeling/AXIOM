@@ -41,10 +41,14 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
   static final _deepLinkController = StreamController<String>.broadcast();
   static final _tailscaleAuthUrlController =
       StreamController<String?>.broadcast();
+  static final _androidPhysicalNetworkController =
+      StreamController<Map<dynamic, dynamic>>.broadcast();
 
   static Stream<String> get androidDeepLinkStream => _deepLinkController.stream;
   static Stream<String?> get androidTailscaleAuthUrlStream =>
       _tailscaleAuthUrlController.stream;
+  static Stream<Map<dynamic, dynamic>> get androidPhysicalNetworkStream =>
+      _androidPhysicalNetworkController.stream;
 
   static Future<String?> consumeAndroidInitialDeepLink() async {
     if (!Platform.isAndroid) return null;
@@ -313,6 +317,13 @@ class SingBoxCoreAdapter implements ProxyCoreAdapter {
             _tailscaleAuthUrlController.add(
               cleaned.isNotEmpty ? cleaned : null,
             );
+            return;
+          }
+          if (status == 'network_changed') {
+            final snap = event['snapshot'];
+            if (snap is Map) {
+              _androidPhysicalNetworkController.add(snap);
+            }
             return;
           }
           if (msg != null && msg.isNotEmpty) {

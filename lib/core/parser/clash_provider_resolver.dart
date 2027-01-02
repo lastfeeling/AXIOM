@@ -6,6 +6,7 @@ import 'package:yaml/yaml.dart';
 
 import '../../models/proxy_node.dart';
 import '../../models/proxy_protocol.dart';
+import '../../models/subscription_group.dart';
 import 'clash_yaml_parser.dart';
 import 'subscription_parser.dart';
 
@@ -32,7 +33,7 @@ class ClashProviderResolver {
   /// providers that succeeded plus built-in `.srs` rule-set fallbacks.
   static Future<String> resolveYamlProviders(
     String yamlText, {
-    String userAgent = 'clash.meta/v1.18.0',
+    String userAgent = kDefaultSubscriptionUserAgent,
     int? localProxyPort,
     bool requireProxy = false,
     Duration perRequestTimeout = const Duration(seconds: 12),
@@ -818,22 +819,45 @@ class ClashProviderResolver {
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.host.isEmpty) return null;
+    final primaryUa = userAgent.trim().isEmpty
+        ? kDefaultSubscriptionUserAgent
+        : userAgent.trim();
+    const fallbackUserAgents = <String>[
+      'mihomo/1.19.36',
+      kDefaultSubscriptionUserAgent,
+    ];
+    final candidateUas = <String>[
+      primaryUa,
+      for (final ua in fallbackUserAgents)
+        if (ua != primaryUa) ua,
+    ];
+
     final client = HttpClient()..connectionTimeout = timeout;
     if (proxyPort != null && proxyPort > 0) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
     }
     try {
-      final req = await client.getUrl(uri).timeout(timeout);
-      req.headers.set(HttpHeaders.userAgentHeader, userAgent);
-      req.headers.set(HttpHeaders.acceptHeader, '*/*');
-      final res = await req.close().timeout(timeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(timeout)) {
-        if (builder.length + chunk.length > maxBytes) return null;
-        builder.add(chunk);
+      for (final candidateUa in candidateUas) {
+        final req = await client.getUrl(uri).timeout(timeout);
+        req.headers.set(HttpHeaders.userAgentHeader, candidateUa);
+        req.headers.set(HttpHeaders.acceptHeader, '*/*');
+        final res = await req.close().timeout(timeout);
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in res.timeout(timeout)) {
+            if (builder.length + chunk.length > maxBytes) return null;
+            builder.add(chunk);
+          }
+          return utf8.decode(builder.takeBytes(), allowMalformed: true);
+        }
+        try {
+          await res.drain<void>().timeout(const Duration(seconds: 2));
+        } catch (_) {}
+        if (res.statusCode != 422 && res.statusCode != 403) {
+          return null;
+        }
       }
-      return utf8.decode(builder.takeBytes(), allowMalformed: true);
+      return null;
     } catch (_) {
       return null;
     } finally {

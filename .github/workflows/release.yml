@@ -13,7 +13,7 @@ on:
       sing_box_version:
         description: 'sing-box version (without leading v)'
         required: false
-        default: '1.14.6'
+        default: '1.14.13'
       tsubasa_ref:
         description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
         required: false
@@ -48,7 +48,7 @@ jobs:
             TAG="v${VER}"
           fi
           VERSION="${TAG#v}"
-          SB_VER="${{ github.event.inputs.sing_box_version || '1.14.6' }}"
+          SB_VER="${{ github.event.inputs.sing_box_version || '1.14.13' }}"
           TSUB_REF="${{ github.event.inputs.tsubasa_ref || 'ca860c40641ed982b80ced9fae0519086a6876cb' }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -69,16 +69,14 @@ jobs:
           - **Checksums**: \`SHA256SUMS.txt\`
 
           ### Highlights
-          - **Hotfix — Rust FFI UTF-8 Char-Boundary & Panic Containment**: Fixes a startup crash (\`SIGABRT\` in \`axiom_parse_subscription_json\`) when a saved subscription contained a multi-byte UTF-8 character straddling the 4096-byte YAML header peek boundary; hardens all Rust \`.srs\` succinct-trie accesses with bounds-checked \`.get(...)\`, switches release profile to \`panic = "unwind"\`, and wraps every \`extern "C"\` FFI boundary in \`catch_unwind\` so malformed input can never abort the host app.
-          - **Rust Native Privilege Layer & Binary \`.srs\` Succinct-Trie Engine**: Rewrites Windows privileged \`AXIOMTunService\` SCM/named-pipe supervisor, RAII \`JobObject\` child controller, RGBA32 process icon extractor, and a 0%-CPU \`<2 ms\` crash-recovery system-proxy watchdog (\`--watch-proxy\`) in memory-safe Rust (\`axiom_win_native\`, shrinking raw Win32 C++ by 75%), paired with a cross-platform Rust FFI core (\`axiom_core.dll\` / \`libaxiom_core.so\`) providing bit-exact \`sing-box\` binary \`.srs\` rule-set decoding, sub-millisecond Rule-Set Inspector (\`Inspect Rules\`), and high-throughput subscription parsing.
-          - **Exit IP & Service Unlock Foreground Lifecycle Hardening**: Resolves probe-state deadlocks when minimizing, hiding to the Windows system tray, or locking the screen mid-probe; emits symmetric Win32 \`windowRestored\` / \`windowMinimized\` lifecycle transitions on tray hide/show, self-heals foreground state on manual refresh, and prevents placeholder entries from flashing false restricted counts.
-          - **Windows In-App Self-Updater Overhaul**: Replaces detached \`powershell.exe\` (which exits immediately under Win32 \`DETACHED_PROCESS\` with null stdin) with a native UTF-8 \`cmd.exe /d /c\` self-updater script using \`tasklist\` + \`robocopy\` + Inno Setup \`/DIR=\` & \`/CURRENTUSER\`/\`/ALLUSERS\` pinning, paired with pure-Dart \`package:crypto\` SHA-256 verification and automatic temporary installer cleanup.
-          - **Native Tailscale & Self-Hosted Headscale Mesh Integration**: Embeds native \`sing-box\` Tailscale (\`tsnet\`) mesh networking directly alongside outbound proxy tunnels without requiring a second VPN client — supporting custom **Headscale** control servers (\`control_url\`), Pre-Auth Keys, OAuth Client Secrets with ACL tags, one-click interactive browser authentication URL capture across Android isolated \`:vpn\` IPC and Windows core streams, MagicDNS resolution ahead of FakeIP, conflict-free mesh/remote-subnet routing ahead of \`ip_is_private\`, Exit Node mode, and 1-tap local node identity reset.
-          - **Trustworthy Connection State Machine & Proxy Takeover Verification**: Enforces a bounded wall-clock startup deadline, verifies both local proxy inbound listeners and Clash control API readiness, rolls back child processes and reports explicit errors when ports or Windows system proxy writes fail, and guards every async transition with monotonic session epochs so mid-connect cancellation or rapid node switches never leave stale proxy state.
-          - **Preview-Only Group Switching & One-Tap Real URL Latency Testing**: Decouples the currently viewed group from the active connection target so browsing another group never hijacks the selected node or interrupts an active tunnel; streamlines latency testing to a single one-tap HTTP 204 URL test across mobile and desktop toolbars.
-          - **Viewport-Virtualized Large Node Grids & Large-Font Accessibility**: Replaces eager multi-column \`IntrinsicHeight\` trees with \`TextScaler\`-aware deterministic tile extents and lazy \`SliverGrid.builder\` / \`DecoratedSliver\` virtualization (rendering 2,500+ node buckets with <36 mounted viewport tiles and zero overflow up to 1.5x font scaling), paired with \`Expando\` O(1) pre-indexed node search.
-          - **Background Isolate Compilation & Unified Session Traffic Accounting**: Moves full profile compilation and \`jsonEncode\` off the UI isolate via \`Isolate.run()\`, and calibrates cumulative session upload/download totals directly against authoritative kernel \`/connections\` counters across foreground, tray, and monitor views.
-          - **Native Tsubasa (Wire-310) Direct Outbound Support**: Embeds native \`tsubasa\` outbound tunneling directly into both Windows \`sing-box.exe\` and Android \`libbox.aar\`.
+          - **Core Upgrade — \`sing-box v1.14.13\` (with Native Tsubasa Wire-310)**: Upgrades both Windows \`sing-box.exe\` and Android \`libbox.aar\` to upstream stable \`v1.14.13\` (\`sing-tun v0.9.7\` routing/teardown fixes, backported \`sagernet/tailscale\` security patches, and \`PlatformInterface.UnderAppStore\` compatibility) while preserving native **Tsubasa (Wire-310)** direct outbound support.
+          - **Post-Quantum Hybrid REALITY Subscription Compatibility**: Upgrades default subscription User-Agent to \`clash.meta/v1.19.36\` (with automatic legacy migration and custom UA input) and adds automatic \`HTTP 422 / 403\` retry fallback across \`mihomo/1.19.36\` and \`clash.meta/v1.19.36\` so servers gating \`X25519MLKEM768\` hybrid REALITY nodes import cleanly on the first attempt.
+          - **Zero-Location-Permission Smart Auto-Stop**: Automatically suspends and resumes proxy tunneling based on physical network rules (\`gateway:<ipv4/cidr>\`, \`<ipv4>\`, \`<ipv4/prefix>\`, and \`cellular\`) on both Windows and Android without requesting GPS or Wi-Fi SSID location permissions, including one-tap current gateway/subnet capture and network-scoped temporary manual override.
+          - **Android Doze Deep-Idle Hibernation & Domestic ROM \`ITGSA\` Guard**: Adds a 3-second debounced Doze deep-idle controller (\`!isInteractive && isDeviceIdleMode\`) that pauses idle keepalives and refreshes physical network bindings on wake, paired with Android \`onTrimMemory\` cache pruning and HyperOS / ColorOS / OriginOS / MagicOS \`ITGSA\` fair-memory Binder acknowledgments.
+          - **Network-Scoped Rust Node Health Engine (\`axiom_core\`)**: Introduces a memory-safe Rust FFI node scoring engine combining 12-hour half-life exponential time decay, Empirical-Bayes prior shrinkage, P90 latency spike/jitter penalties, and availability-squared weighting isolated per physical network fingerprint.
+          - **Connection Lifecycle Telemetry & One-Tap Rule Pinning**: Tapping any live or failed connection opens a structured diagnostic sheet showing resolved IP, app/process owner, matched rule, outbound chain, duration/traffic or failure reason, and one-tap custom rule pinning (\`Proxy\`, \`Direct\`, \`Target Node\`, or \`Block\`).
+          - **Dual-Path DNS Comparator & Consolidated Network Diagnostics**: Adds an RFC 1035 / RFC 8484 wire-format DNS comparison tool benchmarking Direct (\`223.5.5.5\`) vs Proxy (\`Cloudflare DoH\`) resolution latency, answers, and mismatch hints alongside NAT Type Check and Rule Tester under a unified Network Diagnostics sub-screen.
+          - **Desktop Local Loopback MCP Server (\`127.0.0.1:31415/mcp\`)**: Provides an opt-in, loopback-only Streamable HTTP MCP endpoint secured by constant-time Bearer token authentication, secret/URL redaction, a 5-step configuration undo ring (\`axiom_revert_last_change\`), a 30-entry audit log, and one-click client configs for Antigravity, Claude, Cursor, and Codex.
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

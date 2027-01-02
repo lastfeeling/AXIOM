@@ -16,13 +16,16 @@ import '../core/clash_api/clash_api_client.dart';
 import '../core/clash_api/exit_ip_prober.dart';
 import '../core/clash_api/failed_connection_parser.dart';
 import '../core/clash_api/service_unlock_prober.dart';
+import '../core/clash_api/smart_auto_stop.dart';
 import '../core/clash_api/smart_node_switcher.dart';
 import '../core/clash_api/speed_tester.dart';
 import '../core/compiler/full_clash_compiler.dart';
 import '../core/compiler/rule_match_simulator.dart';
 import '../core/compiler/singbox_config_compiler.dart';
 import '../core/constants/app_version.dart';
+import '../core/ffi/axiom_core_ffi.dart';
 import '../core/l10n/app_i18n.dart';
+import '../core/mcp/axiom_mcp_server.dart';
 import '../core/parser/deep_link_parser.dart';
 import '../core/parser/node_display_cleaner.dart';
 import '../core/parser/node_rename_engine.dart';
@@ -766,6 +769,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
   StreamSubscription<DesktopNativeEvent>? _desktopEventSub;
   StreamSubscription<String>? _androidDeepLinkSub;
   StreamSubscription<String?>? _androidTailscaleAuthSub;
+  StreamSubscription<Map<dynamic, dynamic>>? _androidPhysicalNetSub;
   Timer? _autoUpdateTimer;
   Timer? _startupAutoUpdateTimer;
   Timer? _connectedAutoUpdateTimer;
@@ -777,12 +781,20 @@ class AppStateNotifier extends Notifier<AppUiState> {
   Timer? _unlockDelayTimer;
   Timer? _usageSampleTimer;
   Timer? _smartPatrolTimer;
+  Timer? _smartAutoStopTimer;
+  Timer? _healthPersistTimer;
   Timer? _webdavAutoSyncTimer;
   Future<void>? _connectInFlight;
   bool _appUpdateAutoCheckCompleted = false;
+  bool _smartAutoStopEvaluating = false;
+  bool _nodeHealthDirty = false;
 
   TrafficStatsTracker? _trafficStats;
   final SmartFailoverTracker _smartFailover = SmartFailoverTracker();
+  final SmartAutoStopDecisionEngine _smartAutoStop =
+      SmartAutoStopDecisionEngine();
+  PhysicalNetworkSnapshot _lastPhysicalNetwork =
+      const PhysicalNetworkSnapshot.offline();
   final ListQueue<CoreLogEntry> _logRingBuffer = ListQueue<CoreLogEntry>();
   final List<FailedConnectionRecord> _failedRingBuffer =
       <FailedConnectionRecord>[];
@@ -1068,6 +1080,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
 
     _trafficStats = TrafficStatsTracker(storageDir: _repository?.storageDir);
     await _trafficStats!.load();
+    await _loadNodeHealthHistory();
 
     _coreAdapter = _createCoreAdapter(loaded.settings.activeCore);
     _attachCoreStreams();
@@ -1134,6 +1147,12 @@ class AppStateNotifier extends Notifier<AppUiState> {
           );
         }
       });
+      _androidPhysicalNetSub?.cancel();
+      _androidPhysicalNetSub =
+          SingBoxCoreAdapter.androidPhysicalNetworkStream.listen((rawMap) {
+        final snap = PhysicalNetworkSnapshot.fromMap(rawMap);
+        unawaited(_handlePhysicalNetworkUpdate(snap));
+      });
       initialDeepLink = await SingBoxCoreAdapter.consumeAndroidInitialDeepLink();
     }
 
@@ -1192,6 +1211,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
     _startAutoUpdateScheduler();
     _scheduleStartupAppUpdateCheck();
+    _syncSmartAutoStopWatcher(finalData.settings, runImmediateCheck: true);
+    unawaited(_syncMcpServer(finalData.settings));
 
     if (initialDeepLink != null && initialDeepLink.isNotEmpty) {
       unawaited(handleIncomingDeepLink(initialDeepLink));
@@ -1863,7 +1884,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
-  Future<void> connect() async {
+  Future<void> connect({bool isAutoResume = false}) async {
+    if (!isAutoResume) {
+      _smartAutoStop.recordManualConnect(_lastPhysicalNetwork.networkKey);
+    }
     if (_connectInFlight != null) {
       return _connectInFlight!;
     }
@@ -2069,7 +2093,10 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect({bool isAutoPause = false}) async {
+    if (!isAutoPause) {
+      _smartAutoStop.recordManualDisconnect();
+    }
     _connectCancelled = true;
     ++_connectSessionEpoch;
     _connectInFlight = null;
@@ -2993,6 +3020,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
       );
 
       if (!decision.switched || decision.targetNode == null) return;
+      _scheduleNodeHealthPersist();
       if (state.connectionState != VpnConnectionState.connected ||
           state.connectionGroup.id != groupId ||
           state.effectiveNodeSelectionMode != NodeSelectionMode.smart) {
@@ -3324,6 +3352,22 @@ class AppStateNotifier extends Notifier<AppUiState> {
           concrete =
               groupNodes.where((n) => n.tag == autoGroup.now).firstOrNull;
         }
+      }
+      if (concrete == null && mode == NodeSelectionMode.smart) {
+        final scores = AxiomCoreFfi.instance.scoreNodesHealthMap(
+          _smartFailover.currentNetworkKey,
+          [for (final n in groupNodes) n.id],
+        );
+        ProxyNode? bestScored;
+        int bestEffMs = 999999;
+        for (final n in groupNodes) {
+          final m = scores[n.id];
+          if (m != null && m.samples > 0 && m.score > 0 && m.effectiveMs < bestEffMs) {
+            bestEffMs = m.effectiveMs;
+            bestScored = n;
+          }
+        }
+        concrete = bestScored;
       }
       concrete ??= groupNodes.first;
     }
@@ -3830,7 +3874,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         final count = await addAndFetchSubscription(
           name: customGroupName ?? tr('Imported Subscription'),
           url: trimmed,
-          userAgent: 'clash.meta/v1.18.0',
+          userAgent: kDefaultSubscriptionUserAgent,
           profileMode: asFullProfileIfPossible
               ? ProfileMode.fullProfile
               : ProfileMode.nodeList,
@@ -4171,7 +4215,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         id: groupId,
         name: effectiveName.isEmpty ? tr('Remote Subscription') : effectiveName,
         url: url.trim(),
-        userAgent: userAgent,
+        userAgent: fetched.effectiveUserAgent ?? userAgent,
         profileMode: useFull ? ProfileMode.fullProfile : ProfileMode.nodeList,
         rawFormat: fetched.parsed.rawFormat,
         rawContent: fetched.parsed.isFullProfileCapable
@@ -4561,6 +4605,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         state.data.groups.where((g) => g.id == group.id).firstOrNull ?? group;
     final hasFullCap = fetched.parsed.isFullProfileCapable;
     final updatedGroup = latestGroup.copyWith(
+      userAgent: fetched.effectiveUserAgent ?? latestGroup.userAgent,
       rawFormat: fetched.parsed.rawFormat,
       rawContent: hasFullCap ? fetched.parsed.rawContent : null,
       clearRawContent: !hasFullCap,
@@ -5243,6 +5288,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     required RuleMatchType matchType,
     required String value,
     required RuleActionType action,
+    String? targetNodeId,
   }) async {
     final v = value.trim();
     if (v.isEmpty) return;
@@ -5259,6 +5305,8 @@ class AppStateNotifier extends Notifier<AppUiState> {
       matchType: matchType,
       value: v,
       action: action,
+      targetNodeId:
+          action == RuleActionType.specificNode ? targetNodeId : null,
     );
     await updateRouting(
       routing.copyWith(customRules: [created, ...filtered]),
@@ -5270,7 +5318,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
     required String aggGroupId,
     required String name,
     required String url,
-    String userAgent = 'clash.meta/v1.18.0',
+    String userAgent = kDefaultSubscriptionUserAgent,
     String prefix = '',
   }) async {
     final agg = state.data.groups.where((g) => g.id == aggGroupId).firstOrNull;
@@ -5450,6 +5498,13 @@ class AppStateNotifier extends Notifier<AppUiState> {
       final batch = Map<String, int>.from(pending);
       pending.clear();
       final now = DateTime.now();
+      if (isUrlTest) {
+        AxiomCoreFfi.instance.recordNodeHealthBatch(
+          _smartFailover.currentNetworkKey,
+          batch,
+        );
+        _scheduleNodeHealthPersist();
+      }
       final updated = state.data.nodes.map((n) {
         final ms = batch[n.id];
         if (ms == null) return n;
@@ -6016,6 +6071,15 @@ class AppStateNotifier extends Notifier<AppUiState> {
       }
     }
     _syncWindowsTray();
+    _syncSmartAutoStopWatcher(
+      settings,
+      runImmediateCheck:
+          settings.smartAutoStopEnabled != prevSettings.smartAutoStopEnabled ||
+              settings.smartAutoStopRules != prevSettings.smartAutoStopRules ||
+              settings.smartAutoStopOnCellular !=
+                  prevSettings.smartAutoStopOnCellular,
+    );
+    unawaited(_syncMcpServer(settings));
     if (engineChanged) {
       await disconnect();
       await _coreAdapter?.dispose();
@@ -6169,7 +6233,7 @@ class AppStateNotifier extends Notifier<AppUiState> {
         final count = await addAndFetchSubscription(
           name: parsed.name ?? fallbackHost,
           url: normalizedUrl,
-          userAgent: 'clash.meta/v1.18.0',
+          userAgent: kDefaultSubscriptionUserAgent,
           profileMode: ProfileMode.nodeList,
         );
         final activeName = state.activeGroup.name;
@@ -6373,8 +6437,229 @@ class AppStateNotifier extends Notifier<AppUiState> {
     }
   }
 
+  File? get _nodeHealthFile {
+    final dir = _repository?.storageDir;
+    if (dir == null) return null;
+    return File('${dir.path}${Platform.pathSeparator}node_health.json');
+  }
+
+  Future<void> _loadNodeHealthHistory() async {
+    final f = _nodeHealthFile;
+    if (f == null) return;
+    try {
+      if (await f.exists()) {
+        final raw = await f.readAsString();
+        if (raw.trim().isNotEmpty) {
+          AxiomCoreFfi.instance.importNodeHealthJson(raw);
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleNodeHealthPersist() {
+    if (_nodeHealthFile == null) return;
+    _nodeHealthDirty = true;
+    _healthPersistTimer?.cancel();
+    _healthPersistTimer = Timer(const Duration(seconds: 3), () async {
+      _healthPersistTimer = null;
+      await _flushNodeHealthNow();
+    });
+  }
+
+  Future<void> _flushNodeHealthNow() async {
+    if (!_nodeHealthDirty) return;
+    final f = _nodeHealthFile;
+    if (f == null) return;
+    _nodeHealthDirty = false;
+    try {
+      final raw = AxiomCoreFfi.instance.exportNodeHealthJson();
+      if (raw.isNotEmpty && f.parent.existsSync()) {
+        await f.writeAsString(raw, flush: true);
+      }
+    } catch (_) {}
+  }
+
+  void _flushNodeHealthSyncOnCleanup() {
+    if (!_nodeHealthDirty) return;
+    final f = _nodeHealthFile;
+    if (f == null) return;
+    _nodeHealthDirty = false;
+    try {
+      final raw = AxiomCoreFfi.instance.exportNodeHealthJson();
+      if (raw.isNotEmpty && f.parent.existsSync()) {
+        f.writeAsStringSync(raw, flush: true);
+      }
+    } catch (_) {}
+  }
+
+  void _syncSmartAutoStopWatcher(
+    AppSettings settings, {
+    bool runImmediateCheck = false,
+  }) {
+    _smartAutoStopTimer?.cancel();
+    _smartAutoStopTimer = null;
+    if (!settings.smartAutoStopEnabled) {
+      _smartAutoStop.reset();
+      if (runImmediateCheck) {
+        unawaited(_probeAndUpdatePhysicalNetworkKeyOnly());
+      }
+      return;
+    }
+    _smartAutoStopTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_refreshAndEvaluateSmartAutoStop()),
+    );
+    if (runImmediateCheck) {
+      unawaited(_refreshAndEvaluateSmartAutoStop());
+    }
+  }
+
+  Future<void> _probeAndUpdatePhysicalNetworkKeyOnly() async {
+    try {
+      final snap = await PhysicalNetworkProber.probe();
+      _lastPhysicalNetwork = snap;
+      if (snap.hasPhysicalNetwork && snap.networkKey.isNotEmpty) {
+        _smartFailover.currentNetworkKey = snap.networkKey;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshAndEvaluateSmartAutoStop() async {
+    try {
+      final snap = await PhysicalNetworkProber.probe();
+      await _handlePhysicalNetworkUpdate(snap);
+    } catch (_) {}
+  }
+
+  Future<void> _handlePhysicalNetworkUpdate(
+    PhysicalNetworkSnapshot snap,
+  ) async {
+    _lastPhysicalNetwork = snap;
+    if (snap.hasPhysicalNetwork && snap.networkKey.isNotEmpty) {
+      _smartFailover.currentNetworkKey = snap.networkKey;
+    }
+    if (_smartAutoStopEvaluating || !state.initialized) return;
+    final settings = state.data.settings;
+    if (!settings.smartAutoStopEnabled) return;
+
+    _smartAutoStopEvaluating = true;
+    try {
+      final decision = _smartAutoStop.evaluateTransition(
+        enabled: settings.smartAutoStopEnabled,
+        rulesText: settings.smartAutoStopRules,
+        stopOnCellular: settings.smartAutoStopOnCellular,
+        isTunnelActive: state.connectionState.isActive,
+        snapshot: snap,
+      );
+      if (decision.action == SmartAutoStopAction.pauseTunnel) {
+        await disconnect(isAutoPause: true);
+        final ruleLabel = decision.matchedRule ?? snap.displaySummary;
+        state = state.copyWith(
+          lastNotice: trArgs(
+            'Smart Auto-Stop paused proxy ({rule})',
+            {'rule': ruleLabel},
+          ),
+        );
+      } else if (decision.action == SmartAutoStopAction.resumeTunnel) {
+        await connect(isAutoResume: true);
+        state = state.copyWith(
+          lastNotice: tr('Smart Auto-Stop resumed proxy'),
+        );
+      }
+    } finally {
+      _smartAutoStopEvaluating = false;
+    }
+  }
+
+  AxiomMcpBackend _buildMcpBackend() {
+    return AxiomMcpBackend(
+      getStatus: () {
+        final s = state.data.settings;
+        return <String, dynamic>{
+          'version': kAxiomVersion,
+          'connectionState': state.connectionState.name,
+          'activeGroup': state.activeGroup.name,
+          'activeGroupId': state.activeGroup.id,
+          'activeNode': state.activeDisplayNodeName,
+          'selectedNodeId': s.selectedNodeId,
+          'nodeSelectionMode': state.effectiveNodeSelectionMode.name,
+          'takeoverMode': s.takeoverMode.name,
+          'mixedPort': s.mixedPort,
+          'routingPreset': state.data.routing.preset.name,
+          'exitIp': state.exitIp?.ip,
+          'exitCountry': state.exitIp?.countryCode,
+          'physicalNetwork': _lastPhysicalNetwork.displaySummary,
+          'smartAutoStopPaused': _smartAutoStop.isSmartPaused,
+        };
+      },
+      getNodes: (groupId) {
+        final gid = (groupId != null && groupId.trim().isNotEmpty)
+            ? groupId.trim()
+            : state.activeGroup.id;
+        return state.nodesForGroup(gid);
+      },
+      getGroups: () => state.data.groups,
+      getConnections: () => state.connections,
+      getFailedConnections: () => state.failedConnections,
+      getLogs: () => state.logs,
+      getRouting: () => state.data.routing,
+      getSelectedNodeId: () => state.data.settings.selectedNodeId,
+      simulateRule: (target, port, network) {
+        final sim = RuleMatchSimulator.simulate(
+          rawInput: target,
+          routing: state.data.routing,
+          activeGroup: state.activeGroup,
+          allNodes: state.data.nodes,
+          activeNodeDisplayName: state.activeDisplayNodeName,
+          tailscale: state.data.settings.tailscale,
+          portOverride: port,
+          network: network,
+          isAndroid: Platform.isAndroid,
+          rulesetPathsByTag: rulesetPathsByTag,
+        );
+        return <String, dynamic>{
+          'target': sim.normalizedTarget,
+          'port': sim.port,
+          'network': sim.network,
+          'action': sim.action.name,
+          'matchedRule': sim.matchedRuleTitle,
+          'matchDetail': sim.matchedDetail,
+          'outbound': sim.outboundLabel,
+          'dns': sim.dnsLabel,
+        };
+      },
+      selectNode: (nodeId) => selectNode(nodeId),
+      setRoutingPreset: (preset) =>
+          updateRouting(state.data.routing.copyWith(preset: preset)),
+      updateRouting: (nextRouting) => updateRouting(nextRouting),
+    );
+  }
+
+  Future<void> _syncMcpServer(AppSettings settings) async {
+    if (Platform.isAndroid) return;
+    try {
+      await AxiomMcpController.instance.applyConfig(
+        enabled: settings.mcpEnabled,
+        port: settings.mcpPort,
+        allowWrite: settings.mcpAllowWrite,
+        bearerToken: settings.mcpBearerToken,
+        backend: _buildMcpBackend(),
+      );
+    } catch (e) {
+      _appendLog(
+        CoreLogEntry(
+          timestamp: DateTime.now(),
+          level: 'warn',
+          message: 'Local MCP server bind failed: $e',
+        ),
+      );
+    }
+  }
+
   void _cleanup() {
     _webdavAutoSyncTimer?.cancel();
+    _smartAutoStopTimer?.cancel();
+    _healthPersistTimer?.cancel();
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
     _autoUpdateTimer?.cancel();
@@ -6394,6 +6679,9 @@ class AppStateNotifier extends Notifier<AppUiState> {
     _desktopEventSub?.cancel();
     _androidDeepLinkSub?.cancel();
     _androidTailscaleAuthSub?.cancel();
+    _androidPhysicalNetSub?.cancel();
+    unawaited(AxiomMcpController.instance.stop());
+    _flushNodeHealthSyncOnCleanup();
     unawaited(_repository?.flush());
     unawaited(_trafficStats?.flush());
     _coreAdapter?.dispose();

@@ -88,7 +88,7 @@ void main() {
     });
   });
 
-  group('SingBoxConfigCompiler schema validation against sing-box v1.14.6', () {
+  group('SingBoxConfigCompiler schema validation against sing-box v1.14.13', () {
     const relay = ProxyNode(
       id: 'relay1',
       groupId: 'default',

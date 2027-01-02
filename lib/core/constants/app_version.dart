@@ -1,6 +1,6 @@
 /// Shared AXIOM application & proxy core metadata constants.
-const String kAxiomVersion = '1.0.25';
-const String kSingBoxVersion = '1.14.6';
+const String kAxiomVersion = '1.0.26';
+const String kSingBoxVersion = '1.14.13';
 
 /// Virtual node ID stored in `AppSettings.selectedNodeId` when the user chooses
 /// automatic lowest-latency node selection inside a Node List group.

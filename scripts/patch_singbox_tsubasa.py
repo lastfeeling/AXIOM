@@ -58,6 +58,11 @@ def main() -> None:
     libbox_go = os.path.join(sb_dir, "cmd", "internal", "build_libbox", "main.go")
     replace_once(
         libbox_go,
+        'build_shared.LinkerFlags(currentTag, false)',
+        'build_shared.LinkerFlags(currentTag+"-tsubasa", false)',
+    )
+    replace_once(
+        libbox_go,
         'sharedTags = append(sharedTags, "with_gvisor"',
         'sharedTags = append(sharedTags, "with_tsubasa", "with_gvisor"',
     )

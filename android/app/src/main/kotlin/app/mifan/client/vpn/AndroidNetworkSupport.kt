@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.DnsResolver
 import android.net.IpPrefix
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -24,6 +25,7 @@ import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.RoutePrefix
 import io.nekohasekai.libbox.StringIterator
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InterfaceAddress
@@ -37,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Strongly-typed official sing-box-for-android network monitor, interface enumerator,
- * and native Android DnsResolver bridge for libbox v1.14.6.
+ * and native Android DnsResolver bridge for libbox v1.14.13.
  */
 object AxiomNetworkMonitor {
     private const val TAG = "AxiomNetMonitor"
@@ -47,6 +49,7 @@ object AxiomNetworkMonitor {
         private set
 
     private val listeners = CopyOnWriteArraySet<InterfaceUpdateListener>()
+    private val physicalChangeCallbacks = CopyOnWriteArraySet<(Map<String, Any>) -> Unit>()
     private val activeClients = AtomicInteger(0)
 
     @Volatile
@@ -65,6 +68,9 @@ object AxiomNetworkMonitor {
     @Volatile
     private var lastReportedSnapshot: InterfaceSnapshot? = null
 
+    @Volatile
+    private var lastPhysicalSnapshot: Map<String, Any>? = null
+
     private val callbackThread by lazy {
         HandlerThread("axiom-net-monitor").apply { start() }
     }
@@ -80,6 +86,7 @@ object AxiomNetworkMonitor {
         override fun onAvailable(network: Network) {
             defaultNetwork = network
             notifyListeners(network, force = false)
+            notifyPhysicalChangeCallbacks(force = false)
         }
 
         override fun onCapabilitiesChanged(
@@ -89,6 +96,23 @@ object AxiomNetworkMonitor {
             if (!networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 defaultNetwork = network
                 notifyListeners(network, force = false)
+                notifyPhysicalChangeCallbacks(force = false)
+            }
+        }
+
+        override fun onLinkPropertiesChanged(
+            network: Network,
+            linkProperties: LinkProperties
+        ) {
+            val ctx = appContext
+            val cm = ctx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(network)
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                if (defaultNetwork == null || defaultNetwork == network) {
+                    defaultNetwork = network
+                    notifyListeners(network, force = false)
+                }
+                notifyPhysicalChangeCallbacks(force = false)
             }
         }
 
@@ -98,6 +122,7 @@ object AxiomNetworkMonitor {
                 defaultNetwork = fallback
                 notifyListeners(fallback, force = true)
             }
+            notifyPhysicalChangeCallbacks(force = false)
         }
     }
 
@@ -145,7 +170,7 @@ object AxiomNetworkMonitor {
     fun stop() {
         val remaining = activeClients.decrementAndGet().coerceAtLeast(0)
         activeClients.set(remaining)
-        if (remaining > 0 || listeners.isNotEmpty()) return
+        if (remaining > 0 || listeners.isNotEmpty() || physicalChangeCallbacks.isNotEmpty()) return
         val ctx = appContext
         if (registered && ctx != null) {
             try {
@@ -156,6 +181,7 @@ object AxiomNetworkMonitor {
         }
         registered = false
         lastReportedSnapshot = null
+        lastPhysicalSnapshot = null
     }
 
     fun addListener(newListener: InterfaceUpdateListener) {
@@ -166,6 +192,102 @@ object AxiomNetworkMonitor {
 
     fun removeListener(oldListener: InterfaceUpdateListener) {
         listeners.remove(oldListener)
+    }
+
+    fun addPhysicalChangeCallback(callback: (Map<String, Any>) -> Unit) {
+        physicalChangeCallbacks.add(callback)
+    }
+
+    fun removePhysicalChangeCallback(callback: (Map<String, Any>) -> Unit) {
+        physicalChangeCallbacks.remove(callback)
+    }
+
+    fun refreshPhysicalNetwork(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        callbackHandler.post {
+            val best = findBestPhysicalNetwork(ctx)
+            defaultNetwork = best
+            notifyListeners(best, force = true)
+            notifyPhysicalChangeCallbacks(force = true)
+        }
+    }
+
+    /**
+     * Zero-location-permission snapshot of the underlying non-VPN physical network
+     * using ConnectivityManager LinkProperties and NetworkCapabilities only.
+     */
+    fun queryPhysicalNetworkSnapshot(context: Context): Map<String, Any> {
+        val ctx = context.applicationContext
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val net = findBestPhysicalNetwork(ctx)
+        val lp = if (net != null && cm != null) {
+            runCatching { cm.getLinkProperties(net) }.getOrNull()
+        } else {
+            null
+        }
+        val caps = if (net != null && cm != null) {
+            runCatching { cm.getNetworkCapabilities(net) }.getOrNull()
+        } else {
+            null
+        }
+
+        val hasPhysicalNetwork = net != null
+        val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isEthernet = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        val interfaceName = lp?.interfaceName ?: ""
+
+        val ips = ArrayList<String>()
+        val cidrs = ArrayList<String>()
+        if (lp != null) {
+            for (la in lp.linkAddresses) {
+                val addr = la.address
+                if (addr !is Inet4Address) continue
+                val host = addr.hostAddress ?: continue
+                if (addr.isLoopbackAddress ||
+                    host.startsWith("127.") ||
+                    host.startsWith("172.19.") ||
+                    host.startsWith("198.18.")
+                ) {
+                    continue
+                }
+                if (!ips.contains(host)) {
+                    ips.add(host)
+                }
+                val cidr = "$host/${la.prefixLength}"
+                if (!cidrs.contains(cidr)) {
+                    cidrs.add(cidr)
+                }
+            }
+        }
+
+        val gateways = lp?.routes
+            ?.filter { it.destination.prefixLength == 0 }
+            ?.mapNotNull { it.gateway?.hostAddress?.substringBefore('%')?.trim() }
+            ?.filter { it.isNotBlank() && it != "0.0.0.0" && it != "::" }
+            ?.distinct()
+            ?: emptyList()
+
+        val networkKey = if (isCellular) {
+            "cellular"
+        } else if (gateways.isNotEmpty() || ips.isNotEmpty()) {
+            "gw:${gateways.sorted().joinToString(",")}|ip:${ips.sorted().joinToString(",")}"
+        } else {
+            "offline"
+        }
+
+        return mapOf(
+            "hasPhysicalNetwork" to hasPhysicalNetwork,
+            "isCellular" to isCellular,
+            "isWifi" to isWifi,
+            "isEthernet" to isEthernet,
+            "interfaceName" to interfaceName,
+            "ips" to ips,
+            "cidrs" to cidrs,
+            "gateways" to gateways,
+            "networkKey" to networkKey
+        )
     }
 
     fun findBestPhysicalNetwork(context: Context?): Network? {
@@ -245,6 +367,21 @@ object AxiomNetworkMonitor {
                 l.updateDefaultInterface(snap.ifaceName, snap.ifaceIdx, snap.isExpensive, false)
             } catch (t: Throwable) {
                 Log.w(TAG, "updateDefaultInterface error: ${t.message}")
+            }
+        }
+    }
+
+    private fun notifyPhysicalChangeCallbacks(force: Boolean) {
+        if (physicalChangeCallbacks.isEmpty()) return
+        val ctx = appContext ?: return
+        val snapshot = runCatching { queryPhysicalNetworkSnapshot(ctx) }.getOrNull() ?: return
+        if (!force && snapshot == lastPhysicalSnapshot) return
+        lastPhysicalSnapshot = snapshot
+        for (cb in physicalChangeCallbacks) {
+            try {
+                cb(snapshot)
+            } catch (t: Throwable) {
+                Log.w(TAG, "physicalChangeCallback error: ${t.message}")
             }
         }
     }

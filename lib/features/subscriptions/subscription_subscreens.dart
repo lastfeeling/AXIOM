@@ -16,12 +16,13 @@ String _displayGroupName(SubscriptionGroup group) =>
         ? tr('Default Group')
         : group.name;
 
-const _uaOptions = [
-  ('clash.meta/v1.18.0', 'Clash Meta'),
-  ('sing-box 1.14.6', 'sing-box'),
-  ('v2rayN/7.0', 'v2rayN'),
-  ('v2rayNG/1.9.0', 'v2rayNG'),
-];
+List<(String, String)> _buildUaOptions() => [
+      ('clash.meta/v1.19.36', 'Clash Meta'),
+      ('mihomo/1.19.36', 'Mihomo'),
+      ('sing-box 1.14.13', 'sing-box'),
+      ('v2rayN/7.20', 'v2rayN'),
+      ('__custom__', tr('Custom UA')),
+    ];
 
 // =============================================================================
 // Sub-Screen 1: Manage Aggregated Group
@@ -452,7 +453,9 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
     final nameCtrl = TextEditingController();
     final urlCtrl = TextEditingController();
     final prefixCtrl = TextEditingController();
-    String ua = 'clash.meta/v1.18.0';
+    final customUaCtrl = TextEditingController();
+    String ua = kDefaultSubscriptionUserAgent;
+    final uaOptions = _buildUaOptions();
 
     final ok = await showDialog<bool>(
       context: context,
@@ -492,15 +495,30 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: ua,
+                    isExpanded: true,
                     decoration: InputDecoration(labelText: tr('User-Agent')),
                     items: [
-                      for (final opt in _uaOptions)
-                        DropdownMenuItem(value: opt.$1, child: Text(opt.$2)),
+                      for (final opt in uaOptions)
+                        DropdownMenuItem(
+                          value: opt.$1,
+                          child: Text(opt.$2, overflow: TextOverflow.ellipsis),
+                        ),
                     ],
                     onChanged: (v) {
                       if (v != null) setLocal(() => ua = v);
                     },
                   ),
+                  if (ua == '__custom__') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: customUaCtrl,
+                      decoration: InputDecoration(
+                        labelText: tr('Custom User-Agent'),
+                        hintText: 'mihomo/1.19.36',
+                        isDense: true,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -520,6 +538,11 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
     );
 
     if (ok == true && urlCtrl.text.trim().isNotEmpty) {
+      final resolvedUa = ua == '__custom__'
+          ? (customUaCtrl.text.trim().isEmpty
+              ? kDefaultSubscriptionUserAgent
+              : customUaCtrl.text.trim())
+          : ua;
       try {
         final count = await ref
             .read(appStateProvider.notifier)
@@ -527,7 +550,7 @@ class ManageAggregatedGroupScreen extends ConsumerWidget {
               aggGroupId: aggGroupId,
               name: nameCtrl.text.trim(),
               url: urlCtrl.text.trim(),
-              userAgent: ua,
+              userAgent: resolvedUa,
               prefix: prefixCtrl.text,
             );
         if (context.mounted) {

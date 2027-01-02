@@ -1,5 +1,5 @@
 param(
-  [string]$SingBoxVersion = "1.14.6",
+  [string]$SingBoxVersion = "1.14.13",
   [string]$LibboxAarUrl = ""
 )
 

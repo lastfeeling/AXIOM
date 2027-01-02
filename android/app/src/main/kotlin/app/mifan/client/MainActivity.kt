@@ -94,6 +94,34 @@ class MainActivity : FlutterActivity() {
     @Volatile
     private var vpnStateReceiverRegistered = false
 
+    @Volatile
+    private var physicalNetworkObserverRegistered = false
+
+    private val physicalNetworkChangeCallback: (Map<String, Any>) -> Unit = { snapshot ->
+        mainHandler.post {
+            eventSink?.success(
+                mapOf(
+                    "state" to "network_changed",
+                    "snapshot" to snapshot
+                )
+            )
+        }
+    }
+
+    private fun registerPhysicalNetworkObserver() {
+        if (physicalNetworkObserverRegistered) return
+        physicalNetworkObserverRegistered = true
+        AxiomNetworkMonitor.addPhysicalChangeCallback(physicalNetworkChangeCallback)
+        AxiomNetworkMonitor.start(applicationContext)
+    }
+
+    private fun unregisterPhysicalNetworkObserver() {
+        if (!physicalNetworkObserverRegistered) return
+        physicalNetworkObserverRegistered = false
+        AxiomNetworkMonitor.removePhysicalChangeCallback(physicalNetworkChangeCallback)
+        AxiomNetworkMonitor.stop()
+    }
+
     private val vpnStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != AxiomVpnIpc.ACTION_VPN_STATE_CHANGED) return
@@ -192,6 +220,9 @@ class MainActivity : FlutterActivity() {
                     }
                     "getVpnSession" -> {
                         result.success(AxiomVpnIpc.readVerifiedSession(this).toChannelMap())
+                    }
+                    "getPhysicalNetworkSnapshot" -> {
+                        result.success(AxiomNetworkMonitor.queryPhysicalNetworkSnapshot(this))
                     }
                     "getRecentVpnLogs" -> {
                         ioExecutor.execute {
@@ -371,9 +402,11 @@ class MainActivity : FlutterActivity() {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
                     registerVpnStateReceiver()
+                    registerPhysicalNetworkObserver()
                 }
 
                 override fun onCancel(arguments: Any?) {
+                    unregisterPhysicalNetworkObserver()
                     unregisterVpnStateReceiver()
                     eventSink = null
                 }
@@ -386,10 +419,12 @@ class MainActivity : FlutterActivity() {
      */
     private fun startEphemeralCoreAsync(configJson: String, result: MethodChannel.Result) {
         ioExecutor.execute {
+            var monitorAcquired = false
             try {
                 stopEphemeralServerOnly()
                 MifanVpnService.ensureLibboxSetupStatic(applicationContext)
                 AxiomNetworkMonitor.start(applicationContext)
+                monitorAcquired = true
 
                 val ctx = applicationContext
                 val platformImpl = object : PlatformInterface {
@@ -475,7 +510,9 @@ class MainActivity : FlutterActivity() {
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Ephemeral URLTest core failed", t)
-                AxiomNetworkMonitor.stop()
+                if (monitorAcquired) {
+                    AxiomNetworkMonitor.stop()
+                }
                 mainHandler.post {
                     result.success(
                         mapOf("ok" to false, "message" to (t.message ?: t.toString()))
@@ -597,7 +634,12 @@ class MainActivity : FlutterActivity() {
             "configJson" to call.argument<String>("configJson"),
             "nodeDisplayName" to (call.argument<String>("nodeDisplayName") ?: "AXIOM"),
             "perAppMode" to (call.argument<String>("perAppMode") ?: "off"),
-            "perAppPackages" to (call.argument<List<String>>("perAppPackages") ?: emptyList<String>())
+            "perAppPackages" to (call.argument<List<String>>("perAppPackages") ?: emptyList<String>()),
+            "clashApiPort" to (call.argument<Any>("clashApiPort") as? Number)?.toInt(),
+            "clashSecret" to call.argument<String>("clashSecret"),
+            "mixedPort" to (call.argument<Any>("mixedPort") as? Number)?.toInt(),
+            "probePort" to (call.argument<Any>("probePort") as? Number)?.toInt(),
+            "groupId" to call.argument<String>("groupId")
         )
 
         val prepareIntent = VpnService.prepare(this)
@@ -892,6 +934,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        unregisterPhysicalNetworkObserver()
         unregisterVpnStateReceiver()
         stopEphemeralServerOnly()
         MifanVpnService.statusListener = null

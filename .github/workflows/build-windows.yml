@@ -5,7 +5,7 @@ on:
     inputs:
       sing_box_version:
         description: 'sing-box release version (without v)'
-        default: '1.14.6'
+        default: '1.14.13'
       tsubasa_ref:
         description: 'AFK-in-RL/tsubasa commit or branch (Wire-310)'
         default: 'ca860c40641ed982b80ced9fae0519086a6876cb'
@@ -20,7 +20,7 @@ jobs:
       - name: Clone sing-box & tsubasa for Windows build
         shell: pwsh
         run: |
-          git clone --depth 1 --branch "v${{ github.event.inputs.sing_box_version || '1.14.6' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
+          git clone --depth 1 --branch "v${{ github.event.inputs.sing_box_version || '1.14.13' }}" https://github.com/SagerNet/sing-box.git sing-box-tmp
           git init tsubasa-tmp
           Push-Location tsubasa-tmp
           git remote add origin https://github.com/AFK-in-RL/tsubasa.git
@@ -48,7 +48,7 @@ jobs:
           go mod tidy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $tags = "with_tsubasa," + (Get-Content "release/DEFAULT_BUILD_TAGS_OTHERS" -Raw).Trim()
-          $ldflags = "-X 'github.com/sagernet/sing-box/constant.Version=${{ github.event.inputs.sing_box_version || '1.14.6' }}-tsubasa' -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid="
+          $ldflags = "-X 'github.com/sagernet/sing-box/constant.Version=${{ github.event.inputs.sing_box_version || '1.14.13' }}-tsubasa' -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w -buildid="
           go build -trimpath -buildvcs=false -tags $tags -ldflags $ldflags -o $outExe ./cmd/sing-box
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
@@ -58,7 +58,7 @@ jobs:
       - name: Fetch 20 .srs binary rulesets
         shell: pwsh
         run: |
-          ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ github.event.inputs.sing_box_version || '1.14.6' }}"
+          ./scripts/fetch_assets.ps1 -SingBoxVersion "${{ github.event.inputs.sing_box_version || '1.14.13' }}"
 
       - name: Setup Flutter 3.50.1
         uses: subosito/flutter-action@v2
