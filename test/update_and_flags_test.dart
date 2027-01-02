@@ -10,6 +10,7 @@ import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/ui/icons/country_flag_icon.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('AppUpdateService', () {
     test('compares semantic versions accurately across tags and build numbers', () {
       expect(AppUpdateService.compareSemver('v1.0.16', '1.0.15'), greaterThan(0));

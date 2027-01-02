@@ -113,6 +113,7 @@ jobs:
         with:
           path: android/app/libs/libbox.aar
           key: libbox-android-v${{ needs.prepare.outputs.sing_box_version }}-tsubasa-${{ needs.prepare.outputs.tsubasa_ref }}-v1
+          save-always: true
 
       - name: Clone sing-box & tsubasa and apply AXIOM native Tsubasa overlay
         if: steps.cache-libbox.outputs.cache-hit != 'true'
@@ -260,6 +261,7 @@ jobs:
         with:
           path: tools/sing-box/sing-box.exe
           key: singbox-win64-v${{ needs.prepare.outputs.sing_box_version }}-tsubasa-${{ needs.prepare.outputs.tsubasa_ref }}-v1
+          save-always: true
 
       - name: Clone sing-box & tsubasa for Windows build
         if: steps.cache-singbox-win.outputs.cache-hit != 'true'

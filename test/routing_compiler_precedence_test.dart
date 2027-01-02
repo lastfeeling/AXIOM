@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mifan/app/providers.dart';
 import 'package:mifan/core/compiler/full_clash_compiler.dart';
 import 'package:mifan/core/compiler/singbox_config_compiler.dart';
 import 'package:mifan/core/l10n/app_i18n.dart';
 import 'package:mifan/core/parser/node_display_cleaner.dart';
 import 'package:mifan/core/parser/node_rename_engine.dart';
+import 'package:mifan/core/storage/app_repository.dart';
 import 'package:mifan/features/per_app_proxy/per_app_proxy_screen.dart';
 import 'package:mifan/models/app_settings.dart';
 import 'package:mifan/models/proxy_node.dart';
@@ -17,7 +19,19 @@ import 'package:mifan/models/routing_config.dart';
 import 'package:mifan/models/subscription_group.dart';
 import 'package:mifan/models/telemetry.dart';
 
+class _PerAppTestAppStateNotifier extends AppStateNotifier {
+  @override
+  AppUiState build() => AppUiState(
+        data: AppDataSnapshot.initial(),
+        initialized: true,
+      );
+
+  @override
+  Future<void> initialize() async {}
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const sampleNode = ProxyNode(
     id: 'n1',
     groupId: 'g1',
@@ -365,8 +379,11 @@ rules:
 
       AppI18n.setLanguage(AppLanguage.en);
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            appStateProvider.overrideWith(_PerAppTestAppStateNotifier.new),
+          ],
+          child: const MaterialApp(
             home: PerAppProxyScreen(),
           ),
         ),
@@ -377,8 +394,11 @@ rules:
 
       AppI18n.setLanguage(AppLanguage.zh);
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
+        ProviderScope(
+          overrides: [
+            appStateProvider.overrideWith(_PerAppTestAppStateNotifier.new),
+          ],
+          child: const MaterialApp(
             home: PerAppProxyScreen(),
           ),
         ),

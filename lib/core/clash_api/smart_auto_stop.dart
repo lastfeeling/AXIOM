@@ -569,6 +569,9 @@ class PhysicalNetworkProber {
     MethodChannel? channel,
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
+    if (channel == null && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return const PhysicalNetworkSnapshot.offline();
+    }
     if (Platform.isAndroid) {
       final ch = channel ?? _defaultChannel;
       try {

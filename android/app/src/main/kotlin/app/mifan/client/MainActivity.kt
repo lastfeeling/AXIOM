@@ -441,6 +441,7 @@ class MainActivity : FlutterActivity() {
                         AxiomPlatformHelper.enumerateInterfaces(ctx)
                     override fun localDNSTransport(): LocalDNSTransport = AxiomLocalResolver
                     override fun underNetworkExtension(): Boolean = false
+                    override fun underAppStore(): Boolean = false
                     override fun includeAllNetworks(): Boolean = false
                     override fun clearDNSCache() {}
                     override fun readWIFIState(): WIFIState? = null
